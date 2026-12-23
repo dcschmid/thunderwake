@@ -4,8 +4,8 @@ All links opened on 2026-12-23. "Perspective" marks pictures that must not be me
 
 ## Downloaded models
 
-The F-14 file is a visual reference only since 03.2; no part of it is in our F-14 mesh or textures. The F-16
-file is the planned base for 03.3.
+Both files are visual references only (F-14 since 03.2, F-16 since 03.3). No part of them is in our meshes or
+textures.
 
 | | F-14 | F-16 |
 |---|---|---|
@@ -28,7 +28,7 @@ CC0 statement because the site is named in it and the triangle counts are identi
 Before a public release, download both once from Sketchfab (needs a free account) and keep those files.
 
 The files contain real markings (national insignia, NAVY, squadron emblems, serial numbers). They are
-removed for the game.
+not shipped with the game.
 
 ### Other candidates
 
@@ -71,6 +71,14 @@ Its front view sits about 0.16 m lower than its side view. The side view counts.
 |---|---|---|
 | Mesh, UVs, textures | own work, `tools/build_f14.py`, outlines measured in NASA CR-163098 | ours |
 | Number "14" | B612 Mono Bold, `assets/fonts/` | OFL 1.1 |
+| Panel lines | simplified from the same drawing | ours |
+
+## Origin of our F-16 (03.3)
+
+| Part | Origin | Rights |
+|---|---|---|
+| Mesh, UVs, textures | own work, `tools/build_f16.py`, outlines measured in the three-view by Marek Cel | ours; drawing CC0 1.0 |
+| Number "16" | B612 Mono Bold, `assets/fonts/` | OFL 1.1 |
 | Panel lines | simplified from the same drawing | ours |
 
 ### Photos (all perspective, for impression only)

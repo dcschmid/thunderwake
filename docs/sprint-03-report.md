@@ -1,7 +1,8 @@
 # Sprint 03 report: Aircraft Models & Animations
 
 Status: **03.1 done** (baseline, art direction, design lock), accepted by Daniel on 2026-12-23.
-**03.2 done** (F-14 model), accepted by Daniel on 2026-12-23. 03.3 not started.
+**03.2 done** (F-14 model), accepted by Daniel on 2026-12-23.
+**03.3 done** (F-16 model), accepted by Daniel on 2026-12-23. 03.4 not started.
 
 ## 03.1 Repository, aircraft art direction and design lock
 
@@ -168,3 +169,87 @@ Own estimate from the renders, not an approval. Open criteria are not converted 
 3. Slats, flaps and spoilers are only painted lines.
 4. The span at 68 degrees is 11.36 m instead of about 11.65 m. The cause was not examined and the
    difference was accepted, because the spread position matches exactly.
+
+## 03.3 F-16 second aircraft
+
+Start: `main` at `06c1ee5`, working tree clean. No game code, tuning value or shipped asset was changed.
+
+![F-14 and F-16](aircraft/f14-f16-comparison.jpg)
+
+Both jets in each row use the same camera, distance and scale. All views of the F-16:
+[aircraft/f16-contact-sheet.jpg](aircraft/f16-contact-sheet.jpg).
+
+### Result
+
+| File | Content |
+|---|---|
+| `tools/build_f16.py` | Shapes and paint of the F-16 |
+| `tools/aircraft_kit.py` | Helpers shared by both aircraft, moved out of `build_f14.py` |
+| `art/aircraft/f16/f16.blend` | Editable source: collections `airframe`, `moving_parts`, `anchors` |
+| `art/aircraft/f16/f16_basecolor.jpg`, `f16_orm.jpg`, `f16_normal.png` | Texture set, 2048 px |
+| `art/aircraft/f16/f16.glb` | Static export, 16,172 triangles, 2 materials, 1.73 MB, no animation |
+
+### Decisions
+
+- **Own mesh again.** The outline check came first this time. The downloaded F-16 failed it, see the
+  [design lock](aircraft/design-lock.md).
+- **One shared helper file** instead of 600 copied lines. After the move the F-14 script still produced byte-identical files.
+- **F-14 rudders repainted.** The comparison showed a bug from 03.2: the rudders were darker than the fins, because they
+  got no baked shadow value. Only the rudder paint changed; mesh, UVs and nodes are identical to 03.2.
+
+### Corrections after the first complete version
+
+1. Reversed faces on fuselage, underside and canopy (30,807 of the test rays), which also made the fuselage too grey.
+2. Outline: wider transition from fuselage to wing, rounder lower fuselage, stabilators at the drawn angle.
+3. Overlapping faces at the air brakes and a 4 cm gap at the top of the rudder closed.
+4. A grey band and wavy panel lines on the strakes removed.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| Length, span, stabilator span | 15.09 / 9.45 / 5.60 m, equal to the targets |
+| Outline over the drawing, top, side, front | PASS, judged by eye: about one line width, except the rounded tip rails, the fin cap in front view and the nozzle, about 5 cm wider from above; there the side view counts |
+| `.blend` copied to another folder, opened, edit mode, textures found | PASS, relative paths |
+| GLB re-imported: names, parents, pivots, axes, scale 1, no mirroring | PASS |
+| Holes: 760,266 rays from 26 directions | PASS, 0 |
+| Overlapping faces closer than 4 mm (flicker), same rays | PASS, 0 |
+| Stabilators ±0.4, flaperons and rudder ±0.35 rad against airframe and each other | PASS, no limit needed |
+| Zero-size faces, loose points, UVs outside the texture | PASS, none |
+| F-14 after the repaint: rays at 20 and 68 degrees, `.blend` reopened | PASS, 0 holes, 0 overlaps |
+| Both scripts run again, output compared with the repository | PASS, GLB and textures byte-identical |
+| `cargo fmt --check`, `cargo test --locked` | PASS, 74 passed, 1 ignored |
+| Loaded in the game, frame time, Radeon 780M | NOT RUN, part of 03.5 |
+| Movement in the game | NOT RUN, part of 03.4 and 03.5 |
+
+The overlay is kept locally (`art/aircraft/references/f16-overlay-sprint-03.3.jpg`).
+
+### Provisional quality rating
+
+Own estimate from the renders, not an approval. Open criteria are not converted to 100.
+
+| Criterion | F-14 | F-16 | Reason for the F-16 |
+|---|---|---|---|
+| Silhouette and proportions (35) | 32 | 32 | Outline matches; gun port, sensors and antennas are left out |
+| Geometry and shading (20) | 17 | 17 | Clean and closed; simple intake interior and burner |
+| Materials (15) | 12 | 12 | Same paint method; little wear, left and right share the texture except the fin |
+| Functional movement (15) | NOT RUN | NOT RUN | Pivots, neutral pose and clearance are checked, movement is not |
+| Readability in the game (15) | NOT RUN | NOT RUN | Only Blender pictures with the game's camera values |
+
+### Acceptance of 03.3
+
+| Point | Result |
+|---|---|
+| Two separate editable masters and two static GLBs | PASS |
+| F-16 clearly different from the F-14 in the normal view, same standard | PASS in Blender, NOT RUN in the game |
+| Axes, scale, paths and node names documented, GLB re-imported | PASS |
+| Moving parts neutral and correctly aligned, no sweep | PASS |
+| Comparison, corrections and rating documented | PASS |
+
+### Known limits
+
+1. The F-16 is 197 px wide in the chase view, the F-14 417 px. If that is too small in play, scale the visual child.
+2. Straight from behind, the orange fin is seen edge-on and almost disappears. Outline, off-white hull and dark
+   tips still separate the jets, but the F-16 has less contrast against a bright sky. Check in 03.5.
+3. Rudder and flaperons need their rest rotation in the game code, see the contract.
+4. Leading-edge flaps and air brakes do not move.

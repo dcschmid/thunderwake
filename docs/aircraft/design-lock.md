@@ -14,7 +14,11 @@ colours. **Not binding:** panel lines, small antennas, leftover pylons and gear 
 **Changed in 03.2:** the F-14 is our own mesh, built from outlines measured in the NASA drawing. Laid over
 that drawing, the downloaded F-14 has its whole front fuselage about 0.5 m too high, engine housings that are
 too shallow, and gloves and stabilators in the wrong place. 03.1 had only compared length and span. The
-file stays in the repository as a visual reference. Whether the F-16 model is good enough is checked in 03.3.
+file stays in the repository as a visual reference.
+
+**Changed in 03.3:** the F-16 is our own mesh too. Laid over the CC0 drawing, the downloaded F-16 fits from above, but
+its nose is about 0.2 m too high, the nozzle too low and the fin about 0.15 m too far aft. Gear, tanks and wings
+also share the same objects.
 
 Daniel suggested using a finished free model (2026-12-23). In 03.1 both jets were therefore meant to start
 from the CC0 models by **mgg8**. They were chosen because:
@@ -22,8 +26,6 @@ from the CC0 models by **mgg8**. They were chosen because:
 - both come from one author, so the two jets share one level of detail
 - CC0 allows changes and commercial use, without a duty to credit
 - they have real dimensions, and wings, stabilators, fins, gear, tanks and markings are separate parts
-
-For the F-16 the shape stays. Paint, markings, animation parts and game budget are our own work.
 
 ## Look
 
@@ -40,8 +42,8 @@ The dark fins and the orange tips are there to fix that.
 
 ## Proportions
 
-Both jets are built 1:1 in metres. The real F-16 has half the span of the F-14, so it will be about
-185 px wide in the chase view (calculated; the current F-14 measures 345 px at 120 m/s). If that is too
+Both jets are built 1:1 in metres. The real F-16 has half the span of the F-14. In Blender pictures with
+the values of the game camera the F-16 is 197 px wide and the F-14 417 px (1920x1080). If that is too
 small in play, use one uniform scale factor on the visual child, never a changed model.
 
 | F-14 | Target | Downloaded model | Our model (03.2) |
@@ -52,10 +54,15 @@ small in play, use one uniform scale factor on the visual child, never a changed
 | Stabilator span | 9.97 m | 9.62 m | 9.97 m |
 | Fin tip above the wing-hinge water line | 2.7 to 2.9 m | 2.85 m | 2.82 m |
 
-| F-16 | Target | Base model | Action |
+| F-16 | Target | Downloaded model | Our model (03.3) |
 |---|---|---|---|
-| Length with probe | 15.09 m | 15.12 m | none |
-| Span over the tip rails | 9.45 m | 9.44 m | none |
+| Length with probe | 15.09 m | 15.12 m | 15.09 m |
+| Span over the tip rails | 9.45 m | 9.44 m | 9.45 m |
+| Stabilator span | 5.6 m (drawing) | not measured | 5.60 m |
+
+Deliberate deviations of our F-16: probe 0.12 m longer than in the drawing, so that the table length is met; tip rails
+rounded; gun port, small antennas, sensors and gear doors left out; air brakes fixed; leading-edge flaps
+only painted.
 
 Outline features that must stay recognisable:
 
