@@ -66,7 +66,7 @@ fn usage(problem: &str) -> ! {
         eprintln!("{problem}\n");
     }
     eprintln!(
-        "sky-requiem [--windowed] [--size WIDTHxHEIGHT] [--no-vsync] [--script FILE] [--out DIR]\n\n\
+        "thunderwake-aces [--windowed] [--size WIDTHxHEIGHT] [--no-vsync] [--script FILE] [--out DIR]\n\n\
          --windowed        start in a window instead of borderless fullscreen\n\
          --size            window size, implies --windowed\n\
          --no-vsync        uncapped frame rate\n\

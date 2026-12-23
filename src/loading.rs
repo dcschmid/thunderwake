@@ -91,7 +91,12 @@ fn show_title(mut commands: Commands, assets: Res<AssetServer>) {
             GlobalZIndex(20),
         ))
         .with_children(|screen| {
-            screen.spawn(text("SKY REQUIEM", "fonts/B612Mono-Bold.ttf", 64.0, 1.0));
+            screen.spawn(text(
+                "THUNDERWAKE ACES",
+                "fonts/B612Mono-Bold.ttf",
+                64.0,
+                1.0,
+            ));
             screen.spawn(text(
                 "preparing flight",
                 "fonts/B612Mono-Regular.ttf",

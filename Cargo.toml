@@ -1,9 +1,9 @@
 [package]
-name = "sky-requiem"
+name = "thunderwake-aces"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97.1"
-description = "Sky Requiem - cinematic 2.5D arcade flight prototype"
+description = "THUNDERWAKE ACES - cinematic 2.5D arcade flight prototype"
 publish = false
 
 [dependencies]

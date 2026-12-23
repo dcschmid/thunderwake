@@ -1,4 +1,4 @@
-//! Sky Requiem - Phase 1 flight prototype.
+//! THUNDERWAKE ACES - Phase 1 flight prototype.
 
 mod camera;
 mod capture;
@@ -44,7 +44,7 @@ fn main() {
             })
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "Sky Requiem".into(),
+                    title: "THUNDERWAKE ACES — Flight Prototype".into(),
                     resolution: options.resolution.into(),
                     present_mode: if options.vsync {
                         PresentMode::AutoVsync

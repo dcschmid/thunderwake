@@ -1,4 +1,4 @@
-# Sky Requiem
+# THUNDERWAKE ACES
 
 A cinematic 2.5D arcade flight prototype. You fly an F-14 Tomcat over a mountainous coast: sea,
 islands, a winding fjord, an airfield, small towns and an aircraft carrier.
@@ -32,7 +32,7 @@ Windows needs the Visual Studio Build Tools with the "Desktop development with C
 cargo run --release
 ```
 
-The first build takes a few minutes. To pass the game on, copy `target/release/sky-requiem` and
+The first build takes a few minutes. To pass the game on, copy `target/release/thunderwake-aces` and
 the `assets` folder into the same directory.
 
 | Option | Effect |
