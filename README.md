@@ -1,12 +1,13 @@
-# THUNDERWAKE ACES
+# THUNDERWAKE
 
 A cinematic 2.5D arcade flight prototype. You fly an F-14 Tomcat over a mountainous coast: sea,
 islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 
 This is **phase 1**. It covers flight feel, camera and one environment. There are no enemies,
-weapons or missions.
+weapons or missions. Current version: 0.0.2, an internal pre-alpha. Its [release record](docs/release/0.0.2.md)
+lists the build, the tests and what is still open.
 
-![Flying into the fjord and above the coast](docs/screenshot.jpg)
+![Flying into the fjord, and through the mountains with the afterburner lit](docs/screenshot.jpg)
 
 ## Requirements
 
@@ -32,8 +33,11 @@ Windows needs the Visual Studio Build Tools with the "Desktop development with C
 cargo run --release
 ```
 
-The first build takes a few minutes. To pass the game on, copy `target/release/thunderwake-aces` and
-the `assets` folder into the same directory.
+The first build takes a few minutes.
+
+To pass the game on, run `tools/package_linux.sh OUTPUT_FOLDER`. It needs Podman, builds in an Ubuntu 22.04
+container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. A program built directly with
+`cargo build` needs at least the glibc version of the machine it was built on.
 
 | Option | Effect |
 |---|---|

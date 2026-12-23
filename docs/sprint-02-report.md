@@ -5,7 +5,8 @@ attitude), plus rolls and loops at Daniel's request.
 02.6: camera from close behind instead of the oblique bird's-eye view, at Daniel's request.
 02.7 done (instruments, pause, restart), accepted by Daniel on 2026-12-23.
 02.8 (tuning, playtest, QA) skipped: Daniel decided on 2026-12-23 that it is not needed. Its own checks
-were not run; what is still open is marked NOT RUN in the sections below. 02.9 not started.
+were not run; what is still open is marked NOT RUN in the sections below.
+02.9: `v0.0.2` accepted by Daniel on 2026-12-23 and released internally.
 
 Speeds and distances use the units of `assets/config/tuning.ron` (m/s, m). The HUD shows the same
 values in knots and feet: 100 m/s = 194 kt, 100 m = 328 ft. All are game values.
@@ -900,3 +901,12 @@ need no special case.
 - `src/config.rs`, `src/effects.rs`, `src/capture.rs`: reason of a refused file, trails, scripted flights
 - `tools/baseline_resets.txt`: 24 restarts
 - `README.md`: restart, focus, notice, test results
+
+## 02.9 Mini-release v0.0.2
+
+Accepted by Daniel on 2026-12-23. Build, archive, tests and open points are in the
+[release record](release/0.0.2.md).
+
+The displayed name, the package and the program are now THUNDERWAKE / `thunderwake` instead of
+"THUNDERWAKE ACES". The version went from 0.1.0, which was never tagged or released, to 0.0.2. Flight,
+camera and controls did not change in this package.

@@ -1,4 +1,4 @@
-// THUNDERWAKE ACES - flight, gamepad and camera tuning.
+// THUNDERWAKE - flight, gamepad and camera tuning.
 // Edit while the game runs, then press R (restart) to apply. A file with impossible values is
 // refused as a whole: the game keeps the values in use and names the reason in the log.
 // Units: metres, seconds, degrees. 100 m/s = 194 knots.

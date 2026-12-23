@@ -5146,8 +5146,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "thunderwake-aces"
-version = "0.1.0"
+name = "thunderwake"
+version = "0.0.2"
 dependencies = [
  "bevy",
  "ron",

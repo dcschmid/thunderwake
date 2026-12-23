@@ -1,4 +1,4 @@
-//! THUNDERWAKE ACES - Phase 1 flight prototype.
+//! THUNDERWAKE - Phase 1 flight prototype.
 
 mod camera;
 mod capture;
@@ -47,7 +47,12 @@ fn main() {
             })
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "THUNDERWAKE ACES — Flight Prototype".into(),
+                    title: concat!(
+                        "THUNDERWAKE v",
+                        env!("CARGO_PKG_VERSION"),
+                        " — Flight Prototype"
+                    )
+                    .into(),
                     resolution: options.resolution.into(),
                     present_mode: if options.vsync {
                         PresentMode::AutoVsync
