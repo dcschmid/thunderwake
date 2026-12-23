@@ -8,6 +8,7 @@ use bevy::{
 
 use crate::{
     GameState,
+    aircraft::ModelProblem,
     camera::CameraMode,
     config::Tuning,
     flight::{FEET, FlightState, KNOTS, SPEED_OF_SOUND, Shown, wrap_angle},
@@ -327,6 +328,7 @@ pub fn update(
     mode: Res<CameraMode>,
     terrain: Res<Terrain>,
     tuning: Res<Tuning>,
+    model: Res<ModelProblem>,
     diagnostics: Res<DiagnosticsStore>,
     aircraft: Single<&Shown>,
     mut readouts: Query<(&Readout, &mut Text, &mut TextColor, &mut Visibility)>,
@@ -387,9 +389,10 @@ pub fn update(
                 (if flying && blink { warning } else { "" }.into(), RED)
             }
             Readout::Notice => {
-                let problem = tuning.problem.as_ref();
-                let notice = problem.map(|p| format!("tuning.ron not applied: {p}"));
-                (notice.unwrap_or_default(), AMBER)
+                let tuning = tuning.problem.as_ref();
+                let tuning = tuning.map(|p| format!("tuning.ron not applied: {p}"));
+                let problems: Vec<_> = model.0.clone().into_iter().chain(tuning).collect();
+                (problems.join("\n"), AMBER)
             }
             Readout::Fps => {
                 if actions.toggle_fps {

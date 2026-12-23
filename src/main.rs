@@ -1,5 +1,6 @@
 //! THUNDERWAKE - Phase 1 flight prototype.
 
+mod aircraft;
 mod camera;
 mod capture;
 mod config;
@@ -23,6 +24,7 @@ use bevy::{
     window::{PresentMode, WindowFocused, WindowMode},
 };
 
+use aircraft::ModelProblem;
 use config::Tuning;
 use flight::FlightState;
 use input::Actions;
@@ -78,7 +80,9 @@ fn main() {
     ))
     .insert_resource(ClearColor(Color::BLACK))
     .insert_resource(GlobalAmbientLight::NONE)
-    .insert_resource(Tuning::load())
+    .insert_resource(options.aircraft)
+    .insert_resource(Tuning::load(options.aircraft))
+    .init_resource::<ModelProblem>()
     .init_resource::<input::Controls>()
     .init_resource::<Actions>()
     .init_resource::<camera::CameraMode>()
@@ -90,7 +94,7 @@ fn main() {
             (
                 environment::setup,
                 landmarks::setup,
-                effects::setup,
+                (aircraft::setup, effects::setup).chain(),
                 camera::setup,
                 hud::setup,
             ),
@@ -110,7 +114,9 @@ fn main() {
             environment::animate,
             camera::follow,
             effects::explode,
-            effects::animate_aircraft,
+            aircraft::replace_broken_model,
+            aircraft::animate,
+            effects::animate,
             effects::update_trails,
             effects::update_streaks,
             effects::update_explosions,

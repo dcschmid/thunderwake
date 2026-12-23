@@ -18,6 +18,7 @@ use bevy::{
 
 use super::*;
 use crate::{
+    aircraft::{Aircraft, ModelProblem, Pose},
     camera::CameraMode,
     flight::{FEET, KNOTS, Shown},
     hud::Readout,
@@ -57,6 +58,8 @@ impl Session {
             .init_resource::<Controls>()
             .init_resource::<Actions>()
             .init_resource::<CameraMode>()
+            .init_resource::<Aircraft>()
+            .init_resource::<ModelProblem>()
             .init_resource::<DiagnosticsStore>()
             .init_resource::<effects::EffectAssets>()
             .insert_resource(Terrain::flat(0.0))
@@ -76,9 +79,10 @@ impl Session {
                     .chain()
                     .after(change_state),
             );
-        let start = FlightState::start(&Tuning::load().flight);
+        let start = FlightState::start(&Tuning::load(Aircraft::F14).flight);
         app.world_mut().spawn((
             Shown::new(&start),
+            Pose::default(),
             start,
             Transform::default(),
             Visibility::default(),
@@ -175,7 +179,12 @@ impl Session {
 
     /// Puts the aircraft somewhere, with nothing left of the flight before.
     fn place(&mut self, position: Vec3, heading: f32, speed: f32) {
-        let state = FlightState::at(position, heading, speed, &Tuning::load().flight);
+        let state = FlightState::at(
+            position,
+            heading,
+            speed,
+            &Tuning::load(Aircraft::F14).flight,
+        );
         let world = self.app.world_mut();
         *world.query::<&mut FlightState>().single_mut(world).unwrap() = state;
     }
@@ -260,7 +269,7 @@ impl Session {
 
     /// A fresh flight in every respect: state, picture, instruments, screen.
     fn assert_fresh(&mut self, fresh: &Picture, how: &str) {
-        let start = FlightState::start(&Tuning::load().flight);
+        let start = FlightState::start(&Tuning::load(Aircraft::F14).flight);
         assert_eq!(self.flight(), start, "{how}");
         assert_eq!(self.state(), GameState::Flying, "{how}");
         assert_eq!(self.screen(), None, "{how}");
@@ -343,7 +352,7 @@ fn a_restart_is_complete_from_every_situation() {
 
 #[test]
 fn controls_held_through_a_restart_wait_until_they_are_released() {
-    let start = FlightState::start(&Tuning::load().flight);
+    let start = FlightState::start(&Tuning::load(Aircraft::F14).flight);
     for crashed in [false, true] {
         let mut s = Session::new();
         let held = [

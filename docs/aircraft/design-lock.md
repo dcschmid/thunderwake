@@ -1,13 +1,13 @@
 # Aircraft design lock
 
-Status: locked in Sprint 03.1, livery accepted by Daniel on 2026-12-23. The F-14 is the default aircraft, the F-16 is the internal
+Status: locked in Sprint 03.1. Livery replaced in 03.5 at Daniel's request, see below. The F-14 is the default aircraft, the F-16 is the internal
 second variant. Node names, axes, pivots and budgets are in [asset-contract.md](asset-contract.md),
 sources and licences in [references.md](references.md).
 
 ![Design lock sheet](design-lock.jpg)
 
-The sheet is a concept render, not the game asset. **Binding:** outline, proportions, colour areas and
-colours. **Not binding:** panel lines, small antennas, leftover pylons and gear parts, exact edges.
+The sheet is a concept render, not the game asset, and still shows the first livery. **Binding:** outline and
+proportions. **Not binding:** colours (see Livery), panel lines, small antennas, leftover pylons and gear parts, exact edges.
 
 ## Base models
 
@@ -38,7 +38,7 @@ detail. The jet is seen from behind and above, so the upper side, the fins and t
 | Overview | about 4.9 to 3.3 px/m | Only outline and large colour areas survive |
 
 The current jet almost disappears in front of the hazy mountains (luminance contrast about 1.0 to 1.1).
-The dark fins and the orange tips are there to fix that.
+That was the jet of `v0.0.2`. Since 03.5 both jets are darker than the haze and stand out by that.
 
 ## Proportions
 
@@ -73,22 +73,28 @@ Outline features that must stay recognisable:
 
 ## Livery
 
-One palette for both jets, with swapped roles, so that they are never confused.
+**Changed in 03.5:** Daniel asked for realistic colours (2026-12-23). The grey, slate and orange paint of 03.1 is gone. Both jets now wear
+the camouflage of their real service, in greys of the US Federal Standard 595 (FS).
 
-| Colour | sRGB | F-14 | F-16 |
-|---|---|---|---|
-| Cool light grey | `#9A9FA1` | hull | - |
-| Warm off-white | `#C9C4B6` | - | hull |
-| Dark slate | `#2A3038` | fins, stabilator tips, nose | wing and stabilator tips, nose, fin cap, number |
-| BrimFrame orange | `#F97316` | fin tips, wing tips | fin |
-| Light | `#E9E6DD` | number | - |
-| Canopy glass, opaque | `#10161C` | canopy | canopy |
-| Nozzle metal | `#5A5652` | nozzles | nozzle |
+| Area | F-14, US Navy tactical scheme | F-16, US Air Force three-tone scheme |
+|---|---|---|
+| Upper side | FS 35237, `#79878C` | FS 36118, `#595F66`, from the cockpit backwards |
+| Sides, nose | FS 36320, `#8B969F` | FS 36270, `#82888B` |
+| Fins | FS 36320 | FS 36270, also the stabilators |
+| Underside, F-14 engine housings | FS 36375, `#9BA3AA` | FS 36375 |
+| Number | FS 36118 | FS 36118 |
+| Canopy glass, opaque | `#10161C` | `#10161C` |
+| Nozzle metal | `#5A5652` | `#5A5652` |
 
-- Numbers: `14` and `16` in B612 Mono Bold (already in the repository, OFL).
+- **Darker in the texture:** the game's sunlight shows a surface about twice as bright as its paint, so the true greys looked almost white. All
+  paint is therefore multiplied by 0.72 (`SUNLIT` in `tools/aircraft_kit.py`). The top of the F-14 then appears as about `#85919A`.
+- Borders between the greys are soft, like sprayed paint. Wear is a little stronger than before, the radome slightly darker.
+- Numbers: `14` and `16` in B612 Mono Bold (already in the repository, OFL). Real numbers of this kind are also grey on grey.
 - No national insignia, service names, squadron marks, manufacturer logos or real serial numbers.
-- Roughness: hull about 0.55, canopy about 0.12, nozzle about 0.4 with metal.
+- Roughness: hull about 0.6, canopy about 0.1, nozzle about 0.4 with metal.
 - The canopy is opaque. No cockpit interior and no transparent material.
+
+Sources are in [references.md](references.md).
 
 ## Configuration
 

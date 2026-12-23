@@ -3,7 +3,8 @@
 Status: **03.1 done** (baseline, art direction, design lock), accepted by Daniel on 2026-12-23.
 **03.2 done** (F-14 model), accepted by Daniel on 2026-12-23.
 **03.3 done** (F-16 model), accepted by Daniel on 2026-12-23.
-**03.4 done** (moving parts), accepted by Daniel on 2026-12-23. 03.5 not started.
+**03.4 done** (moving parts), accepted by Daniel on 2026-12-23.
+**03.5 done** (both jets in the game, own flight values), not yet flown or accepted by Daniel. 03.6 not started.
 
 ## 03.1 Repository, aircraft art direction and design lock
 
@@ -334,3 +335,118 @@ The rating "Functional movement" stays NOT RUN until the parts move in the game.
 
 1. The movement of the F-16 is small in the chase view, because the jet is small. Judge it in 03.5; the factors can be tuned.
 2. `v0.0.2` tilts the stabilators the wrong way when rolling. Not changed here, because game code belongs to 03.5.
+
+## 03.5 Both aircraft in the game
+
+Start: `main` at `4e41e35`, working tree clean.
+
+![Both aircraft in the game](aircraft/in-game.jpg)
+
+The close-ups were taken with a camera moved closer for the picture only.
+
+### Result
+
+| File | Content |
+|---|---|
+| `src/aircraft.rs` (new) | The two aircraft: ID, file, node names, moving parts, pose, missing files |
+| `src/effects.rs` | Flames, glow, light, trails and lamps now hang on the anchors of the model, for one or two engines |
+| `src/config.rs`, `assets/config/tuning.ron` | One set of flight values per aircraft |
+| `src/capture.rs`, `src/main.rs`, `src/hud.rs` | Option `--aircraft f14` or `f16`, start-up, message for an unusable model |
+| `src/flight.rs`, `src/tests.rs` | Tests for both aircraft; the flight model itself is unchanged |
+| `assets/models/f14.glb`, `assets/models/f16.glb` | Copies of the finished exports; the old CC BY F-14 is gone |
+| [aircraft/flight-values.md](aircraft/flight-values.md) (new) | Reasons, sources and measured result of the flight values |
+| `tools/aircraft_kit.py`, `tools/build_f14.py`, `tools/build_f16.py`, `art/aircraft/` | New paint, both models built again; shapes unchanged (21136 and 16172 triangles) |
+| Sheets and preview clip in `docs/aircraft/` | Rendered again with the new paint |
+| Contracts, `assets/CREDITS.md`, `README.md`, `tools/prepare_models.py` | Brought in line |
+
+### Decisions
+
+- **Own flight values for each aircraft.** Daniel asked for this during the package ("weil sich beide realistisch unterschiedlich
+  fliegen sollen"). It outranks the sentence "no invented flight physics" of the package. The F-14 keeps its approved values, the F-16 is
+  derived from the ratios of the real aircraft. The flight model is the same for both.
+- **Realistic colours.** Daniel asked for this after the first version of 03.5. It replaces the livery accepted in 03.1. The F-14 wears the
+  three greys of the US Navy, the F-16 those of the US Air Force, without insignia or squadron marks. Values and sources:
+  [aircraft/design-lock.md](aircraft/design-lock.md).
+- **Paint darker than the standard.** With the exact values the F-14 still looked almost white and vanished in front of the mountains. Factors
+  1, 0.86 and 0.72 were compared in the game; 0.72 was chosen.
+- **`--aircraft` is the switch.** The game already had command line options for development. No menu, no key.
+- **Real size for both.** The F-16 stays about half as wide as the F-14 on screen. It is clearly visible in all pictures, so it is not enlarged.
+- **A pink dart replaces an unusable model.** The project had no placeholder. Without one the player would steer something invisible.
+
+### Corrected on the way
+
+- The stabilators moved the wrong way when rolling (fault of `v0.0.2`).
+- A model that cannot be loaded no longer holds up the title screen for 25 seconds.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --all-targets --locked -- -D warnings` | PASS |
+| `cargo test --locked` | PASS, 84 passed, 1 ignored (prints measurements) |
+| `cargo build --release --locked` | PASS |
+| Real files loaded in a test: all nodes found, right number of parts, engines, trails and lights, nothing added after 20 restarts | PASS, both |
+| Movement in a test: directions, limits, no jumps, exact rest pose after a restart, aircraft transform untouched | PASS, both |
+| `tools/check_aircraft.py` after the new paint | PASS, F-14 31 of 31, F-16 25 of 25 |
+| F-14 flight values, gamepad and camera values compared with `v0.0.2` | PASS, identical |
+
+Runs of the release build in a hidden window, F-14 and F-16 each:
+
+The first script was flown again with the new paint. The others ran before it; only textures have changed since.
+
+| Script | Result |
+|---|---|
+| `tools/baseline_aircraft.txt`: both cameras, sweep, afterburner, turns, climb, dive, restart | PASS. F-14 on the RTX 5070, F-16 on the Radeon 890M |
+| `tools/baseline_states.txt`: pause, restart in a turn and in the pause, map edge, crash | PASS |
+| `tools/baseline_stunts.txt`: loops and rolls, also with afterburner and in the overview camera | PASS |
+| `tools/baseline_resets.txt`: 24 restarts | PASS, always the same start and the same number of entities (F-14 1606, F-16 1597) |
+| Missing `f16.glb`, truncated `f14.glb` | PASS, message on screen and in the log, dart, game flies on and restarts |
+
+| Not checked | |
+|---|---|
+| Flown by hand, keyboard and gamepad on the real window | NOT RUN |
+| Radeon 780M, Windows | NOT RUN, not available |
+
+### Frame times
+
+Measured before the new paint, texture sizes are the same. 1920x1080, VSync off, release build, old and new one after the other. Median in ms, range over the runs:
+
+| | Sea | Forest | Mountains, afterburner |
+|---|---|---|---|
+| RTX 5070, `v0.0.2` model (4 runs) | 6.7 to 7.6 | 6.5 to 7.7 | 6.7 to 7.1 |
+| RTX 5070, F-14 (3 runs) | 6.8 to 7.3 | 7.0 to 8.8 | 6.8 to 7.5 |
+| RTX 5070, F-16 (1 run) | 6.8 | 6.8 | 6.8 |
+| Radeon 890M, `v0.0.2` model (2 runs) | 8.7 | 12.0 to 12.9 | 12.2 to 13.0 |
+| Radeon 890M, F-14 (1 run) | 8.6 | 12.5 | 12.5 |
+| Radeon 890M, F-16 (1 run) | 8.6 | 12.3 | 12.8 |
+
+No difference beyond the scatter between runs of the same version. Other programs were open, so small differences would not show.
+
+### Quality rating, open criteria
+
+Own estimate, not an approval. The other criteria are rated in 03.2 and 03.3.
+
+| Criterion | F-14 | F-16 | Reason |
+|---|---|---|---|
+| Functional movement (15) | 13 | 12 | All parts move correctly and smoothly; spoilers, slats and flaps do not; small on the F-16 |
+| Readability in the game (15) | 13 | 11 | Outlines are clear and the greys tell the jets apart; both are camouflaged, the F-16 is small |
+
+### Acceptance of 03.5
+
+| Point | Result |
+|---|---|
+| Project compiles; format, lint, tests and build run | PASS |
+| F-14 and F-16 visible in the flight prototype with correct direction, size and camera | PASS |
+| Animation stable in neutral and active state | PASS |
+| Missing assets give a visible message instead of a crash | PASS |
+| Restart and reset clean up | PASS |
+| Controls, HUD, pause and camera work as before | PASS in tests and scripted flights, by hand NOT RUN |
+| Pictures of both jets, commands and results | PASS |
+
+### Known limits
+
+1. Nobody has flown the F-16 by hand yet. Its values are calculated; how they feel is for Daniel to judge.
+2. The jets no longer have signal colours. Against bright mountains they stand out better than before, against dark sea a little less.
+3. The 13 parked F-14s still use the old model and paint. No package covers this yet.
+4. The picture in `README.md` still shows the old F-14.

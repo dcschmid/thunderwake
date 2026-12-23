@@ -327,6 +327,11 @@ def rasterise(objects, density, unique):
 
 # ------------------------------------------------------------------------------------------ painting
 
+# The game's sunlight shows a surface about twice as bright as its paint. All paint is darkened by this factor (on the sRGB
+# value), so that the greys look right in the game and not almost white.
+SUNLIT = 0.72
+
+
 def rgb(code):
     return np.array([int(code[i:i + 2], 16) / 255 for i in (0, 2, 4)], np.float32)
 
@@ -404,6 +409,18 @@ class Canvas:
             self.rough[mask] = self.rough[mask] * (1 - k) + r * k
         if m is not None:
             self.metal[mask] = self.metal[mask] * (1 - k) + m * k
+
+    def camouflage(self, mask, upper, lower, above, below, start=None):
+        """Upper and lower colour by the slope of the surface, with soft borders; the base colour stays in between.
+
+        start: the upper colour begins at this distance behind the nose, as a function of y.
+        """
+        up = self.nor[..., 2] / np.maximum(np.linalg.norm(self.nor, axis=-1), 1e-6)
+        k = np.clip((up - above) / 0.12 + 0.5, 0, 1)
+        if start:
+            k = k * np.clip((self.x - start(self.y)) / 0.15 + 0.5, 0, 1)
+        self.fill(mask, k.astype(np.float32), upper)
+        self.fill(mask, np.clip((below - up) / 0.12 + 0.5, 0, 1).astype(np.float32), lower)
 
     def groove(self, mask, d, width=0.007, depth=0.004, shade=0.42):
         g = np.exp(-(d / max(width, self.px * 0.75)) ** 2)

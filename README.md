@@ -1,6 +1,6 @@
 # THUNDERWAKE
 
-A cinematic 2.5D arcade flight prototype. You fly an F-14 Tomcat over a mountainous coast: sea,
+A cinematic 2.5D arcade flight prototype. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast: sea,
 islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 
 This is **phase 1**. It covers flight feel, camera and one environment. There are no enemies,
@@ -43,6 +43,7 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 |---|---|
 | `--windowed`, `--size 1600x900` | window instead of borderless fullscreen |
 | `--no-vsync` | uncapped frame rate |
+| `--aircraft f16` | fly the F-16 instead of the F-14 |
 | `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt` |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one.
@@ -72,9 +73,22 @@ when its window loses the focus. Flying into the ground, the sea,
 the carrier, the lighthouse or the airfield tower and hangars destroys the aircraft. At the edge of
 the map the autopilot turns you back.
 
+## The two aircraft
+
+| | F-14 (default) | F-16 |
+|---|---|---|
+| Top speed with afterburner | Mach 1.38 | Mach 1.21 |
+| Acceleration | slower | about a fifth faster |
+| Turning | tighter when slow, wings spread | tighter when fast |
+| Rolls, loops, response | heavier | quicker, smaller loops |
+
+They have separate flight values, taken from the differences between the real aircraft and scaled to the arcade
+flight model: [docs/aircraft/flight-values.md](docs/aircraft/flight-values.md).
+
 ## Tuning
 
-All flight, gamepad, camera and graphics values are in `assets/config/tuning.ron`, with comments.
+All flight, gamepad, camera and graphics values are in `assets/config/tuning.ron`, with comments. The flight
+values exist twice, as `f14` and `f16`.
 Edit the file while the game runs and press R to apply everything except the `graphics` section,
 which is read at start-up. If the file contains an impossible value, the game keeps the values in use
 and names the reason on the screen and in the terminal. For slower GPUs, set `antialiasing: 1` first.
@@ -83,7 +97,8 @@ and names the reason on the screen and in the terminal. For slower GPUs, set `an
 
 | Asset | Author | Licence |
 |---|---|---|
-| F-14 Tomcat, flying and parked (modified) | [dwsd](https://sketchfab.com/dwsd) | CC BY 4.0 |
+| F-14 and F-16, flying | made for this project | - |
+| F-14 Tomcat, parked (modified) | [dwsd](https://sketchfab.com/dwsd) | CC BY 4.0 |
 | Gerald Ford aircraft carrier (rescaled) | [Uxman](https://sketchfab.com/Usman1684) | CC BY 4.0 |
 | Ground textures | [Poly Haven](https://polyhaven.com) | CC0 |
 | B612 Mono font | The B612 Project Authors | SIL OFL 1.1 |
@@ -112,7 +127,7 @@ earlier, steeper camera):
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 74 passed |
+| `cargo test` | 84 passed |
 | Keyboard: every control in the running game | 12 of 12 passed |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |

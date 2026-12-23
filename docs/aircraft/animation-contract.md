@@ -6,12 +6,12 @@ anchors are in [asset-contract.md](asset-contract.md).
 
 ![All poses](animation-poses.jpg)
 
-The same as a film of 22 seconds: [animation-preview.mp4](animation-preview.mp4). Both were made in Blender. **The game does
-not use these files and formulas yet**, that is part of 03.5.
+The same as a film of 22 seconds: [animation-preview.mp4](animation-preview.mp4). Both were made in Blender. The game uses the
+same formulas since 03.5 (`Part::rotation` in `src/aircraft.rs`).
 
 ## Mechanism
 
-- **All parts are moved by the game**, with a local rotation per node, as `animate_aircraft` in `src/effects.rs` does today.
+- **All parts are moved by the game**, with a local rotation per node, by `animate` in `src/aircraft.rs`.
   The GLB files contain no animation clips, so nothing can work against the game.
 - The `.blend` files contain one clip each, `f14_preview` and `f16_preview` (24 frames per second, starts and ends neutral, a
   marker names every pose). They are only for looking at the movement and are not exported.
@@ -63,26 +63,30 @@ start from it. Never turn the current rotation further, that would drift.
 
 ## Smoothing and reset
 
-- Ease every parameter towards its target: `value += (target - value) * (1 - exp(-rate * dt))`. Proposed rates: `sweep` 2.2 per
-  second (as today), the others 10 per second. An interrupted movement then simply continues from where it is.
+- Ease every parameter towards its target: `value += (target - value) * (1 - exp(-rate * dt))`. Rates: `sweep` 2.2 per
+  second, the others 10 per second. An interrupted movement then simply continues from where it is.
 - Without input `pitch`, `roll` and `yaw` return to 0.
 - On restart set `pitch`, `roll` and `yaw` to 0 and `sweep` to the value for the start speed **at once**, without easing.
-  `reset` in `src/effects.rs` already does this for the wings.
+  `reset` in `src/effects.rs` does this.
 
-## Proposal for 03.5
+## What drives the parameters
 
-| Parameter | Existing source in the game |
+Implemented in `Pose::wanted` in `src/aircraft.rs`. All values are clamped to their range and then eased. The simulation never reads
+them.
+
+| Parameter | Source |
 |---|---|
-| `sweep` | `wing_sweep(speed)`: 0 at 180 m/s, 1 at 330 m/s |
-| `pitch` | `climb_velocity` and `load()`, as today; loops +1 |
-| `roll` | `turn_velocity`; during a roll its direction |
-| `yaw` | a small share of `turn` |
+| `sweep` | F-14: speed, 0 at 180 m/s, 1 at 330 m/s. F-16: always 0 |
+| `pitch` | `1.4 * climb_velocity + 0.64 * abs(turn)`; 1 during a loop |
+| `roll` | `0.32 * turn_velocity`; during a roll its direction, 1 or -1 |
+| `yaw` | `0.3 * turn` |
 
-**Two things in `animate_aircraft` do not fit the new files:**
+A pause stops the movement, because game time stands still. A crash hides the whole aircraft until the restart.
 
-1. **The stabilators roll the wrong way today.** `roll - pitch` lowers the right rear edge when the jet rolls right. It must
-   rise. The formula above has the correct sign.
-2. The current model stores its wings at 68 degrees, the new one at 20 degrees. `WING_TRAVEL * (1 - sweep)` has to be replaced.
+`v0.0.2` lowered the right rear edge when the jet rolled right. That was wrong and is corrected since 03.5.
+
+To look at a single pose, use a script (format in `tools/tour.txt`): `pose` sets the speed and with it the sweep, `input` moves the
+controls, `shot` saves a picture.
 
 ## Not animated
 

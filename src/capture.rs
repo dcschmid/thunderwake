@@ -10,7 +10,9 @@ use bevy::{
 };
 
 use crate::{
-    GameState, camera,
+    GameState,
+    aircraft::Aircraft,
+    camera,
     config::Tuning,
     effects,
     flight::FlightState,
@@ -21,6 +23,7 @@ pub struct Options {
     pub windowed: bool,
     pub vsync: bool,
     pub resolution: (u32, u32),
+    pub aircraft: Aircraft,
     script: Option<PathBuf>,
     out: PathBuf,
 }
@@ -31,6 +34,7 @@ impl Options {
             windowed: false,
             vsync: true,
             resolution: (1920, 1080),
+            aircraft: Aircraft::default(),
             script: None,
             out: "screenshots".into(),
         };
@@ -52,6 +56,10 @@ impl Options {
                         parsed.unwrap_or_else(|| usage("--size expects WIDTHxHEIGHT"));
                     options.windowed = true;
                 }
+                "--aircraft" => {
+                    options.aircraft = Aircraft::from_id(&value().to_lowercase())
+                        .unwrap_or_else(|| usage("--aircraft expects f14 or f16"));
+                }
                 "--script" => options.script = Some(value().into()),
                 "--out" => options.out = value().into(),
                 "--help" | "-h" => usage(""),
@@ -67,10 +75,12 @@ fn usage(problem: &str) -> ! {
         eprintln!("{problem}\n");
     }
     eprintln!(
-        "thunderwake [--windowed] [--size WIDTHxHEIGHT] [--no-vsync] [--script FILE] [--out DIR]\n\n\
+        "thunderwake [--windowed] [--size WIDTHxHEIGHT] [--no-vsync]\n\
+         \x20           [--aircraft f14|f16] [--script FILE] [--out DIR]\n\n\
          --windowed        start in a window instead of borderless fullscreen\n\
          --size            window size, implies --windowed\n\
          --no-vsync        uncapped frame rate\n\
+         --aircraft        aircraft to fly, model and flight values; f14 is the default\n\
          --script, --out   replay a scripted test flight and store its screenshots"
     );
     std::process::exit(if problem.is_empty() { 0 } else { 2 })
@@ -132,6 +142,7 @@ fn run_script(
     mut actions: ResMut<Actions>,
     mut aircraft: Single<&mut FlightState>,
     mode: Res<camera::CameraMode>,
+    kind: Res<Aircraft>,
     state: Res<State<GameState>>,
     entities: Query<()>,
     mut focus: ResMut<Messages<WindowFocused>>,
@@ -192,7 +203,8 @@ fn run_script(
             }
             // state LABEL: print where the aircraft is
             "state" => println!(
-                "[{at:6.2}] {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {}",
+                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {}",
+                kind.id(),
                 words.get(1).map_or("", String::as_str),
                 aircraft.position,
                 aircraft.heading.to_degrees(),

@@ -5,18 +5,38 @@ use std::{ops::RangeInclusive, path::PathBuf};
 use bevy::prelude::*;
 use serde::Deserialize;
 
+use crate::aircraft::Aircraft;
+
 const DEFAULTS: &str = include_str!("../assets/config/tuning.ron");
 
-#[derive(Resource, Deserialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
+#[derive(Resource, Clone, Debug)]
 pub struct Tuning {
+    aircraft: Aircraft,
+    /// The values of the aircraft being flown.
     pub flight: FlightTuning,
     pub input: InputTuning,
     pub camera: CameraTuning,
     pub graphics: GraphicsTuning,
     /// Why the file could not be used the last time it was read.
-    #[serde(skip)]
     pub problem: Option<String>,
+}
+
+/// The file as it is written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TuningFile {
+    flight: FlightSets,
+    input: InputTuning,
+    camera: CameraTuning,
+    graphics: GraphicsTuning,
+}
+
+/// One complete set of flight values per aircraft.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FlightSets {
+    f14: FlightTuning,
+    f16: FlightTuning,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -98,7 +118,7 @@ pub struct OrthographicTuning {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self::parse(DEFAULTS).expect("built-in tuning.ron is valid")
+        Self::built_in(Aircraft::default())
     }
 }
 
@@ -112,9 +132,13 @@ pub struct GraphicsTuning {
 }
 
 impl Tuning {
+    pub fn built_in(aircraft: Aircraft) -> Self {
+        Self::parse(DEFAULTS, aircraft).expect("built-in tuning.ron is valid")
+    }
+
     /// The values at start-up: built-in ones, replaced by the tuning file if that is usable.
-    pub fn load() -> Self {
-        let mut tuning = Self::default();
+    pub fn load(aircraft: Aircraft) -> Self {
+        let mut tuning = Self::built_in(aircraft);
         tuning.reload();
         tuning
     }
@@ -124,7 +148,7 @@ impl Tuning {
         let path = asset_dir().join("config/tuning.ron");
         let parsed = std::fs::read_to_string(&path)
             .map_err(|e| e.to_string())
-            .and_then(|text| Self::parse(&text));
+            .and_then(|text| Self::parse(&text, self.aircraft));
         match parsed {
             Ok(tuning) => *self = tuning,
             Err(error) => {
@@ -134,23 +158,57 @@ impl Tuning {
         }
     }
 
-    fn parse(text: &str) -> Result<Self, String> {
-        let tuning: Self = ron::from_str(text).map_err(|e| e.to_string())?;
-        for (name, value, allowed) in tuning.limits() {
-            // Also false for NaN.
-            if !allowed.contains(&value) {
-                let (from, to) = allowed.into_inner();
-                return Err(format!("{name} is {value}, allowed is {from} to {to}"));
+    /// Checks the values of both aircraft, whichever is flown.
+    fn parse(text: &str, aircraft: Aircraft) -> Result<Self, String> {
+        let file: TuningFile = ron::from_str(text).map_err(|e| e.to_string())?;
+        let sets = [
+            ("f14: ", file.flight.f14.limits()),
+            ("f16: ", file.flight.f16.limits()),
+            ("", file.input.limits()),
+        ];
+        for (set, limits) in sets {
+            for (name, value, allowed) in limits {
+                // Also false for NaN.
+                if !allowed.contains(&value) {
+                    let (from, to) = allowed.into_inner();
+                    return Err(format!("{set}{name} is {value}, allowed is {from} to {to}"));
+                }
             }
         }
-        Ok(tuning)
+        Ok(Self {
+            aircraft,
+            flight: match aircraft {
+                Aircraft::F14 => file.flight.f14,
+                Aircraft::F16 => file.flight.f16,
+            },
+            input: file.input,
+            camera: file.camera,
+            graphics: file.graphics,
+            problem: None,
+        })
     }
+}
 
+type Limits = Vec<(&'static str, f32, RangeInclusive<f32>)>;
+
+impl InputTuning {
+    fn limits(&self) -> Limits {
+        vec![
+            ("deadzone", self.deadzone, 0.0..=0.9),
+            (
+                "full_deflection",
+                self.full_deflection,
+                self.deadzone + 0.01..=1.0,
+            ),
+        ]
+    }
+}
+
+impl FlightTuning {
     /// What the simulation can work with. Wide on purpose: this keeps the flight state sound, it
     /// does not judge the feel.
-    fn limits(&self) -> Vec<(&'static str, f32, RangeInclusive<f32>)> {
-        let f = &self.flight;
-        let i = &self.input;
+    fn limits(&self) -> Limits {
+        let f = self;
         vec![
             ("min_speed", f.min_speed, 10.0..=1000.0),
             ("max_speed", f.max_speed, f.min_speed + 1.0..=1500.0),
@@ -192,12 +250,6 @@ impl Tuning {
             ("loop_duration", f.loop_duration, 1.0..=20.0),
             ("crash_clearance", f.crash_clearance, 0.0..=50.0),
             ("play_radius", f.play_radius, 1000.0..=100_000.0),
-            ("deadzone", i.deadzone, 0.0..=0.9),
-            (
-                "full_deflection",
-                i.full_deflection,
-                i.deadzone + 0.01..=1.0,
-            ),
         ]
     }
 }
@@ -220,15 +272,13 @@ pub fn asset_dir() -> PathBuf {
 pub mod tests {
     use super::*;
 
-    /// The built-in file with one value replaced.
-    fn with(name: &str, value: &str) -> Result<Tuning, String> {
-        let start = DEFAULTS.find(&format!(" {name}: ")).expect(name) + name.len() + 3;
+    /// The built-in file with one value replaced, flight values in the set of this aircraft.
+    fn with(aircraft: Aircraft, name: &str, value: &str) -> Result<Tuning, String> {
+        let set = DEFAULTS.find(&format!(" {}: (", aircraft.id())).unwrap();
+        let start = set + DEFAULTS[set..].find(&format!(" {name}: ")).expect(name) + name.len() + 3;
         let end = start + DEFAULTS[start..].find(',').unwrap();
-        Tuning::parse(&format!(
-            "{}{value}{}",
-            &DEFAULTS[..start],
-            &DEFAULTS[end..]
-        ))
+        let text = format!("{}{value}{}", &DEFAULTS[..start], &DEFAULTS[end..]);
+        Tuning::parse(&text, aircraft)
     }
 
     #[test]
@@ -246,22 +296,40 @@ pub mod tests {
             ("max_climb_angle", "inf"),
             ("full_deflection", "0.1"),
         ] {
-            let error = with(name, value).expect_err(name);
+            let error = with(Aircraft::F14, name, value).expect_err(name);
             assert!(error.contains(name) || name == "min_speed", "{error}");
         }
-        assert!(with("ceiling", "oops").is_err());
-        assert!(with("ceiling", "2500.0").is_ok());
+        assert!(with(Aircraft::F14, "ceiling", "oops").is_err());
+        assert!(with(Aircraft::F14, "ceiling", "2500.0").is_ok());
+    }
+
+    #[test]
+    fn each_aircraft_reads_its_own_values() {
+        for aircraft in Aircraft::ALL {
+            let other = Aircraft::ALL.into_iter().find(|a| *a != aircraft).unwrap();
+            let changed = with(aircraft, "ceiling", "2500.0").unwrap();
+            assert_eq!(changed.flight.ceiling, 2500.0);
+            assert_eq!(Tuning::built_in(other).flight.ceiling, 3200.0);
+            // A mistake in the set that is not flown is reported as well, with its name.
+            let error = with(aircraft, "max_speed", "80.0").unwrap_err();
+            assert!(error.starts_with(aircraft.id()), "{error}");
+        }
     }
 
     /// Every value at both ends of its range, as far as the other values allow it.
     pub fn extremes() -> Vec<(String, Tuning)> {
-        Tuning::default()
-            .limits()
-            .into_iter()
-            .flat_map(|(name, _, range)| {
-                [*range.start(), *range.end()].map(|v| (format!("{name} {v}"), name, v))
-            })
-            .filter_map(|(label, name, v)| Some((label, with(name, &format!("{v:?}")).ok()?)))
-            .collect()
+        let mut all = Vec::new();
+        for aircraft in Aircraft::ALL {
+            let tuning = Tuning::built_in(aircraft);
+            let limits = [tuning.flight.limits(), tuning.input.limits()].concat();
+            for (name, _, range) in limits {
+                for value in [*range.start(), *range.end()] {
+                    if let Ok(tuning) = with(aircraft, name, &format!("{value:?}")) {
+                        all.push((format!("{} {name} {value}", aircraft.id()), tuning));
+                    }
+                }
+            }
+        }
+        all
     }
 }

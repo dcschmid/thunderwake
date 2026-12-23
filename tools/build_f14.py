@@ -18,8 +18,8 @@ import numpy as np
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from aircraft_kit import (CHARTS, Canvas, Part, Vector, arc, at, blade, box, chart, chord_points, curve, empty, join, line, mirror, noise, quarter,
-                          rounded, run, surface)
+from aircraft_kit import (CHARTS, SUNLIT, Canvas, Part, Vector, arc, at, blade, box, chart, chord_points, curve, empty, join, line, mirror, noise,
+                          quarter, rounded, run, surface)
 
 HINGE_X, HINGE_Y = 10.95, 2.72
 STAB_PIVOT = (16.6, 2.0, -0.42)
@@ -368,7 +368,9 @@ def build(fixed, moving, anchors):
 
 # --------------------------------------------------------------------------------------- painting
 
-HULL, SLATE, ORANGE, LIGHT, GLASS, METAL, SOOT = "9A9FA1", "2A3038", "F97316", "E9E6DD", "10161C", "5A5652", "14171A"
+# US Navy three-tone tactical scheme: FS 35237 above, FS 36320 on the sides and fins, FS 36375 below; the number is FS 36118
+UPPER, SIDE, LOWER, MARK = "79878C", "8B969F", "9BA3AA", "595F66"
+GLASS, METAL, SOOT = "10161C", "5A5652", "14171A"
 
 
 SLAT = [(11.13, 3.45), (12.98, 8.85), (12.66, 8.93)]
@@ -396,15 +398,21 @@ RINGS = {"hull": (2.1, 2.95, 4.05, 5.9, 7.3, 8.4, 9.6), "canopy": (7.42, 8.6), "
 
 
 def paint(pos, nor, ids, density, ao):
-    c = Canvas(pos, nor, ids, density, ao, HULL)
+    c = Canvas(pos, nor, ids, density, ao, SIDE)
     x, y, h, color, rough, metal, soft, on, fill, groove = c.x, c.y, c.h, c.color, c.rough, c.metal, c.soft, c.on, c.fill, c.groove
 
     # large tone differences between panels and general wear, before the colour areas
-    tone = 0.022 * noise(x * 0.9, y * 0.9 + h * 0.7, 1) + 0.014 * noise(x * 3.1, y * 3.1 + h * 2.3, 2)
-    streak = noise(x * 0.45, (y + h * 0.8) * 9, 3) * 0.018
+    tone = 0.034 * noise(x * 0.9, y * 0.9 + h * 0.7, 1) + 0.020 * noise(x * 3.1, y * 3.1 + h * 2.3, 2)
+    streak = noise(x * 0.45, (y + h * 0.8) * 9, 3) * 0.028
 
+    # camouflage with sprayed, soft borders
+    c.camouflage(on("hull", "nacelle"), UPPER, LOWER, 0.50, -0.30)
+    fill(on("nacelle") & (c.nor[..., 2] < 0.3), 1.0, LOWER)
+    fill(on("deck_top", "wing_top", "stab_top", "canopy"), 1.0, UPPER)
+    fill(on("deck_low", "wing_low", "stab_low", "ventral"), 1.0, LOWER)
+    rough[:] = 0.6
     m = on("hull")
-    fill(m, soft(2.1 - x), SLATE, 0.45)
+    color[m] *= 1 - 0.07 * soft(2.1 - x)[m][:, None]                              # radome, slightly darker material
     # canopy: glass with frames
     m = on("canopy")
     foot = np.interp(x[m], np.linspace(2.8, 10.4, 200), [hull_height(q, CANOPY_W(q)) for q in np.linspace(2.8, 10.4, 200)])
@@ -414,16 +422,8 @@ def paint(pos, nor, ids, density, ao):
     glass = np.zeros(ids.shape, np.float32)
     glass[m] = soft(frame)
     fill(m, glass, GLASS, 0.09)
-    # wing tips, stabilator tips, fins
-    m = on("wing_")
-    fill(m, soft(y - 8.62), ORANGE)
-    m = on("stab_")
-    fill(m, soft(y - 4.0), SLATE)
     for name, facing in (("fin_r_out", 1), ("fin_l_in", 1), ("fin_r_in", -1), ("fin_l_out", -1)):
-        m = on(name)
-        fill(m, soft(h - 0.58), SLATE)
-        fill(m, soft(h - 2.46), ORANGE)
-        c.number(name, "14", 0.95, 16.99, 1.41, facing, LIGHT)
+        c.number(name, "14", 0.95, 16.99, 1.41, facing, MARK)
     # engine parts
     m = on("nacelle")
     fill(m, 0.55 * np.clip((x - 16.75) / 0.65, 0, 1) ** 1.3, METAL, 0.42, 0.7)
@@ -456,7 +456,7 @@ def paint(pos, nor, ids, density, ao):
     painted = (metal < 0.3) & ~on("duct", "burner", "nozzle") & (glass < 0.5)
     aft = np.clip((x - 12.5) / 6, 0, 1)
     wear = tone + streak * (0.6 + aft) - 0.03 * aft * on("nacelle", "deck_low")
-    color *= 1 + np.where(painted, wear, 0)[..., None]
+    color *= np.where(painted, SUNLIT * (1 + wear), 1)[..., None]
     rough += np.where(painted, 0.05 * noise(x * 2.3, y * 2.3 + h * 1.9, 5), 0)
     return c.finish(glass)
 

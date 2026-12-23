@@ -1,8 +1,8 @@
 # Aircraft asset contract
 
 Applies from Sprint 03.2. It describes what a finished aircraft file must look like so that the game can
-load it. Both files exist: `art/aircraft/f14/f14.glb` since 03.2, `art/aircraft/f16/f16.glb` since 03.3. The game does
-not load them yet and still flies `assets/models/f14.glb` from `v0.0.2`.
+load it. Both files exist: `art/aircraft/f14/f14.glb` since 03.2, `art/aircraft/f16/f16.glb` since 03.3. The game flies
+exact copies of them since 03.5.
 
 ## Folders and files
 
@@ -12,7 +12,7 @@ not load them yet and still flies `assets/models/f14.glb` from `v0.0.2`.
 | `art/aircraft/<id>/<id>.blend` | Working file, textures beside it with relative paths | yes, at the end of a package |
 | `art/aircraft/<id>/<id>.glb` | Trial export | yes, at the end of a package |
 | `art/aircraft/references/` | Local copies of the reference images | no, only listed in `references.md` |
-| `assets/models/f14.glb`, `f16.glb` | Files the game loads; written in 03.5 | yes |
+| `assets/models/f14.glb`, `f16.glb` | Files the game loads, byte for byte the exports above | yes |
 
 `<id>` is `f14` or `f16`. Sources stay out of `assets/`, because `tools/package_linux.sh` ships every
 tracked file in there.
@@ -39,7 +39,7 @@ own parts. `crash_clearance` is 2.6 m; the lowest model points are the ventral f
 
 ## Nodes
 
-The game finds parts by node name (`rig_model` in `src/effects.rs`), so names are fixed.
+The game finds parts and anchors by node name (`src/aircraft.rs`, `src/effects.rs`), so names are fixed.
 
 | Node | F-14 | F-16 | Pivot (glTF, metres) |
 |---|---|---|---|
@@ -64,8 +64,7 @@ rotation directly would tilt them.
 
 ## Default pose and movement
 
-The file stores the default pose: wings at 20 degrees, all surfaces neutral, gear closed. This is
-different from the current file, which stores the wings at 68 degrees.
+The file stores the default pose: wings at 20 degrees, all surfaces neutral, gear closed.
 
 Axes, angles, directions, limits and reset are in [animation-contract.md](animation-contract.md). The game moves the parts; the GLB
 contains **no** animation clips and no root motion.
@@ -108,12 +107,29 @@ by hand and do not run the script again.
 
 Blender 5.3, glTF binary, +Y up, modifiers applied, no animations, no cameras or lights. When exporting by hand, switch
 animations **off**, because the `.blend` contains a preview clip. Names, parents,
-hinge origins, empties and axes were checked in an export and re-import test. Loading a new file in
-the game has not been tested; that is part of 03.5.
+hinge origins, empties and axes were checked in an export and re-import test.
 
-## What 03.5 has to change with the new file
+**After a new export, copy the GLB to `assets/models/`.** A test fails as long as the two files differ.
 
-`src/effects.rs` has positions of the current model written into the code: `NOZZLE`, `WING_TIP`,
-`WING_TRAVEL`, the strobe lights, the burner light and the vapour offsets. They must be taken from the
-anchors, and the wing rotation must follow the new default pose, in the same change as the new file.
-`assets/CREDITS.md` needs the new entries then.
+## In the game
+
+| | F-14 | F-16 |
+|---|---|---|
+| ID (`Aircraft` in `src/aircraft.rs`) | `f14`, the default | `f16` |
+| File | `assets/models/f14.glb` | `assets/models/f16.glb` |
+| Start | `cargo run --release` | `cargo run --release -- --aircraft f16` |
+| Correction of axes or scale | none | none |
+| Moving nodes | 6 | 5 |
+| Flames, nozzle glow, engine trails | 2 | 1 |
+| Flight values | `flight.f14` in `tuning.ron` | `flight.f16`, see [flight-values.md](flight-values.md) |
+
+Both can be compared with the same scripted flight, see `tools/baseline_aircraft.txt`.
+
+- **Entities:** the aircraft entity holds flight state, position and pose. Camera and collision use only this one. Its child
+  `Model` holds the loaded scene. If a model ever needs a correction, the transform of `Model` is the only place for it.
+- **Anchors:** flames, glow, burner light, trails and lamps are attached to the `anchor_*` nodes. No position of a model is
+  written in the code. Only the size of the vapour clouds depends on the aircraft (F-16: 0.65).
+- **Loading** runs in the background behind the title screen. The model is rigged once, when it is complete.
+- **A missing or damaged file** is reported in the log and on the screen, and a plain pink dart takes its place. The flight goes
+  on, and nothing is loaded a second time. A file that lacks one of the nodes above is flown as far as possible and reported
+  with the names of the missing nodes.

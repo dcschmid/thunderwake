@@ -97,3 +97,17 @@ Its front view sits about 0.16 m lower than its side view. The side view counts.
 | Commons, `Lockheed_F-16C_USAF_92-3894_PACAF_F-16_Demo_Team_RJNK.jpg` | Cp9asngf, 2019-09-15 | **CC BY-SA 4.0: look only, do not trace or redistribute** | F-16 rear 3/4 and nozzle |
 
 NASA images do not imply that NASA endorses the game, and NASA insignia are not used.
+
+## Camouflage colours (03.5)
+
+Only numbers and descriptions were used, no pictures were copied.
+
+| Used for | Source | Note |
+|---|---|---|
+| Areas of the F-14 scheme | [Gmodel Art, US Navy tactical paint schemes](https://forum.gmodelart.com/u-s-navy-tactical-paint-schemescamouflage/) | FS 35237 above, 36320 sides and fins, 36375 below and around the intakes |
+| Areas of the F-16 scheme | [Gmodel Art, Hill Gray](https://forum.gmodelart.com/hill-gray-camouflage/) | FS 36118, 36270 on forward fuselage and tail, 36375 below |
+| Screen values of the FS numbers | [Pigmentum, FS 595](https://pigmentum.net/federal-standard-595-colors.html) | Calculated from the data of the standard. 35237, 36118 and 36320 read directly; 36270 and 36375 assigned by brightness and compared with the next source |
+| Comparison | [W3Schools, FS 595](https://www.w3schools.com/colors/colors_fs595.asp) | Same order and brightness, slightly more violet |
+
+Both descriptions come from a model-making shop, not from a military document. FS colours are defined by paint chips, so every screen value is an
+approximation.

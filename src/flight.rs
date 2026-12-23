@@ -135,6 +135,14 @@ impl FlightState {
         matches!(self.stunt, Some(Stunt::Loop { .. }))
     }
 
+    /// The direction of the present roll: 1 to the right, -1 to the left.
+    pub fn rolling(&self) -> Option<f32> {
+        match self.stunt {
+            Some(Stunt::Roll { direction, .. }) => Some(direction),
+            _ => None,
+        }
+    }
+
     /// Roughly how high the aircraft is in its loop: 0 at the bottom, 1 at the top.
     pub fn loop_lift(&self) -> f32 {
         (1.0 - self.loop_angle.cos()) / 2.0
@@ -465,7 +473,11 @@ mod tests {
     use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
 
     use super::*;
-    use crate::{camera, input::Actions};
+    use crate::{
+        aircraft::{Aircraft, Pose},
+        camera,
+        input::Actions,
+    };
 
     const TICK: f32 = 1.0 / TICKS_PER_SECOND as f32;
 
@@ -473,15 +485,26 @@ mod tests {
         Tuning::default().flight
     }
 
+    fn both() -> [FlightTuning; 2] {
+        Aircraft::ALL.map(|aircraft| Tuning::built_in(aircraft).flight)
+    }
+
     fn fly_for(state: &mut FlightState, input: Controls, seconds: f32) {
-        let t = tuning();
+        fly_with(&tuning(), state, input, seconds);
+    }
+
+    fn fly_with(t: &FlightTuning, state: &mut FlightState, input: Controls, seconds: f32) {
         for _ in 0..(seconds / TICK).round() as u32 {
-            state.step(input, &t, TICK);
+            state.step(input, t, TICK);
         }
     }
 
     fn at_speed(speed: f32) -> FlightState {
-        FlightState::at(Vec3::Y * 1000.0, 0.0, speed, &tuning())
+        level(&tuning(), speed)
+    }
+
+    fn level(t: &FlightTuning, speed: f32) -> FlightState {
+        FlightState::at(Vec3::Y * 1000.0, 0.0, speed, t)
     }
 
     fn turning(turn: f32) -> Controls {
@@ -531,52 +554,54 @@ mod tests {
 
     #[test]
     fn speed_changes_never_jump_or_overshoot() {
-        let t = tuning();
-        let mut s = at_speed(t.min_speed);
-        for (input, seconds, target) in [
-            (throttling(1.0), 15.0, t.max_speed),
-            (throttling(-1.0), 15.0, t.min_speed),
-            (BOOST, 15.0, t.afterburner_speed),
-            (Controls::default(), 30.0, t.min_speed),
-        ] {
-            let direction = (target - s.speed).signum();
-            for _ in 0..(seconds / TICK) as u32 {
-                let before = s.speed;
-                s.step(input, &t, TICK);
-                let change = (s.speed - before) * direction;
-                assert!((-1e-4..1.0).contains(&change), "{change} m/s in one tick");
-                assert!((target - s.speed) * direction > -0.01, "overshoot");
+        for t in both() {
+            let mut s = level(&t, t.min_speed);
+            for (input, seconds, target) in [
+                (throttling(1.0), 15.0, t.max_speed),
+                (throttling(-1.0), 15.0, t.min_speed),
+                (BOOST, 15.0, t.afterburner_speed),
+                (Controls::default(), 30.0, t.min_speed),
+            ] {
+                let direction = (target - s.speed).signum();
+                for _ in 0..(seconds / TICK) as u32 {
+                    let before = s.speed;
+                    s.step(input, &t, TICK);
+                    let change = (s.speed - before) * direction;
+                    assert!((-1e-4..1.1).contains(&change), "{change} m/s in one tick");
+                    assert!((target - s.speed) * direction > -0.01, "overshoot");
+                }
+                assert!((s.speed - target).abs() < 1.0, "{} of {target}", s.speed);
             }
-            assert!((s.speed - target).abs() < 1.0, "{} of {target}", s.speed);
         }
     }
 
     #[test]
     fn speed_stays_within_its_limits_whatever_the_player_does() {
-        let t = tuning();
-        let mut random = crate::Random::new(3);
-        let mut s = at_speed(200.0);
-        for _ in 0..600 {
-            // Beyond -1..1 on purpose.
-            let input = Controls {
-                turn: random.range(-1.5..1.5),
-                climb: random.range(-1.0..1.0),
-                throttle: random.range(-1.0..1.0),
-                afterburner: random.unit() < 0.4,
-                stunt: random.unit() < 0.2,
-            };
-            for _ in 0..60 {
-                let before = s.clone();
-                s.step(input, &t, TICK);
-                assert!((t.min_speed..=t.afterburner_speed).contains(&s.speed));
-                assert!((-PI..=PI).contains(&s.heading) && s.position.is_finite());
-                let moved = s.position.distance(before.position);
-                assert!(
-                    (moved - s.speed * TICK).abs() < 0.02,
-                    "moves as fast as it says"
-                );
-                let turned = wrap_angle(s.heading - before.heading).abs();
-                assert!(turned <= max_turn_rate(s.speed, &t) * TICK * 1.001);
+        for t in both() {
+            let mut random = crate::Random::new(3);
+            let mut s = level(&t, 200.0);
+            for _ in 0..600 {
+                // Beyond -1..1 on purpose.
+                let input = Controls {
+                    turn: random.range(-1.5..1.5),
+                    climb: random.range(-1.0..1.0),
+                    throttle: random.range(-1.0..1.0),
+                    afterburner: random.unit() < 0.4,
+                    stunt: random.unit() < 0.2,
+                };
+                for _ in 0..60 {
+                    let before = s.clone();
+                    s.step(input, &t, TICK);
+                    assert!((t.min_speed..=t.afterburner_speed).contains(&s.speed));
+                    assert!((-PI..=PI).contains(&s.heading) && s.position.is_finite());
+                    let moved = s.position.distance(before.position);
+                    assert!(
+                        (moved - s.speed * TICK).abs() < 0.02,
+                        "moves as fast as it says"
+                    );
+                    let turned = wrap_angle(s.heading - before.heading).abs();
+                    assert!(turned <= max_turn_rate(s.speed, &t) * TICK * 1.001);
+                }
             }
         }
     }
@@ -643,24 +668,25 @@ mod tests {
 
     #[test]
     fn turn_rate_falls_smoothly_with_speed_and_follows_the_stick() {
-        let t = tuning();
-        let rate = |speed| max_turn_rate(speed, &t).to_degrees();
-        assert!((rate(t.min_speed) - t.turn_rate_slow).abs() < 0.01);
-        assert!((rate(t.afterburner_speed) - t.turn_rate_fast).abs() < 0.01);
-        let speeds = t.min_speed as u32..t.afterburner_speed as u32;
-        let falls: Vec<f32> = speeds
-            .map(|v| rate(v as f32) - rate(v as f32 + 1.0))
-            .collect();
-        assert!(falls.iter().all(|f| (0.0..0.5).contains(f)), "no step");
-        assert!(
-            falls.windows(2).all(|w| (w[0] - w[1]).abs() < 0.01),
-            "no kink"
-        );
+        for t in both() {
+            let rate = |speed| max_turn_rate(speed, &t).to_degrees();
+            assert!((rate(t.min_speed) - t.turn_rate_slow).abs() < 0.01);
+            assert!((rate(t.afterburner_speed) - t.turn_rate_fast).abs() < 0.01);
+            let speeds = t.min_speed as u32..t.afterburner_speed as u32;
+            let falls: Vec<f32> = speeds
+                .map(|v| rate(v as f32) - rate(v as f32 + 1.0))
+                .collect();
+            assert!(falls.iter().all(|f| (0.0..0.5).contains(f)), "no step");
+            assert!(
+                falls.windows(2).all(|w| (w[0] - w[1]).abs() < 0.01),
+                "no kink"
+            );
 
-        for stick in [0.25, 0.5, 1.0] {
-            let mut s = at_speed(200.0);
-            fly_for(&mut s, turning(stick), 3.0);
-            assert!((s.turn - stick).abs() < 0.001);
+            for stick in [0.25, 0.5, 1.0] {
+                let mut s = level(&t, 200.0);
+                fly_with(&t, &mut s, turning(stick), 3.0);
+                assert!((s.turn - stick).abs() < 0.001);
+            }
         }
     }
 
@@ -880,43 +906,44 @@ mod tests {
 
     #[test]
     fn ceiling_is_reached_gently_and_never_passed() {
-        let t = tuning();
-        for (speed, boost) in [
-            (105.0, false),
-            (190.0, false),
-            (285.0, false),
-            (470.0, true),
-        ] {
-            let input = Controls {
-                afterburner: boost,
-                ..climbing(1.0)
-            };
-            let mut s = at_speed(speed);
-            let mut arrived = false;
-            for _ in 0..(90.0 / TICK) as u32 {
-                let before = s.clone();
-                s.step(input, &t, TICK);
-                assert!(s.position.y <= t.ceiling, "{speed}: {}", s.position.y);
-                assert!(s.position.y >= before.position.y - 0.001, "sinks back");
-                assert!((s.climb - before.climb).abs() < 0.02, "jerks");
-                arrived |= s.position.y > t.ceiling - 1.0;
-            }
-            assert!(arrived && s.velocity().y.abs() < 0.01, "{}", s.position.y);
+        for t in both() {
+            for (speed, boost) in [
+                (105.0, false),
+                (190.0, false),
+                (285.0, false),
+                (470.0, true),
+            ] {
+                let input = Controls {
+                    afterburner: boost,
+                    ..climbing(1.0)
+                };
+                let mut s = level(&t, speed);
+                let mut arrived = false;
+                for _ in 0..(90.0 / TICK) as u32 {
+                    let before = s.clone();
+                    s.step(input, &t, TICK);
+                    assert!(s.position.y <= t.ceiling, "{speed}: {}", s.position.y);
+                    assert!(s.position.y >= before.position.y - 0.001, "sinks back");
+                    assert!((s.climb - before.climb).abs() < 0.02, "jerks");
+                    arrived |= s.position.y > t.ceiling - 1.0;
+                }
+                assert!(arrived && s.velocity().y.abs() < 0.01, "{}", s.position.y);
 
-            // Held against the ceiling for a minute, it still dives as readily as anywhere else.
-            let mut free = FlightState::at(Vec3::Y * 1000.0, 0.0, s.speed, &t);
-            free.afterburner = s.afterburner;
-            let input = Controls {
-                climb: -1.0,
-                ..input
-            };
-            fly_for(&mut s, input, 1.0);
-            fly_for(&mut free, input, 1.0);
-            let (down, free_down) = (t.ceiling - s.position.y, 1000.0 - free.position.y);
-            assert!(
-                (down - free_down).abs() < 1.0,
-                "{down} m against {free_down} m"
-            );
+                // Held against the ceiling for a minute, it still dives as readily as anywhere else.
+                let mut free = FlightState::at(Vec3::Y * 1000.0, 0.0, s.speed, &t);
+                free.afterburner = s.afterburner;
+                let input = Controls {
+                    climb: -1.0,
+                    ..input
+                };
+                fly_with(&t, &mut s, input, 1.0);
+                fly_with(&t, &mut free, input, 1.0);
+                let (down, free_down) = (t.ceiling - s.position.y, 1000.0 - free.position.y);
+                assert!(
+                    (down - free_down).abs() < 1.0,
+                    "{down} m against {free_down} m"
+                );
+            }
         }
     }
 
@@ -979,6 +1006,10 @@ mod tests {
 
     /// Flies on with `input` and the button held until the stunt is over; returns every tick.
     fn stunt(s: &mut FlightState, input: Controls) -> Vec<FlightState> {
+        stunt_with(&tuning(), s, input)
+    }
+
+    fn stunt_with(t: &FlightTuning, s: &mut FlightState, input: Controls) -> Vec<FlightState> {
         s.stunt_held = false;
         let mut ticks = vec![s.clone()];
         while ticks.len() == 1 || s.stunt.is_some() {
@@ -986,11 +1017,61 @@ mod tests {
                 stunt: true,
                 ..input
             };
-            s.step(input, &tuning(), TICK);
+            s.step(input, t, TICK);
             ticks.push(s.clone());
             assert!(ticks.len() < 120 * 20, "never ends");
         }
         ticks
+    }
+
+    /// See `docs/aircraft/flight-values.md`.
+    #[test]
+    fn the_two_aircraft_differ_like_the_real_ones() {
+        let [f14, f16] = both();
+        // Seconds from level flight at `from` until `done`.
+        let time =
+            |t: &FlightTuning, from: f32, input: Controls, done: fn(&FlightState) -> bool| {
+                let mut s = level(t, from);
+                (1..120 * 60)
+                    .find(|_| {
+                        s.step(input, t, TICK);
+                        done(&s)
+                    })
+                    .expect("gets there") as f32
+                    * TICK
+            };
+        let half_turn = |t: &FlightTuning, speed: f32, burner: bool| {
+            let input = Controls {
+                afterburner: burner,
+                ..turning(1.0)
+            };
+            // Heading runs from 0 to 180 degrees, then jumps to -180.
+            time(t, speed, input, |s| s.heading < -1.0)
+        };
+        let ratio = |f: &dyn Fn(&FlightTuning) -> f32| f(&f16) / f(&f14);
+
+        // The F-16 speeds up faster, the F-14 ends up faster and flies slower.
+        assert!(ratio(&|t| time(t, 190.0, throttling(1.0), |s| s.speed > 270.0)) < 0.9);
+        assert!(ratio(&|t| time(t, 190.0, BOOST, |s| s.speed > 370.0)) < 0.9);
+        let mut fastest = level(&f14, 400.0);
+        fly_with(&f14, &mut fastest, BOOST, 20.0);
+        assert!(fastest.speed > f16.afterburner_speed + 50.0);
+        assert!(f14.min_speed < f16.min_speed);
+
+        // Slow, the F-14 turns better with its wings spread; fast, the F-16 does.
+        assert!(ratio(&|t| half_turn(t, 130.0, false)) > 1.1);
+        assert!(ratio(&|t| half_turn(t, 285.0, false)) < 0.95);
+        assert!(ratio(&|t| half_turn(t, 400.0, true)) < 0.9);
+        let crossing = (115..410)
+            .find(|v| max_turn_rate(*v as f32, &f16) > max_turn_rate(*v as f32, &f14))
+            .unwrap() as f32;
+        let mach = crossing / SPEED_OF_SOUND;
+        assert!((0.6..0.7).contains(&mach), "equal at Mach {mach}");
+
+        // It also leans over, rolls and loops faster.
+        assert!(ratio(&|t| time(t, 200.0, turning(1.0), |s| s.turn > 0.9)) < 0.75);
+        assert!(ratio(&|t| stunt_with(t, &mut level(t, 200.0), turning(1.0)).len() as f32) < 0.75);
+        assert!(ratio(&|t| stunt_with(t, &mut level(t, 200.0), default()).len() as f32) < 0.9);
     }
 
     #[test]
@@ -1111,24 +1192,25 @@ mod tests {
 
     #[test]
     fn no_loop_through_the_ceiling_or_against_the_autopilot() {
-        let t = tuning();
-        for climb in [0.0, 1.0] {
-            let mut flown = 0;
-            for below in (50..1500).step_by(50) {
-                let start = Vec3::Y * (t.ceiling - below as f32);
-                let mut s = FlightState::at(start, 0.0, 285.0, &t);
-                fly_for(&mut s, climbing(climb), 0.8);
-                for tick in stunt(&mut s, BOOST) {
-                    assert!(tick.position.y <= t.ceiling, "{}", tick.position.y);
-                    flown += tick.looping() as i32;
+        for t in both() {
+            for climb in [0.0, 1.0] {
+                let mut flown = 0;
+                for below in (50..1500).step_by(50) {
+                    let start = Vec3::Y * (t.ceiling - below as f32);
+                    let mut s = FlightState::at(start, 0.0, 285.0, &t);
+                    fly_with(&t, &mut s, climbing(climb), 0.8);
+                    for tick in stunt_with(&t, &mut s, BOOST) {
+                        assert!(tick.position.y <= t.ceiling, "{}", tick.position.y);
+                        flown += tick.looping() as i32;
+                    }
                 }
+                assert!(flown > 120 * 3, "loops are possible further down");
             }
-            assert!(flown > 120 * 3, "loops are possible further down");
+            let mut s = FlightState::at(Vec3::new(0.0, 500.0, -12_000.0), 0.0, 200.0, &t);
+            keep_in_area(&mut s, &mut Controls::default(), t.play_radius);
+            stunt_with(&t, &mut s, Controls::default());
+            assert!(s.position.y == 500.0, "stays with the autopilot");
         }
-        let mut s = FlightState::at(Vec3::new(0.0, 500.0, -12_000.0), 0.0, 200.0, &t);
-        keep_in_area(&mut s, &mut Controls::default(), t.play_radius);
-        stunt(&mut s, Controls::default());
-        assert!(s.position.y == 500.0, "stays with the autopilot");
     }
 
     #[test]
@@ -1198,32 +1280,34 @@ mod tests {
 
     #[test]
     fn start_is_safe() {
-        let t = tuning();
-        let terrain = Terrain::generate();
-        let mut s = FlightState::start(&t);
-        assert_eq!(s.position.y, t.start_altitude);
-        for _ in 0..(20.0 / TICK) as u32 {
-            s.step(Controls::default(), &t, TICK);
-            let ground = terrain.height(s.position.x, s.position.z).max(0.0);
-            assert!(
-                s.position.y - ground > 60.0,
-                "{} above {ground}",
-                s.position
-            );
+        for t in both() {
+            let terrain = Terrain::generate();
+            let mut s = FlightState::start(&t);
+            assert_eq!(s.position.y, t.start_altitude);
+            for _ in 0..(20.0 / TICK) as u32 {
+                s.step(Controls::default(), &t, TICK);
+                let ground = terrain.height(s.position.x, s.position.z).max(0.0);
+                assert!(
+                    s.position.y - ground > 60.0,
+                    "{} above {ground}",
+                    s.position
+                );
+            }
         }
     }
 
     #[test]
     fn leaving_the_area_turns_the_aircraft_back() {
-        let t = tuning();
-        let mut s = FlightState::at(Vec3::new(0.0, 500.0, -11_150.0), 0.0, 250.0, &t);
-        for _ in 0..(40.0 / TICK) as u32 {
-            let mut input = Controls::default();
-            keep_in_area(&mut s, &mut input, t.play_radius);
-            s.step(input, &t, TICK);
-            assert!(s.position.xz().length() < t.play_radius + 2500.0);
+        for t in both() {
+            let mut s = FlightState::at(Vec3::new(0.0, 500.0, -11_150.0), 0.0, 250.0, &t);
+            for _ in 0..(40.0 / TICK) as u32 {
+                let mut input = Controls::default();
+                keep_in_area(&mut s, &mut input, t.play_radius);
+                s.step(input, &t, TICK);
+                assert!(s.position.xz().length() < t.play_radius + 2500.0);
+            }
+            assert!(s.position.xz().length() < t.play_radius);
         }
-        assert!(s.position.xz().length() < t.play_radius);
     }
 
     /// The real schedules around the flight: fixed ticks, game states, restart and `show`.
@@ -1245,6 +1329,7 @@ mod tests {
                 .init_resource::<Actions>()
                 .init_resource::<Log>()
                 .init_resource::<crate::effects::EffectAssets>()
+                .init_resource::<Aircraft>()
                 .insert_resource(Terrain::flat(0.0))
                 .insert_resource(input)
                 .add_systems(
@@ -1269,6 +1354,7 @@ mod tests {
             app.world_mut().spawn(camera::Rig::default());
             app.world_mut().spawn((
                 Shown::new(&state),
+                Pose::default(),
                 state,
                 Transform::default(),
                 Visibility::default(),
@@ -1457,7 +1543,7 @@ mod tests {
         game.frames(60, 60.0);
         assert_eq!((game.state(), game.drawn()), (state, drawn));
 
-        let start = FlightState::start(&Tuning::load().flight);
+        let start = FlightState::start(&Tuning::load(Aircraft::F14).flight);
         game.press(RESTART);
         assert_eq!(
             (game.state(), game.shown()),
@@ -1505,7 +1591,7 @@ mod tests {
     #[test]
     fn restart_clears_speed_and_afterburner_at_once() {
         for paused in [false, true] {
-            let start = FlightState::start(&Tuning::load().flight);
+            let start = FlightState::start(&Tuning::load(Aircraft::F14).flight);
             let mut game = Game::new(at_speed(300.0), Controls { turn: 1.0, ..BOOST });
             game.frames(120, 60.0);
             if paused {
@@ -1515,7 +1601,7 @@ mod tests {
             game.0.insert_resource(Controls::default());
             game.press(RESTART);
             assert_eq!(game.state(), start, "paused: {paused}");
-            let level = start.rotation(&Tuning::load().flight);
+            let level = start.rotation(&Tuning::load(Aircraft::F14).flight);
             let drawn = game.drawn();
             assert_eq!((drawn.translation, drawn.rotation), (start.position, level));
             game.frames(60, 60.0);
@@ -1563,7 +1649,7 @@ mod tests {
 
     #[test]
     fn restart_after_a_crash_is_a_fresh_flight_every_time() {
-        let start = FlightState::start(&Tuning::load().flight);
+        let start = FlightState::start(&Tuning::load(Aircraft::F14).flight);
         let mut game = diving(470.0, 60.0);
         for round in 1..=5 {
             // The dive is still held during the restart and leads to the next crash.
@@ -1707,7 +1793,14 @@ mod tests {
     #[test]
     #[ignore = "prints measurements"]
     fn flight_baseline() {
-        let t = tuning();
+        for aircraft in Aircraft::ALL {
+            println!("\n=== {} ===", aircraft.id());
+            print_figures(Tuning::built_in(aircraft).flight);
+        }
+    }
+
+    fn print_figures(t: FlightTuning) {
+        let at_speed = |speed: f32| level(&t, speed);
         let input = |turn: f32, climb: f32, throttle: f32, afterburner: bool| Controls {
             turn,
             climb,

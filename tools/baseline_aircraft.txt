@@ -1,6 +1,7 @@
 # Sprint 03 comparison flight: how the aircraft model looks in the game (25 s).
 # See docs/sprint-03-report.md. Repeat it after a model change and compare the pictures.
 #   cargo run --release -- --size 1920x1080 --no-vsync --script tools/baseline_aircraft.txt --out screenshots/aircraft
+# Add --aircraft f16 to fly the F-16.
 # Commands are explained in tools/tour.txt.
 
 0     help

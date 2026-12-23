@@ -3,46 +3,94 @@
 // refused as a whole: the game keeps the values in use and names the reason in the log.
 // Units: metres, seconds, degrees. 100 m/s = 194 knots.
 (
+    // Each aircraft has its own complete set of flight values. The game reads the set of the aircraft it
+    // was started with (--aircraft f14 or f16). The reasons and sources of the differences are in
+    // docs/aircraft/flight-values.md.
     flight: (
-        // --- Speed ---
-        start_speed: 190.0,
-        min_speed: 105.0,           // throttle 0 %, hard lower limit
-        max_speed: 285.0,           // throttle 100 %, no afterburner
-        afterburner_speed: 470.0,   // hard upper limit
-        throttle_rate: 0.75,        // throttle change per second (1.0 = full range)
-        acceleration: 48.0,
-        afterburner_acceleration: 105.0,
-        afterburner_response: 7.0,  // higher = lights up and goes out faster
-        deceleration: 42.0,
-        airbrake: 60.0,             // extra braking while holding "slower"
-        speed_ease: 45.0,           // engine and brakes ease off this close to the target speed
-        gravity_effect: 0.55,       // speed lost when climbing / gained when diving (1.0 = real)
-        turn_drag: 20.0,            // speed lost per second in a full-bank turn
+        // F-14 Tomcat: heavy and fast. Turns tightly with spread wings, wide with swept ones.
+        f14: (
+            // --- Speed ---
+            start_speed: 190.0,
+            min_speed: 105.0,           // throttle 0 %, hard lower limit
+            max_speed: 285.0,           // throttle 100 %, no afterburner
+            afterburner_speed: 470.0,   // hard upper limit
+            throttle_rate: 0.75,        // throttle change per second (1.0 = full range)
+            acceleration: 48.0,
+            afterburner_acceleration: 105.0,
+            afterburner_response: 7.0,  // higher = lights up and goes out faster
+            deceleration: 42.0,
+            airbrake: 60.0,             // extra braking while holding "slower"
+            speed_ease: 45.0,           // engine and brakes ease off this close to the target speed
+            gravity_effect: 0.55,       // speed lost when climbing / gained when diving (1.0 = real)
+            turn_drag: 20.0,            // speed lost per second in a full-bank turn
 
-        // --- Turning ---
-        turn_rate_slow: 70.0,       // degrees per second at min_speed
-        turn_rate_fast: 25.0,       // degrees per second at afterburner_speed, falls smoothly between
-        turn_response: 8.5,         // higher = the turn follows the stick faster
+            // --- Turning ---
+            turn_rate_slow: 70.0,       // degrees per second at min_speed
+            turn_rate_fast: 25.0,       // degrees per second at afterburner_speed, falls smoothly between
+            turn_response: 8.5,         // higher = the turn follows the stick faster
 
-        // --- Altitude ---
-        start_altitude: 135.0,
-        max_climb_angle: 46.0,      // degrees at full stick; faster flight climbs faster
-        max_dive_angle: 42.0,
-        max_vertical_speed: 340.0,  // limit for climbing and sinking; lower it for calmer altitude changes
-        pitch_response: 3.4,        // higher = climbs, dives and levels out faster
-        ceiling: 3200.0,            // hard upper limit, climbs fade out below it
+            // --- Altitude ---
+            start_altitude: 135.0,
+            max_climb_angle: 46.0,      // degrees at full stick; faster flight climbs faster
+            max_dive_angle: 42.0,
+            max_vertical_speed: 340.0,  // limit for climbing and sinking; lower it for calmer altitude changes
+            pitch_response: 3.4,        // higher = climbs, dives and levels out faster
+            ceiling: 3200.0,            // hard upper limit, climbs fade out below it
 
-        // --- Rolls and loops ---
-        roll_duration: 1.0,         // seconds for one roll
-        loop_duration: 3.2,         // seconds at constant speed; longer = larger loop
+            // --- Rolls and loops ---
+            roll_duration: 1.0,         // seconds for one roll
+            loop_duration: 3.2,         // seconds at constant speed; longer = larger loop
 
-        // --- Looks only, no effect on the flight path ---
-        max_bank: 45.0,             // degrees the aircraft leans in a full turn
-        max_pitch: 20.0,            // degrees the nose rises or drops at the steepest climb or dive
+            // --- Looks only, no effect on the flight path ---
+            max_bank: 45.0,             // degrees the aircraft leans in a full turn
+            max_pitch: 20.0,            // degrees the nose rises or drops at the steepest climb or dive
 
-        // --- Safety ---
-        crash_clearance: 2.6,       // aircraft centre above ground that counts as impact
-        play_radius: 11200.0,       // the autopilot turns you back beyond this distance
+            // --- Safety ---
+            crash_clearance: 2.6,       // aircraft centre above ground that counts as impact
+            play_radius: 11200.0,       // the autopilot turns you back beyond this distance
+        ),
+        // F-16 Fighting Falcon: light and quick. Lines with a comment differ from the F-14.
+        f16: (
+            // --- Speed ---
+            start_speed: 190.0,
+            min_speed: 115.0,           // no swing wings for slow flight
+            max_speed: 285.0,
+            afterburner_speed: 410.0,   // lower top speed: Mach 2.05 against 2.34
+            throttle_rate: 0.75,
+            acceleration: 58.0,         // both: more thrust for its weight, 1.24 against 1.02
+            afterburner_acceleration: 128.0,
+            afterburner_response: 7.0,
+            deceleration: 42.0,
+            airbrake: 60.0,
+            speed_ease: 45.0,
+            gravity_effect: 0.55,
+            turn_drag: 16.0,            // more thrust again: keeps its speed better in turns
+
+            // --- Turning ---
+            turn_rate_slow: 54.0,       // wider turns than the F-14 below about 220 m/s ...
+            turn_rate_fast: 33.0,       // ... and tighter ones above: 9 g against 7.5 g
+            turn_response: 13.0,        // rolls faster: 308 against about 180 degrees per second
+
+            // --- Altitude ---
+            start_altitude: 135.0,
+            max_climb_angle: 46.0,
+            max_dive_angle: 42.0,
+            max_vertical_speed: 340.0,
+            pitch_response: 4.1,        // 9 g against 7.5 g
+            ceiling: 3200.0,
+
+            // --- Rolls and loops ---
+            roll_duration: 0.65,        // rolls faster
+            loop_duration: 2.7,         // 9 g against 7.5 g, smaller loops
+
+            // --- Looks only, no effect on the flight path ---
+            max_bank: 45.0,
+            max_pitch: 20.0,
+
+            // --- Safety ---
+            crash_clearance: 2.6,
+            play_radius: 11200.0,
+        ),
     ),
     input: (                        // gamepad sticks and triggers, share of their travel
         deadzone: 0.15,             // raise it if the aircraft drifts with the stick released
