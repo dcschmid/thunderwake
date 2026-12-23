@@ -43,6 +43,9 @@ pub struct Rig {
     settled: bool,
 }
 
+/// How far a looping aircraft rises in the picture, share of the visible height. Stays below the
+/// compass.
+const LOOP_LIFT: f32 = 0.26;
 /// Distance of the orthographic camera; only matters for clipping and levels of detail.
 const ORTHOGRAPHIC_DISTANCE: f32 = 550.0;
 /// Bevy's atmosphere derives its view rays from the near plane, so it must not sit at the camera.
@@ -187,7 +190,9 @@ pub fn follow(
         * flying as i8 as f32;
     let offset_step = (ahead - rig.offset) * ease(2.2);
     rig.offset += offset_step;
-    let focus = aircraft.position + rig.offset;
+    // The camera climbs less than a looping aircraft, so the loop is seen to rise and come back.
+    let lift = Vec3::Y * visible * LOOP_LIFT * aircraft.loop_lift();
+    let focus = aircraft.position + rig.offset - lift;
 
     // Looking slightly across the flight path shows the aircraft from its side.
     let view_yaw = rig.yaw + t.side_angle.to_radians();

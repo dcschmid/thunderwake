@@ -162,13 +162,14 @@ fn run_script(
                 commands.run_system_cached(effects::reset);
                 next.set(GameState::Flying);
             }
-            // input TURN CLIMB THROTTLE AFTERBURNER
+            // input TURN CLIMB THROTTLE AFTERBURNER [STUNT]
             "input" => {
                 script.held = Some(Controls {
                     turn: number(1),
                     climb: number(2),
                     throttle: number(3),
                     afterburner: number(4) > 0.0,
+                    stunt: number(5) > 0.0,
                 });
             }
             "camera" => actions.camera = true,

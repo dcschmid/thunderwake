@@ -43,6 +43,8 @@ pub struct FlightTuning {
     pub max_vertical_speed: f32,
     pub pitch_response: f32,
     pub ceiling: f32,
+    pub roll_duration: f32,
+    pub loop_duration: f32,
     pub crash_clearance: f32,
     pub play_radius: f32,
 }
@@ -177,6 +179,8 @@ impl Tuning {
             ("max_vertical_speed", f.max_vertical_speed, 1.0..=2000.0),
             ("pitch_response", f.pitch_response, 0.1..=60.0),
             ("ceiling", f.ceiling, f.start_altitude..=20_000.0),
+            ("roll_duration", f.roll_duration, 0.3..=10.0),
+            ("loop_duration", f.loop_duration, 1.0..=20.0),
             ("crash_clearance", f.crash_clearance, 0.0..=50.0),
             ("play_radius", f.play_radius, 1000.0..=100_000.0),
             ("deadzone", i.deadzone, 0.0..=0.9),

@@ -32,6 +32,10 @@
         pitch_response: 3.4,        // higher = climbs, dives and levels out faster
         ceiling: 3200.0,            // hard upper limit, climbs fade out below it
 
+        // --- Rolls and loops ---
+        roll_duration: 1.0,         // seconds for one roll
+        loop_duration: 3.2,         // seconds at constant speed; longer = larger loop
+
         // --- Looks only, no effect on the flight path ---
         max_bank: 45.0,             // degrees the aircraft leans in a full turn
         max_pitch: 20.0,            // degrees the nose rises or drops at the steepest climb or dive

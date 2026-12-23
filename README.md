@@ -51,6 +51,8 @@ On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one.
 | Climb / dive | W / S or arrows | left stick up / down |
 | Faster / slower | E / Q | right / left trigger |
 | Afterburner | Shift | RB |
+| Loop | Space | LB |
+| Roll left / right | A / D + Space | left stick + LB |
 | Switch camera | C | Y |
 | Pause | Esc | Start |
 | Restart | R | X |
@@ -58,9 +60,11 @@ On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one.
 | Quit | F10 | - |
 
 The throttle stays where you leave it. The afterburner burns while you hold it, and braking puts it
-out. C switches between a perspective and an orthographic camera. Flying into the ground, the sea, the
-carrier, the lighthouse or the airfield tower and hangars destroys the aircraft. At the edge of the map the
-autopilot turns you back.
+out. Each press of Space flies one loop or roll. A loop ends at the altitude where it began, a roll
+does not change the flight path. Close to the maximum altitude there is no room for a loop. C
+switches between a perspective and an orthographic camera. Flying into the ground, the sea, the
+carrier, the lighthouse or the airfield tower and hangars destroys the aircraft. At the edge of the
+map the autopilot turns you back.
 
 ## Tuning
 
@@ -101,7 +105,7 @@ Average frame rate at 1920x1080, release build, VSync off, **Radeon 890M**:
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 51 passed |
+| `cargo test` | 59 passed |
 | Keyboard: every control in the running game | 12 of 12 passed |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |

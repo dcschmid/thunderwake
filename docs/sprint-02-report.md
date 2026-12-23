@@ -1,7 +1,7 @@
 # Sprint 02 report: Arcade Flight Physics & Dynamic Camera
 
 Status: **02.1 to 02.5 done** (baseline, input, speed and turns, altitude and ground contact, drawn
-attitude). 02.6 to 02.9 not started.
+attitude), plus rolls and loops at Daniel's request. 02.6 to 02.9 not started.
 
 Speeds and distances use the units of `assets/config/tuning.ron` (m/s, m). The HUD shows the same
 values in knots and feet: 100 m/s = 194 kt, 100 m = 328 ft. All are game values.
@@ -200,7 +200,7 @@ Compare only runs with the same profile. None of this says anything certain abou
 | 7 | In a full dive the perspective camera sees the aircraft edge-on, as a thin line. | fixed in 02.5 |
 | 8 | Controls held during a restart act at once. After a crash the HUD keeps showing the last speed and "DES". | 02.7 |
 | 9 | Tuning values are not validated, for example a maximum speed below the minimum. | fixed in 02.4 |
-| 10 | Flying low over the end of the carrier's wake shows it as a faint dark rectangle on the water. Found in 02.3, not caused by it. | Sprint 05 |
+| 10 | Flying low over the end of the carrier's wake shows it as a faint dark rectangle on the water. Found in 02.3, not caused by it. Clearer to see from the top of a loop next to the carrier. | Sprint 05 |
 | 11 | A refused tuning file is only reported in the log, which is out of sight in full screen. | 02.7 |
 
 ### Checks
@@ -244,7 +244,7 @@ Flight and camera values are unchanged; `flight_baseline` prints the same figure
 | Pause / resume | Esc | Start | once per press |
 
 Changed on the gamepad: restart moved from Select to X, and LB no longer fires the afterburner.
-Select and LB are free. Afterburner and camera switch already worked, so the help and pause texts
+Select and LB are free (LB: loops and rolls since the addition after 02.5). Afterburner and camera switch already worked, so the help and pause texts
 were updated at once.
 
 ### Path from device to aircraft
@@ -523,7 +523,7 @@ In both button cases the crash now wins. The button works again from the next fr
 | New comparison flight `tools/baseline_altitude.txt`, and the three from 02.1 | PASS in the game |
 | Tuning file edited while the game runs: good edit applied, bad edit refused | PASS in the game |
 | Frame rate on the Radeon 890M | 67 to 93 FPS in the scenes of 02.1; provisional, other programs were using the processor |
-| Flying by hand, judging climb and dive | **NOT RUN** for this version, needs Daniel |
+| Flying by hand, judging climb and dive | PASS, Daniel on 2026-12-23, see 02.5 |
 | Physical gamepad, Radeon 780M, Windows | **NOT RUN** |
 
 ### Points for the playtest
@@ -596,7 +596,7 @@ they share the same position. Nothing is integrated twice.
 | Five comparison flights, new: `tools/baseline_attitude.txt` | PASS in the game, screenshots checked |
 | Entities after three crashes and restarts | 1594 each time, as before the first one |
 | Smoothness judged by eye at 30, 60 and 120 FPS | **NOT RUN**, needs a person at the screen |
-| Flying by hand with the new angles | **NOT RUN**, needs Daniel |
+| Flying by hand with the new angles | PASS, Daniel on 2026-12-23: "fine as it is" |
 | Radeon 780M, Windows | **NOT RUN** |
 
 Frame rate on the Radeon 890M, procedure 3, one run, low-power profile, for the first time without
@@ -621,7 +621,14 @@ nothing in 02.5 makes drawing cheaper.
 - The stabilators use the values of the current tick without blending. The difference is too small
   to see.
 
-### Points for the playtest
+### Playtest
+
+Daniel flew this version on 2026-12-23 on the Framework Laptop 16 (RTX 5070, release build, full
+screen) after being asked about lean, climb and dive, low flight and the camera. The answer covered
+all of it in one: fine as it is, but rolls and loops would be great. The angles therefore stay. This is
+not yet the approval of the whole sprint (02.8).
+
+### Points for later playtests
 
 1. Does 45 degrees of lean look lively enough? For the old look set `max_bank: 76.0` and press R.
 2. Can you tell climb, level flight and dive apart without looking at the altitude?
@@ -636,3 +643,76 @@ nothing in 02.5 makes drawing cheaper.
 - `src/capture.rs`: scripted flights print the number of entities
 - `tools/baseline_attitude.txt`: comparison flight
 - `README.md`: test count
+
+## Addition after 02.5: rolls and loops
+
+Requested by Daniel after the playtest on 2026-12-23. Not part of any package; the master design does
+not mention stunts. Without the new button everything flies exactly as before.
+
+### Controls
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Loop | Space | LB |
+| Roll | A or D + Space | left stick + LB |
+
+One press flies one stunt. Holding the button or pressing it during a stunt does nothing more, and a
+button still held after a restart starts nothing. Space no longer confirms in menus, so it has only
+one meaning; Enter, Esc and A still do. For the weapons of Sprint 04 the mouse buttons, most keys and A,
+B, Select and the D-pad sides are free.
+
+### Rules
+
+- **Loop:** a real part of the flight path, in the same `FlightState` and the same tick. The angle
+  depends on the distance flown, so the loop closes at any change of speed and ends at the altitude
+  where it began. Turn and climb input rest until it is over; throttle, brake and afterburner work.
+- **Out of a dive or climb:** the loop starts from there and ends level, a little lower or higher.
+- **No loop** when it would pass the ceiling, and while the autopilot turns the aircraft back.
+- **Roll:** only for the eye. The path is the same as without it, and steering keeps working.
+- **Crash:** ground and obstacles count as always. The "PULL UP" warning for the way ahead rests in a
+  loop, which comes back up by itself.
+- **Camera:** it climbs less than the aircraft, so the loop is seen to rise and come back. Its direction
+  does not change.
+- Wing-tip trails and vapour show both stunts.
+
+### Values
+
+| `tuning.ron` | Value | Meaning |
+|---|---|---|
+| `roll_duration` | 1.0 s | one full roll |
+| `loop_duration` | 3.2 s | at constant speed; also sets the size |
+
+| Speed at the start | Height of the loop |
+|---|---|
+| 105 m/s | 89 m |
+| 190 m/s | 161 m |
+| 285 m/s | 241 m |
+| 470 m/s | 397 m |
+
+`max_vertical_speed` does not apply inside a loop.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| fmt, check, clippy with `-D warnings`, release build | PASS |
+| `cargo test --locked` | PASS, 59 passed, 1 ignored |
+| Loop at 105 to 470 m/s, also while accelerating or braking: back within 3 m of its altitude | PASS, automated |
+| Roll: once around, right direction, same path as without | PASS, automated |
+| One stunt per press; none through the ceiling or against the autopilot | PASS, automated |
+| Random flights over all accepted tuning values, now with stunts | PASS, automated |
+| Same flight at 12 to 240 FPS, drawn without jumps at 30 to 240 FPS | PASS, automated |
+| Pause, restart and crash in a loop | PASS, automated |
+| New comparison flight `tools/baseline_stunts.txt`; four of the earlier ones repeated | PASS in the game, screenshots checked |
+| Loop, roll and Space during pause with real key events | PASS, X11, hidden session, RTX 5070 |
+| Flying by hand | **NOT RUN**, needs Daniel |
+| Physical gamepad, Radeon 780M, Windows | **NOT RUN** |
+
+### Files changed
+
+- `src/flight.rs`: stunts, tests
+- `src/input.rs`, `src/hud.rs`: button, help text, warning
+- `src/camera.rs`: loop rises in the picture
+- `src/config.rs`, `assets/config/tuning.ron`: durations
+- `src/capture.rs`, `tools/tour.txt`, `tools/baseline_stunts.txt`: scripted flights can fly stunts
+- `README.md`: controls, test count

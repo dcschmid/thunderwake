@@ -43,8 +43,27 @@ pub struct FlightState {
     pub afterburner: f32,
     /// Set while the aircraft is being steered back into the play area.
     pub leaving_area: bool,
+    stunt: Option<Stunt>,
+    /// Each press of the button starts one stunt. True at first, so a button still held from
+    /// before a restart starts nothing.
+    stunt_held: bool,
+    /// Radians of the loop flown so far. Added to `climb` it gives the flight path angle.
+    loop_angle: f32,
+    /// Radians of the roll so far. Only for the eye: a roll does not change the flight path.
+    roll_angle: f32,
     previous: Pose,
 }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Stunt {
+    /// `direction` is 1 to the right and -1 to the left, `time` counts seconds.
+    Roll { direction: f32, time: f32 },
+    /// Metres. Measured by distance instead of time, a loop is closed at any change of speed.
+    Loop { flown: f32, length: f32 },
+}
+
+/// Height of a loop, as a share of the distance flown in it.
+const LOOP_HEIGHT: f32 = 0.27;
 
 /// What is blended between two ticks.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -53,6 +72,8 @@ struct Pose {
     heading: f32,
     climb: f32,
     turn: f32,
+    loop_angle: f32,
+    roll_angle: f32,
 }
 
 impl FlightState {
@@ -73,18 +94,24 @@ impl FlightState {
             throttle: ((speed - t.min_speed) / (t.max_speed - t.min_speed)).clamp(0.0, 1.0),
             afterburner: 0.0,
             leaving_area: false,
+            stunt: None,
+            stunt_held: true,
+            loop_angle: 0.0,
+            roll_angle: 0.0,
             previous: Pose {
                 position,
                 heading,
                 climb: 0.0,
                 turn: 0.0,
+                loop_angle: 0.0,
+                roll_angle: 0.0,
             },
         }
     }
 
     pub fn forward(&self) -> Vec3 {
         let (sh, ch) = self.heading.sin_cos();
-        let (sc, cc) = self.climb.sin_cos();
+        let (sc, cc) = (self.climb + self.loop_angle).sin_cos();
         Vec3::new(sh * cc, sc, -ch * cc)
     }
 
@@ -97,9 +124,20 @@ impl FlightState {
         ((self.speed - t.min_speed) / (t.afterburner_speed - t.min_speed)).clamp(0.0, 1.0)
     }
 
-    /// Sideways load relative to the hardest turn, 0..1.
+    /// How hard the aircraft is being pulled around, 0..1. Drives vapour and wing-tip trails.
     pub fn load(&self) -> f32 {
-        self.turn.abs()
+        // Strongest halfway through a stunt.
+        let stunt = (1.0 - (self.loop_angle + self.roll_angle).cos()) / 2.0;
+        self.turn.abs().max(stunt)
+    }
+
+    pub fn looping(&self) -> bool {
+        matches!(self.stunt, Some(Stunt::Loop { .. }))
+    }
+
+    /// Roughly how high the aircraft is in its loop: 0 at the bottom, 1 at the top.
+    pub fn loop_lift(&self) -> f32 {
+        (1.0 - self.loop_angle.cos()) / 2.0
     }
 
     /// How far the drawn aircraft leans, in radians, positive to the right. It shows the turn that
@@ -118,13 +156,13 @@ impl FlightState {
     /// correct here or anywhere else.
     pub fn rotation(&self, t: &FlightTuning) -> Quat {
         Quat::from_rotation_y(-self.heading)
-            * Quat::from_rotation_x(self.pitch(t))
-            * Quat::from_rotation_z(-self.bank(t))
+            * Quat::from_rotation_x(self.pitch(t) + self.loop_angle)
+            * Quat::from_rotation_z(-self.bank(t) - self.roll_angle)
     }
 
-    /// One tick. Everything changes here exactly once, in this order: engine, speed, heading,
-    /// climb, position.
-    pub fn step(&mut self, input: Controls, t: &FlightTuning, dt: f32) {
+    /// One tick. Everything changes here exactly once, in this order: engine, speed, stunt,
+    /// heading, climb, position.
+    pub fn step(&mut self, mut input: Controls, t: &FlightTuning, dt: f32) {
         self.settle();
 
         // Braking puts the afterburner out, so the two never work against each other.
@@ -137,6 +175,17 @@ impl FlightState {
         self.speed = (self.speed + self.acceleration(braking, t) * dt)
             .min(t.afterburner_speed)
             .max(t.min_speed);
+
+        if input.stunt && !self.stunt_held && self.stunt.is_none() {
+            self.start_stunt(&input, t);
+        }
+        self.stunt_held = input.stunt;
+        self.continue_stunt(t, dt);
+        if self.looping() {
+            // Straight and level apart from the loop itself, so it ends where it began.
+            input.turn = 0.0;
+            input.climb = 0.0;
+        }
 
         spring(
             &mut self.turn,
@@ -172,6 +221,50 @@ impl FlightState {
         self.position += self.velocity() * dt;
     }
 
+    /// A roll in the direction of the turn, otherwise a loop.
+    fn start_stunt(&mut self, input: &Controls, t: &FlightTuning) {
+        if input.turn.abs() > 0.3 && input.turn.abs() >= input.climb.abs() {
+            self.stunt = Some(Stunt::Roll {
+                direction: input.turn.signum(),
+                time: 0.0,
+            });
+            return;
+        }
+        // No loop through the ceiling, counting what a climb adds before it fades. And none while
+        // the autopilot needs the controls.
+        let length = self.speed * t.loop_duration;
+        let climbing_on = self.speed * self.climb.sin().max(0.0) * 2.0 / t.pitch_response;
+        let top = self.position.y + LOOP_HEIGHT * length + climbing_on;
+        if top < t.ceiling && !self.leaving_area {
+            self.stunt = Some(Stunt::Loop { flown: 0.0, length });
+        }
+    }
+
+    fn continue_stunt(&mut self, t: &FlightTuning, dt: f32) {
+        // Starts and ends gently.
+        let angle = |progress: f32| TAU * progress * progress * (3.0 - 2.0 * progress);
+        (self.loop_angle, self.roll_angle) = (0.0, 0.0);
+        let progress = match &mut self.stunt {
+            None => return,
+            Some(Stunt::Roll { direction, time }) => {
+                *time += dt;
+                let progress = *time / t.roll_duration;
+                self.roll_angle = *direction * angle(progress);
+                progress
+            }
+            Some(Stunt::Loop { flown, length }) => {
+                *flown += self.speed * dt;
+                let progress = *flown / *length;
+                self.loop_angle = angle(progress);
+                progress
+            }
+        };
+        if progress >= 1.0 {
+            self.stunt = None;
+            (self.loop_angle, self.roll_angle) = (0.0, 0.0);
+        }
+    }
+
     /// Steepest flight path angles down and up at the present speed. `fade` is the climb rate
     /// allowed per metre below the ceiling: none is left at the ceiling itself, so the aircraft
     /// arrives there gently and cannot pass it.
@@ -199,8 +292,8 @@ impl FlightState {
             t.deceleration + t.airbrake * braking
         };
         strength * (gap / t.speed_ease).clamp(-1.0, 1.0)
-            - GRAVITY * t.gravity_effect * self.climb.sin()
-            - t.turn_drag * self.load() * self.load()
+            - GRAVITY * t.gravity_effect * self.forward().y
+            - t.turn_drag * self.turn * self.turn
     }
 
     /// Makes the current pose the last one: nothing to blend until the next tick.
@@ -210,18 +303,24 @@ impl FlightState {
             heading: self.heading,
             climb: self.climb,
             turn: self.turn,
+            loop_angle: self.loop_angle,
+            roll_angle: self.roll_angle,
         };
     }
 
     /// The state for the picture, `t` = 0 at the previous tick and 1 at the current one.
     fn blended(&self, t: f32) -> Self {
         let from = &self.previous;
+        // Along the shorter way round, also where a full circle ends at 0 again.
+        let angle = |from: f32, to: f32| wrap_angle(from + wrap_angle(to - from) * t);
         Self {
             // Not `Vec3::lerp`, which rounds: a stopped aircraft must stand perfectly still.
             position: from.position + (self.position - from.position) * t,
-            heading: wrap_angle(from.heading + wrap_angle(self.heading - from.heading) * t),
+            heading: angle(from.heading, self.heading),
             climb: from.climb.lerp(self.climb, t),
             turn: from.turn.lerp(self.turn, t),
+            loop_angle: angle(from.loop_angle, self.loop_angle),
+            roll_angle: angle(from.roll_angle, self.roll_angle),
             ..self.clone()
         }
     }
@@ -388,6 +487,7 @@ mod tests {
         climb: 0.0,
         throttle: 0.0,
         afterburner: true,
+        stunt: false,
     };
 
     #[test]
@@ -450,6 +550,7 @@ mod tests {
                 climb: random.range(-1.0..1.0),
                 throttle: random.range(-1.0..1.0),
                 afterburner: random.unit() < 0.4,
+                stunt: random.unit() < 0.2,
             };
             for _ in 0..60 {
                 let before = s.clone();
@@ -659,6 +760,7 @@ mod tests {
                 climb: key(),
                 throttle: key(),
                 afterburner: key() > 0.0,
+                stunt: false,
             };
             for _ in 0..30 {
                 s.step(input, &t, TICK);
@@ -835,6 +937,7 @@ mod tests {
                         climb,
                         throttle,
                         afterburner,
+                        stunt: false,
                     };
                     let mut turned = 0.0;
                     for _ in 0..(3.0 / TICK) as u32 {
@@ -861,6 +964,160 @@ mod tests {
         }
     }
 
+    /// Flies on with `input` and the button held until the stunt is over; returns every tick.
+    fn stunt(s: &mut FlightState, input: Controls) -> Vec<FlightState> {
+        s.stunt_held = false;
+        let mut ticks = vec![s.clone()];
+        while ticks.len() == 1 || s.stunt.is_some() {
+            let input = Controls {
+                stunt: true,
+                ..input
+            };
+            s.step(input, &tuning(), TICK);
+            ticks.push(s.clone());
+            assert!(ticks.len() < 120 * 20, "never ends");
+        }
+        ticks
+    }
+
+    #[test]
+    fn a_loop_ends_where_it_began_at_any_speed() {
+        for (speed, input) in [
+            (105.0, Controls::default()),
+            (190.0, Controls::default()),
+            (285.0, throttling(1.0)),
+            (190.0, BOOST),
+            (285.0, throttling(-1.0)),
+            (470.0, BOOST),
+            // The stick is ignored until the loop is over.
+            (190.0, climbing(1.0)),
+            (190.0, climbing(-1.0)),
+        ] {
+            let mut s = at_speed(speed);
+            s.afterburner = (speed > 285.0) as i8 as f32;
+            let ticks = stunt(&mut s, input);
+            let length = speed * tuning().loop_duration;
+            let highest = ticks.iter().fold(0.0f32, |h, s| h.max(s.position.y)) - 1000.0;
+            assert!(
+                (highest / length - 0.264).abs() < 0.01,
+                "{speed}: {highest} m high"
+            );
+            assert!(
+                (s.position.y - 1000.0).abs() < 3.0,
+                "{speed}: ends at {}",
+                s.position.y
+            );
+            assert!(s.position.x == 0.0 && s.heading == 0.0, "stays in line");
+            assert!(s.climb.abs() < 0.01 && s.loop_angle == 0.0);
+            let inverted = |s: &&FlightState| (s.rotation(&tuning()) * Vec3::Y).y < -0.99;
+            assert!(ticks.iter().any(|s| inverted(&s)), "on its back at the top");
+            for pair in ticks.windows(2) {
+                let bend = pair[0].forward().angle_between(pair[1].forward());
+                assert!(
+                    bend.to_degrees() < 3.0,
+                    "kink of {} degrees",
+                    bend.to_degrees()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_loop_out_of_a_turn_or_climb_levels_out() {
+        for (turn, climb) in [(1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            let mut s = at_speed(190.0);
+            let before = Controls {
+                turn,
+                climb,
+                ..default()
+            };
+            fly_for(&mut s, before, 2.0);
+            stunt(&mut s, Controls::default());
+            assert!(s.climb.abs() < 0.01 && s.turn.abs() < 0.01);
+            fly_for(&mut s, Controls::default(), 1.0);
+            assert!((s.rotation(&tuning()) * Vec3::Y).y > 0.999);
+        }
+    }
+
+    #[test]
+    fn a_roll_turns_once_around_and_leaves_the_flight_path_alone() {
+        let t = tuning();
+        for direction in [1.0, -1.0] {
+            let input = Controls {
+                climb: 0.4,
+                ..turning(direction)
+            };
+            let (mut plain, mut s) = (at_speed(200.0), at_speed(200.0));
+            let ticks = stunt(&mut s, input);
+            fly_for(&mut plain, input, (ticks.len() - 1) as f32 * TICK);
+            assert_eq!((s.position, s.speed), (plain.position, plain.speed));
+            assert_eq!((s.heading, s.climb), (plain.heading, plain.climb));
+            assert!((ticks.len() as f32 * TICK - t.roll_duration).abs() < 0.02);
+
+            let (mut rolled, mut lowest) = (0.0, 1.0f32);
+            for pair in ticks.windows(2) {
+                let step = wrap_angle(pair[1].roll_angle - pair[0].roll_angle) * direction;
+                assert!((0.0..0.1).contains(&step), "rolls steadily one way");
+                rolled += step;
+                lowest = lowest.min((pair[1].rotation(&t) * Vec3::Y).y);
+            }
+            assert!((rolled - TAU).abs() < 1e-3 && lowest < -0.9);
+            // A quarter into a roll to the right the right wing points down.
+            let quarter = ticks.iter().find(|s| s.roll_angle.abs() > 0.5).unwrap();
+            assert!((quarter.rotation(&t) * Vec3::X).y * direction < -0.4);
+        }
+    }
+
+    #[test]
+    fn each_press_flies_one_stunt() {
+        let t = tuning();
+        let held = Controls {
+            stunt: true,
+            ..default()
+        };
+        // Held since before the start: nothing.
+        let mut s = FlightState::start(&t);
+        fly_for(&mut s, held, 2.0);
+        assert!(s.stunt.is_none());
+        // Held for long: one loop.
+        fly_for(&mut s, Controls::default(), 0.1);
+        fly_for(&mut s, held, 1.0);
+        assert!(s.looping());
+        fly_for(&mut s, held, 5.0);
+        assert!(s.stunt.is_none());
+        // Pressed again during a loop: the loop goes on and no second one follows.
+        fly_for(&mut s, Controls::default(), 0.1);
+        fly_for(&mut s, held, 1.0);
+        fly_for(&mut s, Controls::default(), 0.1);
+        let angle = s.loop_angle;
+        fly_for(&mut s, held, 0.1);
+        assert!(s.looping() && s.loop_angle > angle);
+        fly_for(&mut s, held, 5.0);
+        assert!(s.stunt.is_none());
+    }
+
+    #[test]
+    fn no_loop_through_the_ceiling_or_against_the_autopilot() {
+        let t = tuning();
+        for climb in [0.0, 1.0] {
+            let mut flown = 0;
+            for below in (50..1500).step_by(50) {
+                let start = Vec3::Y * (t.ceiling - below as f32);
+                let mut s = FlightState::at(start, 0.0, 285.0, &t);
+                fly_for(&mut s, climbing(climb), 0.8);
+                for tick in stunt(&mut s, BOOST) {
+                    assert!(tick.position.y <= t.ceiling, "{}", tick.position.y);
+                    flown += tick.looping() as i32;
+                }
+            }
+            assert!(flown > 120 * 3, "loops are possible further down");
+        }
+        let mut s = FlightState::at(Vec3::new(0.0, 500.0, -12_000.0), 0.0, 200.0, &t);
+        keep_in_area(&mut s, &mut Controls::default(), t.play_radius);
+        stunt(&mut s, Controls::default());
+        assert!(s.position.y == 500.0, "stays with the autopilot");
+    }
+
     #[test]
     fn every_accepted_tuning_keeps_the_state_sound() {
         let extremes = crate::config::tests::extremes();
@@ -875,6 +1132,7 @@ mod tests {
                     climb: random.range(-1.5..1.5),
                     throttle: random.range(-1.5..1.5),
                     afterburner: random.unit() < 0.4,
+                    stunt: random.unit() < 0.2,
                 };
                 for _ in 0..60 {
                     s.step(input, t, TICK);
@@ -1139,6 +1397,70 @@ mod tests {
     }
 
     #[test]
+    fn stunts_are_drawn_without_a_jump_at_every_frame_rate() {
+        for fps in [30.0, 60.0, 144.0, 240.0] {
+            for turn in [0.0, 1.0] {
+                let mut game = Game::new(at_speed(190.0), turning(turn));
+                game.frames(10, fps);
+                game.0.insert_resource(Controls {
+                    stunt: true,
+                    ..turning(turn)
+                });
+                let mut last = game.drawn().rotation;
+                let mut turned = 0.0;
+                for _ in 0..(5.0 * fps) as usize {
+                    game.frame(1.0 / fps);
+                    let now = game.drawn().rotation;
+                    let step = last.angle_between(now).to_degrees();
+                    // A roll peaks at 540 degrees a second, plus rolling into the turn.
+                    assert!(step < 660.0 / fps as f32, "{fps} FPS: jumps {step} degrees");
+                    turned += step;
+                    last = now;
+                }
+                assert!(turned > 355.0 && game.state().stunt.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn pause_restart_and_crash_during_a_loop() {
+        let looping = |height: f32| {
+            let mut state = at_speed(190.0);
+            state.position.y = height;
+            state.stunt_held = false;
+            let input = Controls {
+                stunt: true,
+                ..default()
+            };
+            let mut game = Game::new(state, input);
+            game.frames(110, 60.0);
+            assert!(game.state().looping() && game.state().loop_angle > PI);
+            game
+        };
+        let mut game = looping(500.0);
+        game.press(PAUSE);
+        game.frame(1.0 / 60.0);
+        let (state, drawn) = (game.state(), game.drawn());
+        game.frames(60, 60.0);
+        assert_eq!((game.state(), game.drawn()), (state, drawn));
+
+        let start = FlightState::start(&Tuning::load().flight);
+        game.press(RESTART);
+        assert_eq!(
+            (game.state(), game.shown()),
+            (start.clone(), start.position)
+        );
+        game.frames(60, 60.0);
+        assert!(!game.state().looping(), "the held button starts nothing");
+
+        // Higher ground on the way down.
+        let mut game = looping(500.0);
+        game.0.insert_resource(Terrain::flat(520.0));
+        game.frames(120, 60.0);
+        assert_eq!((game.crashes(), game.game_state()), (1, GameState::Crashed));
+    }
+
+    #[test]
     fn pause_freezes_the_flight_and_resume_does_not_catch_up() {
         // Paused in the middle of rolling into a climbing turn.
         let mut game = Game::new(at_speed(300.0), BOOST);
@@ -1278,8 +1600,8 @@ mod tests {
 
     #[test]
     fn altitude_manoeuvres_and_crash_are_identical_at_every_frame_rate() {
-        // Climb into the ceiling, push over, turn while climbing, dive into the ground.
-        const PLAN: [(usize, Controls); 6] = [
+        // Climb into the ceiling, push over, roll, turn while climbing, loop, dive into the ground.
+        const PLAN: [(usize, Controls); 7] = [
             (0, BOOST),
             (
                 120,
@@ -1297,12 +1619,22 @@ mod tests {
                 },
             ),
             (
+                1000,
+                Controls {
+                    climb: -0.7,
+                    turn: 1.0,
+                    stunt: true,
+                    ..BOOST
+                },
+            ),
+            (
                 1300,
                 Controls {
                     climb: 0.6,
                     turn: -1.0,
                     throttle: -1.0,
                     afterburner: false,
+                    stunt: false,
                 },
             ),
             (
@@ -1312,6 +1644,7 @@ mod tests {
                     turn: 0.0,
                     throttle: 0.0,
                     afterburner: false,
+                    stunt: true,
                 },
             ),
             (
@@ -1348,6 +1681,9 @@ mod tests {
         let reference = flight(60.0);
         let highest = reference.iter().fold(0.0f32, |h, s| h.max(s.position.y));
         assert!(highest > tuning().ceiling - 5.0, "{highest}");
+        assert!(
+            reference.iter().any(|s| s.looping()) && reference.iter().any(|s| s.roll_angle > PI)
+        );
         assert!(reference.last().unwrap().position.y < tuning().crash_clearance);
         for fps in [12.0, 30.0, 75.0, 144.0, 240.0] {
             assert!(flight(fps) == reference, "{fps} FPS");
@@ -1365,6 +1701,7 @@ mod tests {
             climb,
             throttle,
             afterburner,
+            stunt: false,
         };
         let neutral = Controls::default();
         // Seconds until `done`, or infinity after two minutes.

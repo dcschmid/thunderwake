@@ -1,0 +1,56 @@
+# Sprint 02 comparison flight: rolls and loops (27 s).
+# See docs/sprint-02-report.md. Independent of the other baseline flights, may run at the same time.
+#   cargo run --release -- --size 1280x720 --script tools/baseline_stunts.txt --out screenshots/baseline
+# Commands are explained in tools/tour.txt.
+
+0     help
+
+# Loop at start speed, button held on: one loop only
+0     pose  -600 500 7000 0 190
+0     input 0 0 0 0 0
+1     input 0 0 0 0 1
+1.6   shot  61_loop_up
+2.6   shot  62_loop_top
+3.2   shot  63_loop_down
+4.5   state after_loop
+6.5   state still_held
+
+# Roll right and left
+7     input 0 0 0 0 0
+7     pose  -600 500 7000 0 190
+7.5   input 1 0 0 0 1
+7.95  shot  64_roll_right
+8.7   input 0 0 0 0 0
+9.5   input -1 0 0 0 1
+9.95  shot  65_roll_left
+10.7  input 0 0 0 0 0
+12    state after_rolls
+
+# Loop with afterburner, speeding up all the way
+13    pose  -600 800 7500 0 190
+13    input 0 0 0 0 0
+13.2  input 0 0 0 1 1
+14.6  shot  66_burner_loop
+17    state after_burner_loop
+
+# Orthographic camera
+18    camera
+18    pose  -600 500 7000 0 190
+18    input 0 0 0 0 0
+18.5  input 0 0 0 0 1
+20.2  shot  67_orthographic_loop
+22    camera
+
+# Too close to the ceiling: no loop
+22    input 0 0 0 0 0
+22    pose  -600 3100 7000 0 190
+22.5  input 0 0 0 0 1
+24    state no_loop_at_ceiling
+
+# Restart in a loop
+24.2  input 0 0 0 0 0
+24.2  pose  -600 500 7000 0 190
+24.5  input 0 0 0 0 1
+26    restart
+26.5  state restarted_button_held
+27    quit

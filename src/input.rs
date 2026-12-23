@@ -18,6 +18,8 @@ pub struct Controls {
     /// Positive accelerates.
     pub throttle: f32,
     pub afterburner: bool,
+    /// Starts a loop, or a roll when turning. One per press, see `FlightState::step`.
+    pub stunt: bool,
 }
 
 /// Buttons pressed this frame. Holding a button triggers its action once.
@@ -58,12 +60,14 @@ pub fn read_input(
             [KeyCode::KeyE, KeyCode::PageUp],
         ),
         afterburner: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+        // In a slow frame a short tap may be over before it is seen.
+        stunt: keys.pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Space),
     };
     let mut a = Actions {
         camera: keys.just_pressed(KeyCode::KeyC),
         pause: keys.just_pressed(KeyCode::Escape),
         restart: keys.just_pressed(KeyCode::KeyR),
-        confirm: keys.any_just_pressed([KeyCode::Enter, KeyCode::Space]),
+        confirm: keys.just_pressed(KeyCode::Enter),
         quit: keys.just_pressed(KeyCode::F10),
         toggle_fps: keys.just_pressed(KeyCode::F3),
         toggle_help: keys.any_just_pressed([KeyCode::F1, KeyCode::KeyH]),
@@ -79,8 +83,10 @@ pub fn read_input(
             c.throttle,
             trigger(GamepadButton::RightTrigger2) - trigger(GamepadButton::LeftTrigger2),
         );
-        // Bevy's names: RightTrigger is RB, North is Y, West is X, South is A.
+        // Bevy's names: RightTrigger is RB, LeftTrigger is LB, North is Y, West is X, South is A.
         c.afterburner |= pad.pressed(GamepadButton::RightTrigger);
+        c.stunt |=
+            pad.pressed(GamepadButton::LeftTrigger) || pad.just_pressed(GamepadButton::LeftTrigger);
         a.camera |= pad.just_pressed(GamepadButton::North);
         a.pause |= pad.just_pressed(GamepadButton::Start);
         a.restart |= pad.just_pressed(GamepadButton::West);
@@ -271,12 +277,36 @@ mod tests {
             climb: 1.0,
             throttle: 1.0,
             afterburner: true,
+            stunt: false,
         };
         assert_eq!(rig.frame(), (expected, Actions::default()));
         rig.button(pad, GamepadButton::LeftTrigger2, 1.0);
         assert_eq!(rig.frame().0.throttle, 0.0, "both triggers cancel out");
         rig.button(pad, GamepadButton::RightTrigger2, 0.0);
         assert_eq!(rig.frame().0.throttle, -1.0);
+    }
+
+    #[test]
+    fn space_and_lb_start_stunts_and_nothing_else() {
+        let stunt = Controls {
+            stunt: true,
+            ..default()
+        };
+        let mut rig = Rig::new();
+        let pad = rig.connect();
+        rig.key(KeyCode::Space, true);
+        assert_eq!(rig.frame(), (stunt, Actions::default()));
+        rig.key(KeyCode::Space, false);
+        assert_eq!(rig.frame().0, Controls::default());
+        rig.button(pad, GamepadButton::LeftTrigger, 1.0);
+        assert_eq!(rig.frame(), (stunt, Actions::default()));
+        rig.button(pad, GamepadButton::LeftTrigger, 0.0);
+        assert_eq!(rig.frame().0, Controls::default());
+        // Pressed and released within one slow frame.
+        rig.key(KeyCode::Space, true);
+        rig.key(KeyCode::Space, false);
+        assert_eq!(rig.frame().0, stunt);
+        assert_eq!(rig.frame().0, Controls::default());
     }
 
     #[test]
@@ -305,8 +335,7 @@ mod tests {
             ("Y", button(GamepadButton::North), camera),
             ("Start", button(GamepadButton::Start), pause),
             ("X", button(GamepadButton::West), restart),
-            // Free for later: LB used to fire the afterburner, Select used to restart.
-            ("LB", button(GamepadButton::LeftTrigger), Actions::default()),
+            // Free for later: Select used to restart.
             ("Select", button(GamepadButton::Select), Actions::default()),
         ] {
             let mut rig = Rig::new();

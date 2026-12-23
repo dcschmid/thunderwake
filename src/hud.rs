@@ -238,6 +238,8 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
              W S    climb / dive  left stick\n\
              E Q    faster / slower   RT LT\n\
              SHIFT  afterburner       RB\n\
+             SPACE  loop              LB\n\
+             SPACE + A D   roll       LB + stick\n\
              C      camera            Y\n\
              R      restart           X\n\
              ESC    pause             START\n\
@@ -417,10 +419,12 @@ pub fn update(
 
 /// Looks along the flight path for terrain within the next seconds.
 fn warning(aircraft: &FlightState, terrain: &Terrain, clearance: f32) -> &'static str {
-    let ahead = (1..=6).any(|i| {
-        let p = aircraft.position + aircraft.velocity() * (i as f32 * 0.4);
-        p.y < terrain.height(p.x, p.z).max(0.0) + 6.0
-    });
+    // A loop comes back up by itself.
+    let ahead = !aircraft.looping()
+        && (1..=6).any(|i| {
+            let p = aircraft.position + aircraft.velocity() * (i as f32 * 0.4);
+            p.y < terrain.height(p.x, p.z).max(0.0) + 6.0
+        });
     if ahead || clearance < 12.0 {
         "PULL UP"
     } else if aircraft.leaving_area {
