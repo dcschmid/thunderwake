@@ -16,7 +16,7 @@ use bevy::{
 use crate::{
     GameState,
     config::Tuning,
-    flight::{FlightState, spring, wrap_angle},
+    flight::{Shown, spring, wrap_angle},
     input::Actions,
     terrain::{self, Terrain},
 };
@@ -117,7 +117,7 @@ pub fn follow(
     terrain: Res<Terrain>,
     mode: Res<CameraMode>,
     state: Res<State<GameState>>,
-    aircraft: Single<&FlightState>,
+    aircraft: Single<&Shown>,
     camera: Single<(
         &mut Rig,
         &mut Transform,

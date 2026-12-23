@@ -16,7 +16,7 @@ use crate::{
     GameState,
     camera::{self, CameraMode},
     config::Tuning,
-    flight::FlightState,
+    flight::{self, FlightState},
 };
 
 /// Views that together show everything with a pipeline of its own: land, water, trees, buildings.
@@ -47,7 +47,7 @@ pub fn plugin(app: &mut App) {
             Update,
             warm_up
                 .run_if(in_state(GameState::Loading))
-                .before(camera::follow),
+                .before(flight::show),
         )
         .add_systems(OnExit(GameState::Loading), hide_title);
     app.sub_app_mut(RenderApp)
@@ -113,18 +113,15 @@ fn warm_up(
     mut quiet: Local<u32>,
     mut view: Local<usize>,
     mut mode: ResMut<CameraMode>,
-    mut aircraft: Single<(&mut FlightState, &mut Transform)>,
+    mut aircraft: Single<&mut FlightState>,
     scenes: Query<(), (With<WorldAssetRoot>, Without<Children>)>,
     mut next: ResMut<NextState<GameState>>,
 ) {
     let (view_mode, position) = VIEWS[*view];
     *mode = view_mode;
-    let (state, transform) = &mut *aircraft;
-    **state = FlightState::at(position, 0.0, 330.0, &tuning.flight);
-    state.afterburner = 1.0;
-    state.load = 1.0;
-    transform.translation = state.position;
-    transform.rotation = state.rotation();
+    **aircraft = FlightState::at(position, 0.0, 330.0, &tuning.flight);
+    aircraft.afterburner = 1.0;
+    aircraft.turn = 1.0;
 
     let busy = waiting.0.load(Ordering::Relaxed) > 0 || !scenes.is_empty();
     *quiet = if busy { 0 } else { *quiet + 1 };

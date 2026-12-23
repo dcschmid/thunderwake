@@ -1,0 +1,56 @@
+# Sprint 02 comparison flight, part 3 of 3: altitude, pause, restart, map edge, crash (42 s).
+# See docs/sprint-02-report.md. The parts are independent and may run at the same time.
+#   cargo run --release -- --size 1280x720 --script tools/baseline_states.txt --out screenshots/baseline
+# Commands are explained in tools/tour.txt.
+
+0     help
+
+# Climb, level, dive, level
+0     pose  -600 400 7500 0 190
+0     input 0 1 0 0
+2.5   shot  21_climb
+3     state climb_3s
+3     input 0 0 0 0
+5     state climb_level
+5     input 0 -1 0 0
+7.5   shot  22_dive
+8     state dive_3s
+8     input 0 0 0 0
+10    state dive_level
+
+# Pause in a turn, resume, restart in the turn and while paused
+11    pose  -600 400 5600 0 285
+11    input 1 0 0 0
+13    pause
+13.2  state paused
+14    shot  23_paused
+15    state paused_2s_later
+15    pause
+16    state resumed_1s
+16    restart
+16.1  state restarted
+18    pause
+18.5  restart
+18.7  state restarted_from_pause
+
+# Map edge: straight out to the south, then restart while being turned back
+19    input 0 0 0 0
+19    pose  0 600 10900 180 285
+21    state edge_2s
+22    shot  24_edge
+26    state edge_7s
+31    state edge_12s
+31.5  pose  0 600 11100 180 285
+33.5  restart
+33.7  state restarted_at_edge
+
+# Ground contact: dive into the sea
+35    pose  -600 300 7500 0 190
+35    input 0 -1 0 0
+39    state crashed
+39.2  shot  25_crashed
+40    state still_crashed
+40    input 0 0 0 0
+40    restart
+40.5  state restarted_after_crash
+41.5  quit

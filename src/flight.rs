@@ -1,4 +1,5 @@
 //! Arcade flight model. `FlightState::step` is plain math without ECS types, so it can be tested.
+//! It runs in `FixedUpdate`; the picture shows the state between the last two ticks (`Shown`).
 
 use std::f32::consts::{PI, TAU};
 
@@ -16,36 +17,50 @@ pub const KNOTS: f32 = 1.943_84;
 pub const FEET: f32 = 3.280_84;
 pub const SPEED_OF_SOUND: f32 = 340.0;
 const GRAVITY: f32 = 9.81;
+const TICKS_PER_SECOND: f64 = 120.0;
 
-/// The player starts over the sea, passes the carrier and heads for the fjord.
-const START_POSITION: Vec3 = Vec3::new(-1385.0, 135.0, 5700.0);
+/// The player starts over the sea, passes the carrier and heads for the fjord. X and Z; the
+/// altitude is a tuning value.
+const START_POSITION: Vec2 = Vec2::new(-1385.0, 5700.0);
 const START_HEADING: f32 = 0.0;
 
-#[derive(Component, Clone, Debug)]
+/// The one authoritative state of the flight.
+#[derive(Component, Clone, PartialEq, Debug)]
 pub struct FlightState {
     pub position: Vec3,
     /// Radians, 0 = north (-Z), clockwise positive like a compass.
     pub heading: f32,
     /// Flight path angle in radians, positive climbs.
     pub climb: f32,
-    /// Radians, positive banks right.
-    pub bank: f32,
-    pub bank_velocity: f32,
     pub climb_velocity: f32,
+    /// -1..1, share of the possible turn rate, positive turns right. Follows the stick smoothly.
+    pub turn: f32,
+    pub turn_velocity: f32,
+    /// Radians, positive banks right. Only for the eye: it follows `turn` and moves nothing.
+    pub bank: f32,
     pub speed: f32,
-    /// 0..1
+    /// 0..1, a lever that stays where it was left.
     pub throttle: f32,
-    /// 0..1, spools up and down.
+    /// 0..1, spools up and down. Thrust, flames and instruments all follow this one value.
     pub afterburner: f32,
-    /// Sideways load relative to a full-bank turn, 0..1.
-    pub load: f32,
     /// Set while the aircraft is being steered back into the play area.
     pub leaving_area: bool,
+    previous: Pose,
+}
+
+/// What is blended between two ticks.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Pose {
+    position: Vec3,
+    heading: f32,
+    climb: f32,
+    bank: f32,
 }
 
 impl FlightState {
     pub fn start(t: &FlightTuning) -> Self {
-        Self::at(START_POSITION, START_HEADING, t.start_speed, t)
+        let position = Vec3::new(START_POSITION.x, t.start_altitude, START_POSITION.y);
+        Self::at(position, START_HEADING, t.start_speed, t)
     }
 
     pub fn at(position: Vec3, heading: f32, speed: f32, t: &FlightTuning) -> Self {
@@ -53,14 +68,20 @@ impl FlightState {
             position,
             heading,
             climb: 0.0,
-            bank: 0.0,
-            bank_velocity: 0.0,
             climb_velocity: 0.0,
+            turn: 0.0,
+            turn_velocity: 0.0,
+            bank: 0.0,
             speed,
             throttle: ((speed - t.min_speed) / (t.max_speed - t.min_speed)).clamp(0.0, 1.0),
             afterburner: 0.0,
-            load: 0.0,
             leaving_area: false,
+            previous: Pose {
+                position,
+                heading,
+                climb: 0.0,
+                bank: 0.0,
+            },
         }
     }
 
@@ -79,80 +100,133 @@ impl FlightState {
         ((self.speed - t.min_speed) / (t.afterburner_speed - t.min_speed)).clamp(0.0, 1.0)
     }
 
+    /// Sideways load relative to the hardest turn, 0..1.
+    pub fn load(&self) -> f32 {
+        self.turn.abs()
+    }
+
     pub fn rotation(&self) -> Quat {
         // The nose points slightly into the turn, as if pulling g.
-        let alpha = 0.035 + 0.12 * self.load;
+        let alpha = 0.035 + 0.12 * self.load();
         Quat::from_rotation_y(-self.heading)
             * Quat::from_rotation_x(self.climb)
             * Quat::from_rotation_z(-self.bank)
             * Quat::from_rotation_x(alpha)
     }
 
-    /// Turn rate in radians per second for the current speed and bank.
-    pub fn turn_rate(&self, t: &FlightTuning) -> f32 {
-        let full = t
-            .turn_rate_slow
-            .lerp(t.turn_rate_fast, self.speed_fraction(t).sqrt());
-        full.to_radians() * self.bank.sin() / t.max_bank.to_radians().sin()
-    }
-
+    /// One tick. Everything changes here exactly once, in this order: engine, speed, heading,
+    /// climb, position.
     pub fn step(&mut self, input: Controls, t: &FlightTuning, dt: f32) {
-        // Engine: throttle is a lever that stays where it was left.
-        self.throttle = (self.throttle + input.throttle * t.throttle_rate * dt).clamp(0.0, 1.0);
-        let burner_target = input.afterburner as i8 as f32;
-        self.afterburner += (burner_target - self.afterburner) * (1.0 - (-7.0 * dt).exp());
+        self.settle();
 
-        let (target_speed, thrust) = if input.afterburner {
-            (t.afterburner_speed, t.afterburner_acceleration)
-        } else {
-            (t.min_speed.lerp(t.max_speed, self.throttle), t.acceleration)
-        };
-        let gap = target_speed - self.speed;
-        let mut acceleration = if gap > 0.0 {
-            thrust * (gap / 45.0).min(1.0)
-        } else {
-            t.deceleration * (gap / 45.0).max(-1.0)
-        };
-        if input.throttle < 0.0 && self.throttle == 0.0 && self.speed > t.min_speed {
-            acceleration += t.airbrake * input.throttle;
-        }
-        acceleration -= GRAVITY * t.gravity_effect * self.climb.sin();
-        acceleration -= t.turn_drag * self.load * self.load;
-        self.speed = (self.speed + acceleration * dt).max(t.min_speed * 0.8);
+        // Braking puts the afterburner out, so the two never work against each other.
+        let braking = (-input.throttle).clamp(0.0, 1.0);
+        let boost = input.afterburner && braking == 0.0;
+        let lever = input.throttle.clamp(-1.0, 1.0) * t.throttle_rate;
+        self.throttle = (self.throttle + lever * dt).clamp(0.0, 1.0);
+        self.afterburner +=
+            (boost as i8 as f32 - self.afterburner) * (1.0 - (-t.afterburner_response * dt).exp());
+        self.speed = (self.speed + self.acceleration(braking, t) * dt)
+            .min(t.afterburner_speed)
+            .max(t.min_speed);
 
-        // Roll, then turn: the turn only builds as fast as the wings bank.
-        let bank_target = input.turn * t.max_bank.to_radians();
         spring(
-            &mut self.bank,
-            &mut self.bank_velocity,
-            bank_target,
-            t.roll_response,
+            &mut self.turn,
+            &mut self.turn_velocity,
+            input.turn.clamp(-1.0, 1.0),
+            t.turn_response,
             dt,
         );
-        self.load = (self.bank.sin() / t.max_bank.to_radians().sin())
-            .abs()
-            .min(1.0);
-        self.heading = wrap_angle(self.heading + self.turn_rate(t) * dt);
+        self.heading = wrap_angle(self.heading + max_turn_rate(self.speed, t) * self.turn * dt);
+        let lean = self.turn * t.max_bank.to_radians().sin();
+        self.bank = lean.clamp(-1.0, 1.0).asin();
 
-        // Releasing the stick levels the aircraft. The climb fades out below the ceiling.
-        let limit = if input.climb >= 0.0 {
+        // The stick asks for a flight path angle, and with it for a climb or sink rate. Releasing
+        // it levels the aircraft at the altitude reached.
+        let steepest = if input.climb >= 0.0 {
             t.max_climb_angle
         } else {
             t.max_dive_angle
         };
-        let mut climb_target = input.climb * limit.to_radians();
-        let headroom = ((t.ceiling - self.position.y) / 500.0).clamp(-0.3, 1.0);
-        climb_target = climb_target.min(headroom * t.max_climb_angle.to_radians());
+        let wanted = input.climb.clamp(-1.0, 1.0) * steepest.to_radians();
+        // Climbs fade out below the ceiling, slowly enough for the spring to follow without
+        // swinging (up to 4/27 of its frequency).
+        let (lowest, highest) = self.climb_limits(t.pitch_response / 7.0, t);
         spring(
             &mut self.climb,
             &mut self.climb_velocity,
-            climb_target,
+            wanted.clamp(lowest, highest),
             t.pitch_response,
             dt,
         );
+        // The spring lags a little behind. This is what guarantees the limits.
+        let (lowest, highest) = self.climb_limits(t.pitch_response, t);
+        self.climb = self.climb.clamp(lowest, highest);
 
         self.position += self.velocity() * dt;
     }
+
+    /// Steepest flight path angles down and up at the present speed. `fade` is the climb rate
+    /// allowed per metre below the ceiling: none is left at the ceiling itself, so the aircraft
+    /// arrives there gently and cannot pass it.
+    fn climb_limits(&self, fade: f32, t: &FlightTuning) -> (f32, f32) {
+        let headroom = (t.ceiling - self.position.y).max(0.0);
+        let angle = |rate: f32| (rate / self.speed).min(1.0).asin();
+        (
+            -angle(t.max_vertical_speed),
+            angle((headroom * fade).min(t.max_vertical_speed)),
+        )
+    }
+
+    /// The engine pulls towards a single target speed and eases off just before it, so the speed
+    /// never overshoots. Climbing and hard turns cost some of it, diving adds some.
+    fn acceleration(&self, braking: f32, t: &FlightTuning) -> f32 {
+        let target = t
+            .min_speed
+            .lerp(t.max_speed, self.throttle)
+            .lerp(t.afterburner_speed, self.afterburner);
+        let gap = target - self.speed;
+        let strength = if gap > 0.0 {
+            t.acceleration
+                .lerp(t.afterburner_acceleration, self.afterburner)
+        } else {
+            t.deceleration + t.airbrake * braking
+        };
+        strength * (gap / t.speed_ease).clamp(-1.0, 1.0)
+            - GRAVITY * t.gravity_effect * self.climb.sin()
+            - t.turn_drag * self.load() * self.load()
+    }
+
+    /// Makes the current pose the last one: nothing to blend until the next tick.
+    fn settle(&mut self) {
+        self.previous = Pose {
+            position: self.position,
+            heading: self.heading,
+            climb: self.climb,
+            bank: self.bank,
+        };
+    }
+
+    /// The state for the picture, `t` = 0 at the previous tick and 1 at the current one.
+    fn blended(&self, t: f32) -> Self {
+        let from = &self.previous;
+        Self {
+            // Not `Vec3::lerp`, which rounds: a stopped aircraft must stand perfectly still.
+            position: from.position + (self.position - from.position) * t,
+            heading: wrap_angle(from.heading + wrap_angle(self.heading - from.heading) * t),
+            climb: from.climb.lerp(self.climb, t),
+            bank: from.bank.lerp(self.bank, t),
+            ..self.clone()
+        }
+    }
+}
+
+/// Turn rate at full stick in radians per second. A power curve from `turn_rate_slow` at minimum
+/// speed to `turn_rate_fast` at afterburner speed: it falls steadily, without steps or kinks.
+pub fn max_turn_rate(speed: f32, t: &FlightTuning) -> f32 {
+    let fade =
+        (t.turn_rate_fast / t.turn_rate_slow).ln() / (t.afterburner_speed / t.min_speed).ln();
+    (t.turn_rate_slow * (speed / t.min_speed).powf(fade)).to_radians()
 }
 
 /// Critically damped spring: fast, no overshoot, stable for any time step.
@@ -184,6 +258,15 @@ fn keep_in_area(state: &mut FlightState, input: &mut Controls, radius: f32) {
     }
 }
 
+/// The first point between two ticks where the aircraft touches something. Looking at every metre
+/// of the way keeps it from passing through at high speed.
+fn first_contact(from: Vec3, to: Vec3, touches: impl Fn(Vec3) -> bool) -> Option<Vec3> {
+    let steps = from.distance(to).ceil().max(1.0);
+    (1..=steps as u32)
+        .map(|i| from + (to - from) * (i as f32 / steps))
+        .find(|&point| touches(point))
+}
+
 #[derive(Message)]
 pub struct Crashed {
     pub position: Vec3,
@@ -191,51 +274,81 @@ pub struct Crashed {
     pub on_water: bool,
 }
 
-pub fn fly(
+/// The flight as it is drawn in this frame. Camera, effects and instruments read this, so they
+/// agree with each other and move smoothly at any frame rate.
+#[derive(Component, Deref)]
+pub struct Shown(FlightState);
+
+impl Shown {
+    pub fn new(state: &FlightState) -> Self {
+        Self(state.clone())
+    }
+}
+
+pub fn plugin(app: &mut App) {
+    app.insert_resource(Time::<Fixed>::from_hz(TICKS_PER_SECOND))
+        .add_message::<Crashed>()
+        .add_systems(FixedUpdate, fly.run_if(in_state(GameState::Flying)));
+}
+
+fn fly(
     time: Res<Time>,
     tuning: Res<Tuning>,
     terrain: Res<Terrain>,
-    mut input: ResMut<Controls>,
+    controls: Res<Controls>,
     obstacles: Query<(&GlobalTransform, &Obstacle)>,
-    mut aircraft: Single<(&mut FlightState, &mut Transform)>,
+    mut state: Single<&mut FlightState>,
     mut crashed: MessageWriter<Crashed>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    let (state, transform) = &mut *aircraft;
-    let t = &tuning.flight;
-    keep_in_area(state, &mut input, t.play_radius);
-
-    // Sub-steps keep collisions reliable at 470 m/s even after a frame hitch.
-    let dt = time.delta_secs().min(0.1);
-    let steps = (dt / (1.0 / 120.0)).ceil().max(1.0);
-    for _ in 0..steps as u32 {
-        state.step(*input, t, dt / steps);
-
-        let ground = terrain.height(state.position.x, state.position.z);
-        let hit_ground = state.position.y - t.crash_clearance < ground.max(0.0);
-        let hit_obstacle = obstacles
-            .iter()
-            .any(|(place, o)| o.contains(place, state.position));
-        if hit_ground || hit_obstacle {
-            crashed.write(Crashed {
-                position: state.position,
-                velocity: state.velocity(),
-                on_water: hit_ground && ground < 0.0,
-            });
-            next_state.set(GameState::Crashed);
-            break;
-        }
+    // A frame may hold several ticks, but the game state only changes with the next frame.
+    if !matches!(*next_state, NextState::Unchanged) {
+        return;
     }
+    let t = &tuning.flight;
+    let mut input = *controls;
+    keep_in_area(&mut state, &mut input, t.play_radius);
+    let from = state.position;
+    state.step(input, t, time.delta_secs());
 
-    transform.translation = state.position;
-    transform.rotation = state.rotation();
+    // The sea is at 0. Nothing holds the aircraft above the surface: touching it is the crash.
+    let ground = |p: Vec3| terrain.height(p.x, p.z);
+    let on_ground = |p: Vec3| p.y - t.crash_clearance < ground(p).max(0.0);
+    let on_obstacle = |p: Vec3| obstacles.iter().any(|(place, o)| o.contains(place, p));
+    let contact = first_contact(from, state.position, |p| on_ground(p) || on_obstacle(p));
+    if let Some(point) = contact {
+        state.position = point;
+        state.settle();
+        crashed.write(Crashed {
+            position: point,
+            velocity: state.velocity(),
+            on_water: on_ground(point) && ground(point) < 0.0,
+        });
+        next_state.set(GameState::Crashed);
+    }
+}
+
+/// Once per frame, before anything that looks at the aircraft.
+pub fn show(
+    time: Res<Time<Fixed>>,
+    mut aircraft: Single<(&FlightState, &mut Shown, &mut Transform)>,
+) {
+    let (state, shown, transform) = &mut *aircraft;
+    shown.0 = state.blended(time.overstep_fraction());
+    transform.translation = shown.position;
+    transform.rotation = shown.rotation();
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::time::Duration;
 
-    const DT: f32 = 1.0 / 60.0;
+    use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
+
+    use super::*;
+    use crate::{camera, input::Actions};
+
+    const TICK: f32 = 1.0 / TICKS_PER_SECOND as f32;
 
     fn tuning() -> FlightTuning {
         Tuning::default().flight
@@ -243,8 +356,8 @@ mod tests {
 
     fn fly_for(state: &mut FlightState, input: Controls, seconds: f32) {
         let t = tuning();
-        for _ in 0..(seconds / DT) as u32 {
-            state.step(input, &t, DT);
+        for _ in 0..(seconds / TICK).round() as u32 {
+            state.step(input, &t, TICK);
         }
     }
 
@@ -252,123 +365,1064 @@ mod tests {
         FlightState::at(Vec3::Y * 1000.0, 0.0, speed, &tuning())
     }
 
+    fn turning(turn: f32) -> Controls {
+        Controls { turn, ..default() }
+    }
+
+    fn throttling(throttle: f32) -> Controls {
+        Controls {
+            throttle,
+            ..default()
+        }
+    }
+
+    const BOOST: Controls = Controls {
+        turn: 0.0,
+        climb: 0.0,
+        throttle: 0.0,
+        afterburner: true,
+    };
+
     #[test]
-    fn level_flight_holds_altitude_heading_and_speed() {
+    fn without_input_nothing_changes() {
+        for speed in [105.0, 200.0, 285.0] {
+            let mut s = at_speed(speed);
+            fly_for(&mut s, Controls::default(), 10.0);
+            assert!((s.position.y - 1000.0).abs() < 0.1);
+            assert_eq!((s.heading, s.position.x), (0.0, 0.0));
+            assert!((s.speed - speed).abs() < 0.01);
+            assert!((s.position.z + 10.0 * speed).abs() < 1.0, "flies north");
+        }
+    }
+
+    #[test]
+    fn throttle_stays_where_it_was_left() {
         let mut s = at_speed(200.0);
+        fly_for(&mut s, throttling(1.0), 0.5);
+        let throttle = s.throttle;
         fly_for(&mut s, Controls::default(), 10.0);
-        assert!((s.position.y - 1000.0).abs() < 0.1);
-        assert!(s.heading.abs() < 1e-4);
-        assert!((s.speed - 200.0).abs() < 2.0);
-        assert!(s.position.z < -1900.0, "heading 0 flies north (-Z)");
+        let speed = s.speed;
+        assert!(speed > 230.0 && s.throttle == throttle);
+        fly_for(&mut s, turning(1.0), 5.0);
+        assert!(s.speed < speed - 5.0, "hard turns cost speed");
+        fly_for(&mut s, Controls::default(), 15.0);
+        assert!((s.speed - speed).abs() < 0.5, "and it comes back");
+    }
+
+    #[test]
+    fn speed_changes_never_jump_or_overshoot() {
+        let t = tuning();
+        let mut s = at_speed(t.min_speed);
+        for (input, seconds, target) in [
+            (throttling(1.0), 15.0, t.max_speed),
+            (throttling(-1.0), 15.0, t.min_speed),
+            (BOOST, 15.0, t.afterburner_speed),
+            (Controls::default(), 30.0, t.min_speed),
+        ] {
+            let direction = (target - s.speed).signum();
+            for _ in 0..(seconds / TICK) as u32 {
+                let before = s.speed;
+                s.step(input, &t, TICK);
+                let change = (s.speed - before) * direction;
+                assert!((-1e-4..1.0).contains(&change), "{change} m/s in one tick");
+                assert!((target - s.speed) * direction > -0.01, "overshoot");
+            }
+            assert!((s.speed - target).abs() < 1.0, "{} of {target}", s.speed);
+        }
+    }
+
+    #[test]
+    fn speed_stays_within_its_limits_whatever_the_player_does() {
+        let t = tuning();
+        let mut random = crate::Random::new(3);
+        let mut s = at_speed(200.0);
+        for _ in 0..600 {
+            // Beyond -1..1 on purpose.
+            let input = Controls {
+                turn: random.range(-1.5..1.5),
+                climb: random.range(-1.0..1.0),
+                throttle: random.range(-1.0..1.0),
+                afterburner: random.unit() < 0.4,
+            };
+            for _ in 0..60 {
+                let before = s.clone();
+                s.step(input, &t, TICK);
+                assert!((t.min_speed..=t.afterburner_speed).contains(&s.speed));
+                assert!((-PI..=PI).contains(&s.heading) && s.position.is_finite());
+                let moved = s.position.distance(before.position);
+                assert!(
+                    (moved - s.speed * TICK).abs() < 0.02,
+                    "moves as fast as it says"
+                );
+                let turned = wrap_angle(s.heading - before.heading).abs();
+                assert!(turned <= max_turn_rate(s.speed, &t) * TICK * 1.001);
+            }
+        }
+    }
+
+    #[test]
+    fn hard_turn_at_minimum_speed_does_not_slow_down_further() {
+        let t = tuning();
+        let mut s = at_speed(t.min_speed);
+        fly_for(&mut s, turning(1.0), 10.0);
+        assert_eq!(s.speed, t.min_speed);
+    }
+
+    #[test]
+    fn afterburner_is_faster_than_full_throttle_and_fades_out() {
+        let t = tuning();
+        let mut dry = at_speed(200.0);
+        fly_for(&mut dry, throttling(1.0), 2.0);
+        let mut s = at_speed(200.0);
+        fly_for(&mut s, BOOST, 2.0);
+        assert!(s.speed > dry.speed + 80.0 && s.afterburner > 0.99);
+        fly_for(&mut s, BOOST, 10.0);
+        assert!(s.speed > t.afterburner_speed - 1.0 && s.speed <= t.afterburner_speed);
+
+        fly_for(&mut s, Controls::default(), 0.5);
+        assert!(s.afterburner < 0.05, "flame out");
+        assert!(s.speed > 440.0, "no sudden brake");
+        fly_for(&mut s, Controls::default(), 15.0);
+        assert!((s.speed - 200.0).abs() < 1.0, "back to the throttle speed");
+    }
+
+    #[test]
+    fn braking_wins_over_the_afterburner() {
+        let both = Controls {
+            throttle: -1.0,
+            ..BOOST
+        };
+        let mut s = at_speed(285.0);
+        fly_for(&mut s, BOOST, 2.0);
+        let mut brake_only = s.clone();
+        fly_for(&mut s, both, 3.0);
+        fly_for(&mut brake_only, throttling(-1.0), 3.0);
+        assert_eq!(s, brake_only);
+        assert!(s.afterburner < 0.01 && s.speed < 200.0);
     }
 
     #[test]
     fn right_input_banks_right_and_turns_clockwise() {
         let mut s = at_speed(200.0);
-        fly_for(
-            &mut s,
-            Controls {
-                turn: 1.0,
-                ..default()
-            },
-            1.0,
-        );
+        fly_for(&mut s, turning(1.0), 1.0);
         assert!(s.bank > 1.0 && s.heading > 0.3 && s.position.x > 0.0);
         // Model space: banking right lowers the right wing (+X).
         assert!((s.rotation() * Vec3::X).y < -0.5);
     }
 
     #[test]
-    fn turn_radius_grows_with_speed() {
-        let t = tuning();
-        let radius = |speed: f32| {
-            let mut s = at_speed(speed);
-            s.bank = t.max_bank.to_radians();
-            s.speed / s.turn_rate(&t)
-        };
-        assert!(radius(105.0) < 130.0);
-        assert!(radius(285.0) > 2.0 * radius(150.0));
-        assert!(radius(470.0) > 900.0);
+    fn left_and_right_turns_mirror_each_other() {
+        let (mut left, mut right) = (at_speed(200.0), at_speed(200.0));
+        fly_for(&mut left, turning(-0.7), 6.0);
+        fly_for(&mut right, turning(0.7), 6.0);
+        assert!((left.position.x + right.position.x).abs() < 0.05);
+        assert!((left.position.z - right.position.z).abs() < 0.05);
+        assert!(wrap_angle(left.heading + right.heading).abs() < 1e-4);
     }
 
     #[test]
-    fn afterburner_goes_supersonic_and_releases_back_to_throttle_speed() {
+    fn turn_rate_falls_smoothly_with_speed_and_follows_the_stick() {
         let t = tuning();
-        let mut s = at_speed(200.0);
-        fly_for(
-            &mut s,
-            Controls {
-                afterburner: true,
-                ..default()
-            },
-            5.0,
-        );
-        assert!(s.speed > SPEED_OF_SOUND && s.speed <= t.afterburner_speed + 1.0);
-        fly_for(&mut s, Controls::default(), 12.0);
+        let rate = |speed| max_turn_rate(speed, &t).to_degrees();
+        assert!((rate(t.min_speed) - t.turn_rate_slow).abs() < 0.01);
+        assert!((rate(t.afterburner_speed) - t.turn_rate_fast).abs() < 0.01);
+        let speeds = t.min_speed as u32..t.afterburner_speed as u32;
+        let falls: Vec<f32> = speeds
+            .map(|v| rate(v as f32) - rate(v as f32 + 1.0))
+            .collect();
+        assert!(falls.iter().all(|f| (0.0..0.5).contains(f)), "no step");
         assert!(
-            (s.speed - 200.0).abs() < 5.0,
-            "throttle lever is kept, got {}",
-            s.speed
+            falls.windows(2).all(|w| (w[0] - w[1]).abs() < 0.01),
+            "no kink"
         );
-    }
 
-    #[test]
-    fn climb_stops_at_ceiling_and_levels_out_when_released() {
-        let t = tuning();
-        let mut s = at_speed(280.0);
-        fly_for(
-            &mut s,
-            Controls {
-                climb: 1.0,
-                ..default()
-            },
-            60.0,
-        );
-        assert!(s.position.y < t.ceiling + 20.0, "altitude {}", s.position.y);
-        let mut s = at_speed(200.0);
-        fly_for(
-            &mut s,
-            Controls {
-                climb: -1.0,
-                ..default()
-            },
-            1.0,
-        );
-        assert!(s.climb < -0.5 && s.position.y < 1000.0);
-        fly_for(&mut s, Controls::default(), 3.0);
-        assert!(s.climb.abs() < 0.01);
-    }
-
-    #[test]
-    fn model_is_frame_rate_independent() {
-        let t = tuning();
-        let input = Controls {
-            turn: 0.8,
-            climb: 0.4,
-            ..default()
-        };
-        let run = |dt: f32| {
+        for stick in [0.25, 0.5, 1.0] {
             let mut s = at_speed(200.0);
-            for _ in 0..(3.0 / dt).round() as u32 {
-                s.step(input, &t, dt);
+            fly_for(&mut s, turning(stick), 3.0);
+            assert!((s.turn - stick).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn slower_turns_are_tighter() {
+        let t = tuning();
+        // Width of a half circle flown from level flight.
+        let width = |speed: f32, burner: bool| {
+            let mut s = at_speed(speed);
+            let mut turned = 0.0;
+            while turned < PI {
+                let before = s.heading;
+                let input = Controls {
+                    afterburner: burner,
+                    ..turning(1.0)
+                };
+                s.step(input, &t, TICK);
+                turned += wrap_angle(s.heading - before);
             }
-            s
+            s.position.x
         };
-        let (slow, fast) = (run(1.0 / 30.0), run(1.0 / 240.0));
-        assert!((slow.position - fast.position).length() < 12.0);
-        assert!((slow.heading - fast.heading).abs() < 0.06);
+        let widths = [
+            width(t.min_speed, false),
+            width(190.0, false),
+            width(t.max_speed, false),
+            width(t.afterburner_speed, true),
+        ];
+        assert!(widths.windows(2).all(|w| w[1] > 1.7 * w[0]), "{widths:?}");
+    }
+
+    #[test]
+    fn heading_passes_south_in_both_directions() {
+        for direction in [1.0, -1.0] {
+            let t = tuning();
+            let mut s = at_speed(200.0);
+            let mut total = 0.0;
+            for _ in 0..120 * 20 {
+                let before = s.heading;
+                s.step(turning(direction), &t, TICK);
+                let change = wrap_angle(s.heading - before) * direction;
+                assert!((0.0..0.02).contains(&change), "turns on without a jump");
+                total += change;
+            }
+            assert!(total > 2.0 * TAU, "two full circles");
+        }
+    }
+
+    #[test]
+    fn bank_is_only_for_the_eye() {
+        let level = FlightTuning {
+            max_bank: 5.0,
+            ..tuning()
+        };
+        let (mut a, mut b) = (at_speed(200.0), at_speed(200.0));
+        for _ in 0..600 {
+            a.step(turning(0.8), &tuning(), TICK);
+            b.step(turning(0.8), &level, TICK);
+        }
+        assert_eq!(
+            (a.position, a.heading, a.speed),
+            (b.position, b.heading, b.speed)
+        );
+        assert!(a.bank > 10.0 * b.bank);
+    }
+
+    #[test]
+    fn keys_turn_smoothly_and_reverse_without_overshoot() {
+        let t = tuning();
+        let mut s = at_speed(200.0);
+        let (mut previous, mut last_change) = (0.0, 0.0f32);
+        for (turn, direction, seconds) in [(1.0, 1.0, 1.5), (-1.0, -1.0, 2.0), (0.0, 1.0, 2.0)] {
+            for _ in 0..(seconds / TICK) as u32 {
+                s.step(turning(turn), &t, TICK);
+                let change = s.turn - previous;
+                assert!(change * direction > -1e-5, "swings back");
+                assert!(s.turn.abs() <= 1.0, "overshoots");
+                assert!((change - last_change).abs() < 0.01, "jerks");
+                (previous, last_change) = (s.turn, change);
+            }
+            assert!((s.turn - turn).abs() < 0.001);
+        }
+        assert_eq!(s.climb, 0.0, "turning never commands a climb");
+    }
+
+    fn climbing(climb: f32) -> Controls {
+        Controls { climb, ..default() }
+    }
+
+    #[test]
+    fn released_stick_levels_out_and_holds_the_altitude() {
+        for speed in [105.0, 200.0, 285.0] {
+            for climb in [1.0, -1.0, 0.3] {
+                let mut s = at_speed(speed);
+                fly_for(&mut s, climbing(climb), 1.5);
+                assert!((s.position.y - 1000.0) * climb > 5.0);
+                let mut angle = s.climb.abs();
+                for _ in 0..(4.0 / TICK) as u32 {
+                    s.step(Controls::default(), &tuning(), TICK);
+                    assert!(s.climb * climb >= 0.0, "swings through level");
+                    assert!(s.climb.abs() < angle + 0.02, "keeps climbing");
+                    angle = s.climb.abs();
+                }
+                let level = s.position.y;
+                fly_for(&mut s, Controls::default(), 60.0);
+                assert!((s.position.y - level).abs() < 0.05, "drifts");
+            }
+        }
+    }
+
+    #[test]
+    fn climb_rate_follows_the_stick_without_jumps_or_overshoot() {
+        let t = tuning();
+        for (stick, angle) in [
+            (1.0, t.max_climb_angle),
+            (0.5, 0.5 * t.max_climb_angle),
+            (-0.5, -0.5 * t.max_dive_angle),
+            (-1.0, -t.max_dive_angle),
+            // Beyond the stick's range.
+            (7.0, t.max_climb_angle),
+        ] {
+            let mut s = at_speed(200.0);
+            for _ in 0..(3.0 / TICK) as u32 {
+                let before = s.velocity().y;
+                s.step(climbing(stick), &t, TICK);
+                assert!((s.velocity().y - before).abs() < 3.0, "jumps");
+                assert!(s.climb.abs() <= angle.to_radians().abs() + 1e-4);
+            }
+            assert!((s.climb.to_degrees() - angle).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn ceiling_is_reached_gently_and_never_passed() {
+        let t = tuning();
+        for (speed, boost) in [
+            (105.0, false),
+            (190.0, false),
+            (285.0, false),
+            (470.0, true),
+        ] {
+            let input = Controls {
+                afterburner: boost,
+                ..climbing(1.0)
+            };
+            let mut s = at_speed(speed);
+            let mut arrived = false;
+            for _ in 0..(90.0 / TICK) as u32 {
+                let before = s.clone();
+                s.step(input, &t, TICK);
+                assert!(s.position.y <= t.ceiling, "{speed}: {}", s.position.y);
+                assert!(s.position.y >= before.position.y - 0.001, "sinks back");
+                assert!((s.climb - before.climb).abs() < 0.02, "jerks");
+                arrived |= s.position.y > t.ceiling - 1.0;
+            }
+            assert!(arrived && s.velocity().y.abs() < 0.01, "{}", s.position.y);
+
+            // Held against the ceiling for a minute, it still dives as readily as anywhere else.
+            let mut free = FlightState::at(Vec3::Y * 1000.0, 0.0, s.speed, &t);
+            free.afterburner = s.afterburner;
+            let input = Controls {
+                climb: -1.0,
+                ..input
+            };
+            fly_for(&mut s, input, 1.0);
+            fly_for(&mut free, input, 1.0);
+            let (down, free_down) = (t.ceiling - s.position.y, 1000.0 - free.position.y);
+            assert!(
+                (down - free_down).abs() < 1.0,
+                "{down} m against {free_down} m"
+            );
+        }
+    }
+
+    #[test]
+    fn vertical_speed_limit_holds_at_any_speed() {
+        let t = FlightTuning {
+            max_vertical_speed: 65.0,
+            ..tuning()
+        };
+        for climb in [1.0, -1.0] {
+            let mut s = FlightState::at(Vec3::Y * 1600.0, 0.0, 200.0, &t);
+            let input = Controls { climb, ..BOOST };
+            for _ in 0..(12.0 / TICK) as u32 {
+                s.step(input, &t, TICK);
+                assert!(s.velocity().y.abs() < 65.01, "{}", s.velocity().y);
+            }
+            assert!(s.velocity().y * climb > 64.0, "and is used");
+            assert!(s.speed > 450.0);
+        }
+    }
+
+    #[test]
+    fn climbing_and_diving_combine_with_turns_and_speed_changes() {
+        let t = tuning();
+        for climb in [1.0, -1.0] {
+            for (throttle, afterburner) in [(1.0, false), (-1.0, false), (0.0, true)] {
+                let fly = |turn: f32, climb: f32| {
+                    let mut s = FlightState::at(Vec3::Y * 1500.0, 0.0, 200.0, &t);
+                    let input = Controls {
+                        turn,
+                        climb,
+                        throttle,
+                        afterburner,
+                    };
+                    let mut turned = 0.0;
+                    for _ in 0..(3.0 / TICK) as u32 {
+                        let before = s.heading;
+                        s.step(input, &t, TICK);
+                        turned += wrap_angle(s.heading - before);
+                    }
+                    (s, turned)
+                };
+                let (right, turned) = fly(1.0, climb);
+                let (left, turned_left) = fly(-1.0, climb);
+                let (level, turned_level) = fly(1.0, 0.0);
+                let (straight, _) = fly(0.0, climb);
+                assert!((right.position.y - left.position.y).abs() < 0.05);
+                assert!((turned + turned_left).abs() < 1e-3, "mirrored");
+                assert!(
+                    (turned / turned_level - 1.0).abs() < 0.06,
+                    "turns as when level"
+                );
+                assert_eq!(right.climb, straight.climb, "climbs as when straight");
+                assert!((right.speed - level.speed).abs() < 12.0);
+                assert!((right.position.y - 1500.0) * climb > 150.0);
+            }
+        }
+    }
+
+    #[test]
+    fn every_accepted_tuning_keeps_the_state_sound() {
+        let extremes = crate::config::tests::extremes();
+        assert!(extremes.len() > 35, "only {} usable", extremes.len());
+        for (label, tuning) in extremes {
+            let t = &tuning.flight;
+            let mut random = crate::Random::new(7);
+            let mut s = FlightState::start(t);
+            for _ in 0..80 {
+                let input = Controls {
+                    turn: random.range(-1.5..1.5),
+                    climb: random.range(-1.5..1.5),
+                    throttle: random.range(-1.5..1.5),
+                    afterburner: random.unit() < 0.4,
+                };
+                for _ in 0..60 {
+                    s.step(input, t, TICK);
+                    let fields = [
+                        s.heading,
+                        s.climb,
+                        s.climb_velocity,
+                        s.turn,
+                        s.turn_velocity,
+                        s.bank,
+                        s.velocity().length(),
+                    ];
+                    let finite = s.position.is_finite() && fields.iter().all(|f| f.is_finite());
+                    assert!(finite, "{label}: {s:?}");
+                    assert!(
+                        (t.min_speed..=t.afterburner_speed).contains(&s.speed),
+                        "{label}"
+                    );
+                    assert!(
+                        s.position.y <= t.ceiling + 0.01,
+                        "{label}: {}",
+                        s.position.y
+                    );
+                    assert!((0.0..=1.0).contains(&s.throttle), "{label}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_thin_is_skipped_at_high_speed() {
+        let wall = |p: Vec3| (100.0..101.5).contains(&p.x);
+        for step in [0.5, 3.9, 17.0, 250.0] {
+            let mut from = Vec3::ZERO;
+            let hit = loop {
+                let to = from + Vec3::X * step;
+                if let Some(point) = first_contact(from, to, wall) {
+                    break point;
+                }
+                assert!(to.x < 100.0, "passed through with {step} m per tick");
+                from = to;
+            };
+            assert!((100.0..101.01).contains(&hit.x), "{hit}");
+        }
+        assert_eq!(
+            first_contact(Vec3::ZERO, Vec3::ZERO, |_| true),
+            Some(Vec3::ZERO)
+        );
+    }
+
+    #[test]
+    fn start_is_safe() {
+        let t = tuning();
+        let terrain = Terrain::generate();
+        let mut s = FlightState::start(&t);
+        assert_eq!(s.position.y, t.start_altitude);
+        for _ in 0..(20.0 / TICK) as u32 {
+            s.step(Controls::default(), &t, TICK);
+            let ground = terrain.height(s.position.x, s.position.z).max(0.0);
+            assert!(
+                s.position.y - ground > 60.0,
+                "{} above {ground}",
+                s.position
+            );
+        }
     }
 
     #[test]
     fn leaving_the_area_turns_the_aircraft_back() {
         let t = tuning();
         let mut s = FlightState::at(Vec3::new(0.0, 500.0, -11_150.0), 0.0, 250.0, &t);
-        for _ in 0..(40.0 / DT) as u32 {
+        for _ in 0..(40.0 / TICK) as u32 {
             let mut input = Controls::default();
             keep_in_area(&mut s, &mut input, t.play_radius);
-            s.step(input, &t, DT);
+            s.step(input, &t, TICK);
             assert!(s.position.xz().length() < t.play_radius + 2500.0);
         }
         assert!(s.position.xz().length() < t.play_radius);
+    }
+
+    /// The real schedules around the flight: fixed ticks, game states, restart and `show`.
+    struct Game(App);
+
+    #[derive(Resource, Default)]
+    struct Log {
+        ticks: Vec<FlightState>,
+        crashes: usize,
+    }
+
+    impl Game {
+        fn new(state: FlightState, input: Controls) -> Self {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, StatesPlugin));
+            crate::states(&mut app);
+            plugin(&mut app);
+            app.init_resource::<Tuning>()
+                .init_resource::<Actions>()
+                .init_resource::<Log>()
+                .insert_resource(Terrain::flat(0.0))
+                .insert_resource(input)
+                .add_systems(
+                    FixedUpdate,
+                    (|state: Single<&FlightState>, mut log: ResMut<Log>| {
+                        log.ticks.push(state.clone());
+                    })
+                    .after(fly)
+                    .run_if(in_state(GameState::Flying)),
+                )
+                .add_systems(
+                    Update,
+                    (
+                        crate::game_flow,
+                        show,
+                        |mut crashes: MessageReader<Crashed>, mut log: ResMut<Log>| {
+                            log.crashes += crashes.read().count();
+                        },
+                    )
+                        .chain(),
+                );
+            app.world_mut().spawn(camera::Rig::default());
+            app.world_mut().spawn((
+                Shown::new(&state),
+                state,
+                Transform::default(),
+                Visibility::default(),
+            ));
+            app.world_mut()
+                .resource_mut::<NextState<GameState>>()
+                .set(GameState::Flying);
+            Self(app)
+        }
+
+        fn frame(&mut self, seconds: f64) {
+            self.0
+                .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                    seconds,
+                )));
+            self.0.update();
+        }
+
+        fn frames(&mut self, count: usize, fps: f64) {
+            for _ in 0..count {
+                self.frame(1.0 / fps);
+            }
+        }
+
+        /// Presses a button for one frame.
+        fn press(&mut self, actions: Actions) {
+            self.0.insert_resource(actions);
+            self.frame(1.0 / 60.0);
+            self.0.insert_resource(Actions::default());
+        }
+
+        fn state(&mut self) -> FlightState {
+            let world = self.0.world_mut();
+            world.query::<&FlightState>().single(world).unwrap().clone()
+        }
+
+        fn crashes(&self) -> usize {
+            self.0.world().resource::<Log>().crashes
+        }
+
+        fn game_state(&self) -> GameState {
+            *self.0.world().resource::<State<GameState>>().get()
+        }
+
+        fn shown(&mut self) -> Vec3 {
+            let world = self.0.world_mut();
+            let mut drawn = world.query::<(&Shown, &Transform)>();
+            let (shown, transform) = drawn.single(world).unwrap();
+            assert_eq!(shown.position, transform.translation);
+            shown.position
+        }
+    }
+
+    const PAUSE: Actions = Actions {
+        camera: false,
+        pause: true,
+        restart: false,
+        confirm: false,
+        quit: false,
+        toggle_fps: false,
+        toggle_help: false,
+    };
+    const RESTART: Actions = Actions {
+        pause: false,
+        restart: true,
+        ..PAUSE
+    };
+
+    #[test]
+    fn the_flight_is_identical_at_every_frame_rate() {
+        let input = Controls {
+            turn: 0.7,
+            climb: 0.2,
+            ..BOOST
+        };
+        let ticks = |frame: &dyn Fn(usize) -> f64| {
+            let mut game = Game::new(at_speed(200.0), input);
+            for i in 0.. {
+                if game.0.world().resource::<Log>().ticks.len() >= 600 {
+                    break;
+                }
+                game.frame(frame(i));
+            }
+            let mut ticks = game.0.world_mut().resource_mut::<Log>().ticks.split_off(0);
+            ticks.truncate(600);
+            ticks
+        };
+        let reference = ticks(&|_| 1.0 / 60.0);
+        for fps in [20.0, 30.0, 75.0, 120.0, 144.0, 240.0] {
+            assert!(ticks(&|_| 1.0 / fps) == reference, "{fps} FPS");
+        }
+        let uneven = [0.004, 0.031, 0.016, 0.09, 0.007];
+        assert!(ticks(&|i| uneven[i % 5]) == reference, "uneven frames");
+    }
+
+    #[test]
+    fn the_picture_moves_evenly_at_every_frame_rate() {
+        for fps in [50.0, 60.0, 75.0, 144.0, 165.0, 240.0] {
+            let mut game = Game::new(at_speed(200.0), Controls::default());
+            game.frames(10, fps);
+            let mut last = game.shown();
+            for _ in 0..200 {
+                game.frame(1.0 / fps);
+                let now = game.shown();
+                let share = now.distance(last) / (200.0 / fps as f32);
+                assert!((share - 1.0).abs() < 0.01, "{fps} FPS: {share} of a step");
+                last = now;
+            }
+        }
+    }
+
+    #[test]
+    fn pause_freezes_the_flight_and_resume_does_not_catch_up() {
+        let mut game = Game::new(at_speed(300.0), BOOST);
+        game.frames(60, 60.0);
+        game.press(PAUSE);
+        game.frame(1.0 / 60.0);
+        let (state, shown) = (game.state(), game.shown());
+        assert!(state.afterburner > 0.9);
+        game.frames(120, 60.0);
+        assert_eq!((game.state(), game.shown()), (state.clone(), shown));
+
+        // Released during the pause: the afterburner fades from where it was.
+        game.0.insert_resource(Controls::default());
+        game.press(PAUSE);
+        // The clock starts again one frame after the state changes.
+        game.frames(2, 60.0);
+        let step = game.shown().distance(shown);
+        assert!((step - state.speed / 60.0).abs() < 0.1, "jumps {step} m");
+        game.frames(60, 60.0);
+        assert!(game.state().afterburner < 0.01);
+    }
+
+    #[test]
+    fn restart_clears_speed_and_afterburner_at_once() {
+        for paused in [false, true] {
+            let start = FlightState::start(&Tuning::load().flight);
+            let mut game = Game::new(at_speed(300.0), Controls { turn: 1.0, ..BOOST });
+            game.frames(120, 60.0);
+            if paused {
+                game.press(PAUSE);
+                game.frame(1.0 / 60.0);
+            }
+            game.0.insert_resource(Controls::default());
+            game.press(RESTART);
+            assert_eq!(game.state(), start, "paused: {paused}");
+            assert_eq!(game.shown(), start.position, "nothing blended in");
+            game.frames(60, 60.0);
+            let s = game.state();
+            assert!((s.speed - start.speed).abs() < 0.01 && s.afterburner == 0.0);
+            assert!(s.position.z < start.position.z - 150.0, "flies again");
+        }
+    }
+
+    /// Diving at the flat ground, `height` metres above it.
+    fn diving(speed: f32, height: f32) -> Game {
+        let mut state = at_speed(speed);
+        state.position.y = height;
+        state.climb = -0.6;
+        let input = Controls {
+            climb: -1.0,
+            afterburner: speed > 285.0,
+            ..default()
+        };
+        Game::new(state, input)
+    }
+
+    #[test]
+    fn ground_contact_crashes_once_and_holds_still() {
+        let t = tuning();
+        // Down to 8 FPS, where one frame holds many ticks.
+        for (speed, fps) in [(105.0, 60.0), (285.0, 144.0), (470.0, 60.0), (470.0, 8.0)] {
+            let mut game = diving(speed, 60.0);
+            game.frames((2.0 * fps) as usize, fps);
+            assert_eq!((game.crashes(), game.game_state()), (1, GameState::Crashed));
+            let (state, shown) = (game.state(), game.shown());
+            assert_eq!(shown, state.position);
+            let height = state.position.y;
+            assert!(
+                (t.crash_clearance - 1.0..t.crash_clearance).contains(&height),
+                "{height}"
+            );
+            for _ in 0..50 {
+                game.frame(0.007);
+                assert_eq!((game.state(), game.shown()), (state.clone(), shown));
+            }
+            assert_eq!(game.crashes(), 1);
+        }
+    }
+
+    #[test]
+    fn restart_after_a_crash_is_a_fresh_flight_every_time() {
+        let start = FlightState::start(&Tuning::load().flight);
+        let mut game = diving(470.0, 60.0);
+        for round in 1..=5 {
+            // The dive is still held during the restart and leads to the next crash.
+            while game.crashes() < round {
+                game.frame(1.0 / 60.0);
+            }
+            game.frame(1.0 / 60.0);
+            assert_eq!(
+                (game.crashes(), game.game_state()),
+                (round, GameState::Crashed)
+            );
+            game.press(RESTART);
+            assert_eq!(
+                (game.state(), game.shown()),
+                (start.clone(), start.position)
+            );
+        }
+        game.0.insert_resource(Controls::default());
+        game.press(RESTART);
+        game.frames(120, 60.0);
+        let s = game.state();
+        assert_eq!(
+            (s.position.y, s.climb, s.speed),
+            (start.position.y, 0.0, start.speed)
+        );
+        assert_eq!((game.crashes(), game.game_state()), (5, GameState::Flying));
+    }
+
+    #[test]
+    fn a_button_in_the_very_frame_of_the_crash_changes_nothing() {
+        let mut frames = 0;
+        let mut game = diving(285.0, 40.0);
+        while game.crashes() == 0 {
+            game.frame(1.0 / 60.0);
+            frames += 1;
+        }
+        for button in [PAUSE, RESTART] {
+            let mut game = diving(285.0, 40.0);
+            game.frames(frames - 1, 60.0);
+            assert_eq!(game.crashes(), 0);
+            game.press(button);
+            game.frames(5, 60.0);
+            assert_eq!((game.crashes(), game.game_state()), (1, GameState::Crashed));
+        }
+    }
+
+    #[test]
+    fn altitude_manoeuvres_and_crash_are_identical_at_every_frame_rate() {
+        // Climb into the ceiling, push over, turn while climbing, dive into the ground.
+        const PLAN: [(usize, Controls); 6] = [
+            (0, BOOST),
+            (
+                120,
+                Controls {
+                    climb: 1.0,
+                    ..BOOST
+                },
+            ),
+            (
+                960,
+                Controls {
+                    climb: -0.7,
+                    turn: 1.0,
+                    ..BOOST
+                },
+            ),
+            (
+                1300,
+                Controls {
+                    climb: 0.6,
+                    turn: -1.0,
+                    throttle: -1.0,
+                    afterburner: false,
+                },
+            ),
+            (
+                1500,
+                Controls {
+                    climb: 0.0,
+                    turn: 0.0,
+                    throttle: 0.0,
+                    afterburner: false,
+                },
+            ),
+            (
+                1700,
+                Controls {
+                    climb: -1.0,
+                    ..BOOST
+                },
+            ),
+        ];
+        let flight = |fps: f64| {
+            let mut state = at_speed(285.0);
+            state.position.y = 2600.0;
+            let mut game = Game::new(state, Controls::default());
+            game.0.add_systems(
+                FixedUpdate,
+                (|mut tick: Local<usize>, mut controls: ResMut<Controls>| {
+                    *controls = PLAN.iter().rev().find(|(at, _)| *at <= *tick).unwrap().1;
+                    *tick += 1;
+                })
+                .before(fly)
+                .run_if(in_state(GameState::Flying)),
+            );
+            while game.game_state() != GameState::Crashed {
+                game.frame(1.0 / fps);
+            }
+            game.frames(3, fps);
+            assert_eq!(game.crashes(), 1);
+            // After the crash the log repeats the frozen state until the frame ends.
+            let mut ticks = std::mem::take(&mut game.0.world_mut().resource_mut::<Log>().ticks);
+            ticks.dedup();
+            ticks
+        };
+        let reference = flight(60.0);
+        let highest = reference.iter().fold(0.0f32, |h, s| h.max(s.position.y));
+        assert!(highest > tuning().ceiling - 5.0, "{highest}");
+        assert!(reference.last().unwrap().position.y < tuning().crash_clearance);
+        for fps in [12.0, 30.0, 75.0, 144.0, 240.0] {
+            assert!(flight(fps) == reference, "{fps} FPS");
+        }
+    }
+
+    /// Prints the flight figures compared in `docs/sprint-02-report.md`; checks nothing.
+    /// `cargo test --locked flight_baseline -- --ignored --nocapture`
+    #[test]
+    #[ignore = "prints measurements"]
+    fn flight_baseline() {
+        let t = tuning();
+        let input = |turn: f32, climb: f32, throttle: f32, afterburner: bool| Controls {
+            turn,
+            climb,
+            throttle,
+            afterburner,
+        };
+        let neutral = Controls::default();
+        // Seconds until `done`, or infinity after two minutes.
+        let until = |s: &mut FlightState, c: Controls, done: &dyn Fn(&FlightState) -> bool| {
+            let mut ticks = 0;
+            while !done(s) {
+                if ticks == 120 * 120 {
+                    return f32::INFINITY;
+                }
+                s.step(c, &t, TICK);
+                ticks += 1;
+            }
+            ticks as f32 * TICK
+        };
+        let hold = |s: &mut FlightState, c: Controls, seconds: f32| {
+            for _ in 0..(seconds / TICK).round() as u32 {
+                s.step(c, &t, TICK);
+            }
+        };
+
+        println!("\nstraight and level, 10 s, no input");
+        for speed in [t.min_speed, t.start_speed, t.max_speed] {
+            let mut s = at_speed(speed);
+            hold(&mut s, neutral, 10.0);
+            println!(
+                "  {speed:.0} m/s: speed {:+.2} m/s, altitude {:+.2} m, heading {:+.2} deg",
+                s.speed - speed,
+                s.position.y - 1000.0,
+                s.heading.to_degrees()
+            );
+        }
+
+        println!("speed changes, level: seconds (metres flown) to reach");
+        for (label, from, c, marks) in [
+            (
+                "accelerate",
+                t.min_speed,
+                input(0.0, 0.0, 1.0, false),
+                [150.0, 200.0, 250.0, 280.0],
+            ),
+            (
+                "afterburner",
+                t.start_speed,
+                input(0.0, 0.0, 0.0, true),
+                [285.0, SPEED_OF_SOUND, 400.0, 460.0],
+            ),
+            (
+                "brake",
+                t.max_speed,
+                input(0.0, 0.0, -1.0, false),
+                [250.0, 200.0, 150.0, 110.0],
+            ),
+            (
+                "brake",
+                t.afterburner_speed,
+                input(0.0, 0.0, -1.0, false),
+                [400.0, 285.0, 200.0, 110.0],
+            ),
+        ] {
+            print!("  {label} from {from:.0} m/s:");
+            for mark in marks {
+                let mut s = at_speed(from);
+                let time = until(&mut s, c, &|s| {
+                    (s.speed - from).abs() >= (mark - from).abs()
+                });
+                print!("  {mark:.0} in {time:.2} ({:.0})", -s.position.z);
+            }
+            println!();
+        }
+        let mut s = at_speed(t.start_speed);
+        hold(&mut s, input(0.0, 0.0, 0.0, true), 20.0);
+        let top = s.speed;
+        let back = until(&mut s, neutral, &|s| s.speed < t.start_speed + 5.0);
+        println!("  afterburner top speed {top:.1} m/s, released: back at 195 in {back:.2}");
+
+        println!("full turn from level flight, throttle untouched");
+        for (speed, burner) in [
+            (t.min_speed, false),
+            (t.start_speed, false),
+            (t.max_speed, false),
+            (t.afterburner_speed, true),
+        ] {
+            let mut s = at_speed(speed);
+            let (mut turned, mut ticks, mut after) = (0.0f32, 0, Vec::new());
+            let mut marks = [90.0, 180.0, 360.0f32].into_iter().peekable();
+            print!("  {speed:.0} m/s:");
+            while let Some(mark) = marks.peek() {
+                let before = s.heading;
+                s.step(input(1.0, 0.0, 0.0, burner), &t, TICK);
+                turned += wrap_angle(s.heading - before).to_degrees();
+                ticks += 1;
+                if ticks % 120 == 0 && ticks <= 360 {
+                    after.push(turned.round());
+                }
+                if turned >= *mark {
+                    print!("  {mark:.0} deg in {:.2}", ticks as f32 * TICK);
+                    if *mark == 180.0 {
+                        print!(" (width {:.0} m)", s.position.x);
+                    }
+                    marks.next();
+                }
+            }
+            println!("  end speed {:.0}, deg after 1/2/3 s {after:?}", s.speed);
+        }
+
+        println!("full climb and dive for 3 s, then released, from 1000 m");
+        for speed in [t.min_speed, t.start_speed, t.max_speed] {
+            for climb in [1.0, -1.0] {
+                let mut s = at_speed(speed);
+                hold(&mut s, input(0.0, climb, 0.0, false), 3.0);
+                let (gain, rate, end) = (s.position.y - 1000.0, s.velocity().y, s.speed);
+                let level = until(&mut s, neutral, &|s| s.climb.abs() < 1f32.to_radians());
+                println!(
+                    "  {speed:.0} m/s: {gain:+.0} m, rate {rate:+.0} m/s, speed {end:.0}; \
+                     level after {level:.2} s and {:+.0} m more",
+                    s.position.y - 1000.0 - gain
+                );
+            }
+        }
+        for (speed, burner) in [
+            (t.min_speed, false),
+            (t.start_speed, false),
+            (t.max_speed, false),
+            (t.afterburner_speed, true),
+        ] {
+            print!("  {speed:.0} m/s: short pull of");
+            for tap in [0.1, 0.25, 0.5] {
+                let mut s = at_speed(speed);
+                hold(&mut s, input(0.0, 1.0, 0.0, burner), tap);
+                hold(&mut s, input(0.0, 0.0, 0.0, burner), 5.0);
+                print!(" {tap} s {:+.0} m,", s.position.y - 1000.0);
+            }
+            let mut s = at_speed(speed);
+            let up = input(0.0, 1.0, 0.0, burner);
+            let near = until(&mut s, up, &|s| s.position.y > t.ceiling - 10.0);
+            let mut highest = 0.0f32;
+            for _ in 0..120 * 60 {
+                s.step(up, &t, TICK);
+                highest = highest.max(s.position.y);
+            }
+            println!(
+                " from 1000 m to 10 m below the ceiling in {near:.1} s, highest {highest:.2} m"
+            );
+        }
+
+        println!("response, seconds");
+        let right = input(1.0, 0.0, 0.0, false);
+        let mut s = at_speed(t.start_speed);
+        let half = until(&mut s, right, &|s| s.turn > 0.5);
+        let most = half + until(&mut s, right, &|s| s.turn > 0.9);
+        hold(&mut s, right, 2.0);
+        let mut other = s.clone();
+        let reverse = until(&mut s, input(-1.0, 0.0, 0.0, false), &|s| s.turn < -0.9);
+        let level = until(&mut other, neutral, &|s| s.bank < 1f32.to_radians());
+        let climb = until(
+            &mut at_speed(t.start_speed),
+            input(0.0, 1.0, 0.0, false),
+            &|s| s.climb > 0.9 * t.max_climb_angle.to_radians(),
+        );
+        println!(
+            "  turn rate 50 % {half:.2}, 90 % {most:.2}; full left after full right {reverse:.2}; \
+             released, wings within 1 deg {level:.2}; climb angle 90 % {climb:.2}"
+        );
+
+        println!("turn rate at full stick, deg/s");
+        for speed in [105.0, 150.0, 190.0, 240.0, 285.0, 340.0, 400.0, 470.0] {
+            print!("  {speed:.0}: {:.1}", max_turn_rate(speed, &t).to_degrees());
+        }
+        println!();
+
+        println!("map edge, flying straight out at {:.0} m", t.play_radius);
+        for (speed, burner) in [(t.max_speed, false), (t.afterburner_speed, true)] {
+            let mut s = FlightState::at(Vec3::new(0.0, 1000.0, -t.play_radius), 0.0, speed, &t);
+            let (mut farthest, mut ticks, mut inside) = (0.0f32, 0, 0);
+            while ticks < 120 || s.leaving_area {
+                let mut c = input(0.0, 0.0, 0.0, burner);
+                keep_in_area(&mut s, &mut c, t.play_radius);
+                s.step(c, &t, TICK);
+                ticks += 1;
+                farthest = farthest.max(s.position.xz().length());
+                if inside == 0 && ticks > 120 && s.position.xz().length() < t.play_radius {
+                    inside = ticks;
+                }
+            }
+            println!(
+                "  {speed:.0} m/s: overshoot {:.0} m, inside after {:.1} s, control back after {:.1} s",
+                farthest - t.play_radius,
+                inside as f32 * TICK,
+                ticks as f32 * TICK
+            );
+        }
     }
 }

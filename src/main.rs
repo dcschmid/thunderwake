@@ -74,8 +74,6 @@ fn main() {
     .init_resource::<input::Controls>()
     .init_resource::<Actions>()
     .init_resource::<camera::CameraMode>()
-    .init_state::<GameState>()
-    .add_message::<flight::Crashed>()
     .add_systems(
         Startup,
         (
@@ -101,7 +99,7 @@ fn main() {
             game_flow,
             camera::toggle_mode.run_if(not(in_state(GameState::Loading))),
             landmarks::sail,
-            flight::fly.run_if(in_state(GameState::Flying)),
+            flight::show,
             environment::animate,
             camera::follow,
             effects::explode,
@@ -116,19 +114,26 @@ fn main() {
     .add_systems(
         PostUpdate,
         textures::mipmap_loaded_images.after(AssetEventSystems),
-    )
-    .add_systems(
-        OnEnter(GameState::Paused),
-        |mut time: ResMut<Time<Virtual>>| time.pause(),
-    )
-    .add_systems(
-        OnExit(GameState::Paused),
-        |mut time: ResMut<Time<Virtual>>| time.unpause(),
     );
 
+    states(&mut app);
+    flight::plugin(&mut app);
     loading::plugin(&mut app);
     capture::plugin(&mut app, options);
     app.run();
+}
+
+/// Pausing stops virtual time, and with it the simulation ticks.
+fn states(app: &mut App) {
+    app.init_state::<GameState>()
+        .add_systems(
+            OnEnter(GameState::Paused),
+            |mut time: ResMut<Time<Virtual>>| time.pause(),
+        )
+        .add_systems(
+            OnExit(GameState::Paused),
+            |mut time: ResMut<Time<Virtual>>| time.unpause(),
+        );
 }
 
 /// Pause, resume, restart and quit.
@@ -145,7 +150,10 @@ fn game_flow(
     if actions.quit {
         exit.write(AppExit::Success);
     }
-    if state == GameState::Loading {
+    // A crash in this frame decides what comes next. Pausing over it would crash a second time on
+    // resume, restarting over it would show its explosion on the new flight.
+    let crashing = matches!(*next, NextState::Pending(GameState::Crashed));
+    if state == GameState::Loading || crashing {
         return;
     }
     if actions.pause {
@@ -160,7 +168,7 @@ fn game_flow(
     }
     let retry = state == GameState::Crashed && (actions.confirm || actions.pause);
     if actions.restart || retry {
-        *tuning = Tuning::load();
+        tuning.reload();
         **aircraft = FlightState::start(&tuning.flight);
         commands.run_system_cached(camera::reset);
         commands.run_system_cached(effects::reset);

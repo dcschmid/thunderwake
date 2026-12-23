@@ -15,7 +15,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
-use crate::{Random, config::Tuning, flight::FlightState, terrain, textures::NoiseTexture};
+use crate::{Random, config::Tuning, flight::Shown, terrain, textures::NoiseTexture};
 
 /// Direction the sunlight travels: afternoon sun from the south-west.
 pub const SUN_DIRECTION: Vec3 = Vec3::new(0.72, -0.56, -0.41);
@@ -265,7 +265,7 @@ fn spawn_clouds(
 /// Clouds drift with the wind and wrap around the map; they stay clear of the line of sight.
 pub fn animate(
     time: Res<Time>,
-    aircraft: Single<&FlightState>,
+    aircraft: Single<&Shown>,
     material: Res<CloudMaterial>,
     mut puffs: ResMut<Assets<PuffMaterial>>,
     mut clouds: Query<&mut Transform, With<Cloud>>,

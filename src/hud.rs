@@ -8,7 +8,7 @@ use bevy::{
 use crate::{
     GameState,
     camera::CameraMode,
-    flight::{FEET, FlightState, KNOTS, SPEED_OF_SOUND, wrap_angle},
+    flight::{FEET, FlightState, KNOTS, SPEED_OF_SOUND, Shown, wrap_angle},
     input::Actions,
     terrain::Terrain,
 };
@@ -237,9 +237,9 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
             "A D    turn          left stick\n\
              W S    climb / dive  left stick\n\
              E Q    faster / slower   RT LT\n\
-             SHIFT  afterburner       RB LB\n\
+             SHIFT  afterburner       RB\n\
              C      camera            Y\n\
-             R      restart           SELECT\n\
+             R      restart           X\n\
              ESC    pause             START\n\
              F3 fps     H hide this help",
             13.0,
@@ -289,7 +289,7 @@ pub fn update(
     mode: Res<CameraMode>,
     terrain: Res<Terrain>,
     diagnostics: Res<DiagnosticsStore>,
-    aircraft: Single<&FlightState>,
+    aircraft: Single<&Shown>,
     mut readouts: Query<(&Readout, &mut Text, &mut TextColor, &mut Visibility)>,
     mut marks: Query<(&CompassMark, &mut UiTransform)>,
     mut lever: Single<(&mut Node, &mut BackgroundColor), With<ThrottleBar>>,
@@ -392,9 +392,9 @@ pub fn update(
         GameState::Flying | GameState::Loading => None,
         GameState::Paused => Some((
             "PAUSED",
-            "ESC / START   resume\nR / SELECT   restart\nF10   quit\n\nTuning: edit assets/config/tuning.ron, then restart",
+            "ESC / START   resume\nR / X   restart\nF10   quit\n\nTuning: edit assets/config/tuning.ron, then restart",
         )),
-        GameState::Crashed => Some(("AIRCRAFT LOST", "R / ENTER / A   fly again")),
+        GameState::Crashed => Some(("AIRCRAFT LOST", "R / X / ENTER / A   fly again")),
     };
     banner.set_if_neq(if screen.is_some() {
         Visibility::Inherited

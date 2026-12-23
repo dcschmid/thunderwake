@@ -232,6 +232,13 @@ pub fn shape(p: Vec2) -> f32 {
 }
 
 impl Terrain {
+    #[cfg(test)]
+    pub fn flat(height: f32) -> Self {
+        Self {
+            heights: vec![height; GRID * GRID],
+        }
+    }
+
     pub fn generate() -> Self {
         let mut heights = vec![0.0; GRID * GRID];
         parallel_rows(&mut heights, GRID, |row, line| {

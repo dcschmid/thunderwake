@@ -1,36 +1,45 @@
-// THUNDERWAKE ACES - flight and camera tuning.
-// Edit while the game runs, then press R (restart) to apply.
+// THUNDERWAKE ACES - flight, gamepad and camera tuning.
+// Edit while the game runs, then press R (restart) to apply. A file with impossible values is
+// refused as a whole: the game keeps the values in use and names the reason in the log.
 // Units: metres, seconds, degrees. 100 m/s = 194 knots.
 (
     flight: (
         // --- Speed ---
         start_speed: 190.0,
-        min_speed: 105.0,           // throttle 0 %
+        min_speed: 105.0,           // throttle 0 %, hard lower limit
         max_speed: 285.0,           // throttle 100 %, no afterburner
-        afterburner_speed: 470.0,
+        afterburner_speed: 470.0,   // hard upper limit
         throttle_rate: 0.75,        // throttle change per second (1.0 = full range)
         acceleration: 48.0,
         afterburner_acceleration: 105.0,
+        afterburner_response: 7.0,  // higher = lights up and goes out faster
         deceleration: 42.0,
-        airbrake: 60.0,             // extra braking while holding "slower" at throttle 0
+        airbrake: 60.0,             // extra braking while holding "slower"
+        speed_ease: 45.0,           // engine and brakes ease off this close to the target speed
         gravity_effect: 0.55,       // speed lost when climbing / gained when diving (1.0 = real)
         turn_drag: 20.0,            // speed lost per second in a full-bank turn
 
         // --- Turning ---
-        turn_rate_slow: 64.0,       // degrees per second at min_speed
-        turn_rate_fast: 25.0,       // degrees per second at afterburner_speed
-        max_bank: 76.0,
-        roll_response: 6.5,         // higher = snappier roll
+        turn_rate_slow: 70.0,       // degrees per second at min_speed
+        turn_rate_fast: 25.0,       // degrees per second at afterburner_speed, falls smoothly between
+        turn_response: 8.5,         // higher = the turn follows the stick faster
+        max_bank: 76.0,             // looks only, does not change the turn
 
-        // --- Climbing ---
-        max_climb_angle: 46.0,
+        // --- Altitude ---
+        start_altitude: 135.0,
+        max_climb_angle: 46.0,      // degrees at full stick; faster flight climbs faster
         max_dive_angle: 42.0,
-        pitch_response: 3.4,
-        ceiling: 3200.0,
+        max_vertical_speed: 340.0,  // limit for climbing and sinking; lower it for calmer altitude changes
+        pitch_response: 3.4,        // higher = climbs, dives and levels out faster
+        ceiling: 3200.0,            // hard upper limit, climbs fade out below it
 
         // --- Safety ---
         crash_clearance: 2.6,       // aircraft centre above ground that counts as impact
         play_radius: 11200.0,       // the autopilot turns you back beyond this distance
+    ),
+    input: (                        // gamepad sticks and triggers, share of their travel
+        deadzone: 0.15,             // raise it if the aircraft drifts with the stick released
+        full_deflection: 0.95,      // counts as fully pushed; worn sticks may not reach 1.0
     ),
     camera: (
         yaw_response: 1.9,          // how quickly the view follows a new heading

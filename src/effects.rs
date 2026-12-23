@@ -16,7 +16,7 @@ use crate::{
     camera::Rig,
     config::Tuning,
     environment::{PuffMaterial, PuffSettings, puff_mesh},
-    flight::{Crashed, FlightState, SPEED_OF_SOUND},
+    flight::{Crashed, FlightState, SPEED_OF_SOUND, Shown},
     terrain::noise,
     textures::NoiseTexture,
 };
@@ -164,9 +164,11 @@ pub fn setup(
         })
         .collect();
 
+    let start = FlightState::start(&tuning.flight);
     commands
         .spawn((
-            FlightState::start(&tuning.flight),
+            Shown::new(&start),
+            start,
             Transform::default(),
             Visibility::default(),
         ))
@@ -355,7 +357,7 @@ fn flame_mesh(radius: f32, hot: Vec3, cool: Vec3, diamonds: f32) -> Mesh {
 /// Swing wings, stabilators, afterburner, vapour and blinking lights.
 pub fn animate_aircraft(
     time: Res<Time>,
-    aircraft: Single<&FlightState>,
+    aircraft: Single<&Shown>,
     mut effects: ResMut<EffectAssets>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut puffs: ResMut<Assets<PuffMaterial>>,
@@ -379,8 +381,8 @@ pub fn animate_aircraft(
         transform.rotation = Quat::from_rotation_y(wing.0 * WING_TRAVEL * (1.0 - effects.sweep));
     }
     for (stabilator, mut transform) in &mut parts.p1() {
-        let pitch = aircraft.climb_velocity * 0.35 + aircraft.load * 0.16;
-        let roll = aircraft.bank_velocity * 0.07 * stabilator.0;
+        let pitch = aircraft.climb_velocity * 0.35 + aircraft.load() * 0.16;
+        let roll = aircraft.turn_velocity * 0.07 * stabilator.0;
         transform.rotation = Quat::from_rotation_x((roll - pitch).clamp(-0.4, 0.4));
     }
 
@@ -412,7 +414,7 @@ pub fn animate_aircraft(
     }
     effects.was_supersonic = supersonic;
     effects.boom *= 1.0 - ease(2.6);
-    let pull = ((aircraft.load - 0.72) / 0.28).clamp(0.0, 1.0)
+    let pull = ((aircraft.load() - 0.72) / 0.28).clamp(0.0, 1.0)
         * ((aircraft.speed - 150.0) / 80.0).clamp(0.0, 1.0);
     let shimmer = 0.75 + 0.35 * noise(Vec2::new(clock * 9.0, 8.0));
     let strengths = [
@@ -531,7 +533,7 @@ impl RibbonWriter {
 
 pub fn update_trails(
     time: Res<Time>,
-    aircraft: Single<(&FlightState, &Transform)>,
+    aircraft: Single<(&Shown, &Transform)>,
     tips: Query<(&WingTip, &Transform, &ChildOf), Without<FlightState>>,
     wings: Query<&Transform, (With<Wing>, Without<FlightState>)>,
     camera: Single<&Transform, (With<Rig>, Without<FlightState>)>,
@@ -555,7 +557,7 @@ pub fn update_trails(
                 let Ok(wing) = wings.get(wing.parent()) else {
                     continue;
                 };
-                let load = ((state.load - 0.45) / 0.4).clamp(0.0, 1.0);
+                let load = ((state.load() - 0.45) / 0.4).clamp(0.0, 1.0);
                 let climb = (state.climb_velocity.abs() * 1.4 - 0.5).clamp(0.0, 1.0);
                 let point = jet.transform_point(wing.transform_point(tip.translation));
                 (
@@ -630,7 +632,7 @@ pub struct Streaks {
 }
 
 pub fn update_streaks(
-    aircraft: Single<&FlightState>,
+    aircraft: Single<&Shown>,
     tuning: Res<Tuning>,
     camera: Single<&Transform, With<Rig>>,
     streaks: Single<(&mut Streaks, &Mesh3d)>,

@@ -1,0 +1,38 @@
+# Sprint 02 comparison flight, part 2 of 3: full turns and both cameras (49 s).
+# See docs/sprint-02-report.md. The parts are independent and may run at the same time.
+#   cargo run --release -- --size 1280x720 --script tools/baseline_turns.txt --out screenshots/baseline
+# Commands are explained in tools/tour.txt. Flown over the sea next to the carrier.
+
+0     help
+
+# Slow, medium, fast, afterburner
+0     pose  -600 400 5600 0 105
+0     input 1 0 0 0
+1.5   shot  11_turn_slow
+3     state turn_slow_3s
+6     state turn_slow_6s
+7     pose  -600 400 5600 0 190
+7     input 1 0 0 0
+9     shot  12_turn_medium
+11    state turn_medium_4s
+15    state turn_medium_8s
+16    pose  -600 400 5600 0 285
+16    input -1 0 0 0
+18    shot  13_turn_fast
+21    state turn_fast_5s
+26    state turn_fast_10s
+27    pose  -600 400 5600 270 470
+27    input 1 0 0 1
+29    shot  14_turn_burner
+34.3  state turn_burner_7s
+41.4  state turn_burner_14s
+
+# Medium turn, then full speed, with the orthographic camera
+42    camera
+42    pose  -600 400 5600 0 190
+42    input 1 0 0 0
+44    shot  15_orthographic_turn
+45    input 0 0 1 1
+48    shot  16_orthographic_fast
+48.2  state orthographic
+48.8  quit

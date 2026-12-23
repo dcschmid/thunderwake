@@ -50,22 +50,24 @@ On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one.
 | Turn | A / D or arrows | left stick |
 | Climb / dive | W / S or arrows | left stick up / down |
 | Faster / slower | E / Q | right / left trigger |
-| Afterburner | Shift | RB or LB |
+| Afterburner | Shift | RB |
 | Switch camera | C | Y |
 | Pause | Esc | Start |
-| Restart | R | Select |
+| Restart | R | X |
 | Help, FPS display | H, F3 | D-pad down, up |
 | Quit | F10 | - |
 
-C switches between a perspective and an orthographic camera. Flying into the ground, the sea, the
+The throttle stays where you leave it. The afterburner burns while you hold it, and braking puts it
+out. C switches between a perspective and an orthographic camera. Flying into the ground, the sea, the
 carrier, the lighthouse or the airfield tower and hangars destroys the aircraft. At the edge of the map the
 autopilot turns you back.
 
 ## Tuning
 
-All flight, camera and graphics values are in `assets/config/tuning.ron`, with comments. Edit the
-file while the game runs and press R to apply flight and camera values. The `graphics` section is
-read at start-up. For slower GPUs, set `antialiasing: 1` first.
+All flight, gamepad, camera and graphics values are in `assets/config/tuning.ron`, with comments.
+Edit the file while the game runs and press R to apply everything except the `graphics` section,
+which is read at start-up. If the file contains an impossible value, the game keeps the values in use
+and names the reason in the terminal. For slower GPUs, set `antialiasing: 1` first.
 
 ## Assets and licences
 
@@ -99,9 +101,9 @@ Average frame rate at 1920x1080, release build, VSync off, **Radeon 890M**:
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 13 passed |
+| `cargo test` | 46 passed |
 | Keyboard: every control in the running game | 12 of 12 passed |
-| Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed |
+| Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |
 | Fullscreen with VSync under Wayland (hidden KWin session) | steady 60 FPS |
 | One minute of random input, camera switches and restarts | no errors, longest frame 16 ms, memory steady at about 850 MiB |
