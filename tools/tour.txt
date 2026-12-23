@@ -1,0 +1,57 @@
+# Scripted test flight:
+#   cargo run --release -- --size 1920x1080 --no-vsync --script tools/tour.txt --out screenshots
+#
+# Each line: SECONDS COMMAND ARGUMENTS
+#   pose X Y Z HEADING SPEED            place the aircraft (metres, degrees, m/s)
+#   input TURN CLIMB THROTTLE BURNER    hold the controls (-1..1, burner 0 or 1)
+#   camera | pause | restart | fps | help
+#   shot NAME     save a screenshot       state LABEL   print the flight state
+#   stats LABEL   print frame times since the last stats line
+#   quit
+
+0     help
+0     input 0 0 0 0
+0.5   stats -
+3.4   shot  carrier
+3.5   stats sea_and_carrier
+
+3.5   pose  -1500 160 -200 340 230
+4.2   stats -
+6.9   shot  fjord
+7.0   stats fjord
+
+7.0   pose  3300 120 -100 290 200
+7.7   stats -
+10.4  shot  airfield
+10.5  stats forest_and_airfield
+
+10.5  pose  4300 260 700 340 220
+11.2  stats -
+13.4  shot  town
+13.5  stats town
+
+13.5  pose  -1700 1500 2500 350 280
+14.2  stats -
+16.9  shot  high
+17.0  stats high_altitude
+
+17.0  pose  4300 900 -3300 330 335
+17.0  input 0 0 1 1
+17.7  stats -
+19.9  shot  afterburner
+20.0  stats alps_afterburner
+
+20.0  camera
+20.0  pose  3300 260 -100 290 200
+20.0  input 0 0 0 0
+20.8  stats -
+23.4  shot  orthographic
+23.5  stats orthographic
+
+23.5  camera
+23.5  pose  1592 44 -700 0 200
+26.7  shot  crash
+26.9  state crashed
+27.0  restart
+27.5  state restarted
+28.0  quit

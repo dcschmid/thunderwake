@@ -1,0 +1,876 @@
+//! The aircraft model and everything that trails, glows or explodes.
+
+use std::collections::VecDeque;
+
+use bevy::{
+    asset::RenderAssetUsages,
+    camera::visibility::NoFrustumCulling,
+    light::{NotShadowCaster, NotShadowReceiver},
+    mesh::{Indices, PrimitiveTopology},
+    prelude::*,
+    world_serialization::WorldInstanceReady,
+};
+
+use crate::{
+    Random,
+    camera::Rig,
+    config::Tuning,
+    environment::{PuffMaterial, PuffSettings, puff_mesh},
+    flight::{Crashed, FlightState, SPEED_OF_SOUND},
+    terrain::noise,
+    textures::NoiseTexture,
+};
+
+/// Nozzle exits in model space; the second one is mirrored.
+const NOZZLE: Vec3 = Vec3::new(1.47, -0.62, 6.1);
+/// Wing tip relative to the wing hinge, wings fully swept, right wing.
+const WING_TIP: Vec3 = Vec3::new(3.2, 0.02, 5.6);
+/// The model has its wings at 68 degrees; this much further forward is 20 degrees.
+const WING_TRAVEL: f32 = 0.84;
+
+/// -1 = left, 1 = right.
+#[derive(Component)]
+pub struct Wing(f32);
+#[derive(Component)]
+pub struct Stabilator(f32);
+#[derive(Component)]
+pub struct WingTip(f32);
+#[derive(Component)]
+pub struct Strobe;
+#[derive(Component)]
+pub struct Flame {
+    length: f32,
+}
+#[derive(Component)]
+pub struct BurnerLight;
+#[derive(Component)]
+pub struct NozzleGlow;
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum Vapour {
+    /// Condensation over the wings while pulling hard.
+    Wings,
+    /// Short-lived cone when passing the sound barrier.
+    Cone,
+}
+
+#[derive(Resource)]
+pub struct EffectAssets {
+    puffs: Handle<Mesh>,
+    debris: Handle<Mesh>,
+    debris_material: Handle<StandardMaterial>,
+    noise: Handle<Image>,
+    nozzle: Handle<StandardMaterial>,
+    wings: Handle<PuffMaterial>,
+    cone: Handle<PuffMaterial>,
+    /// 1 right after passing Mach 1, fades out.
+    boom: f32,
+    was_supersonic: bool,
+    sweep: f32,
+}
+
+pub fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut puffs: ResMut<Assets<PuffMaterial>>,
+    noise: Res<NoiseTexture>,
+    tuning: Res<Tuning>,
+    assets: Res<AssetServer>,
+) {
+    let mut random = Random::new(99);
+    let vapour = |opacity: f32| PuffMaterial {
+        settings: PuffSettings::new(Vec3::splat(1.0), Vec3::new(0.66, 0.72, 0.80), opacity),
+        noise: noise.0.clone(),
+    };
+    let effects = EffectAssets {
+        puffs: meshes.add(puff_mesh(
+            &(0..13)
+                .map(|_| {
+                    let dir = Vec3::new(
+                        random.range(-1.0..1.0),
+                        random.range(-0.4..1.0),
+                        random.range(-1.0..1.0),
+                    );
+                    (
+                        dir * 5.0,
+                        random.range(4.0..7.5),
+                        random.unit(),
+                        random.unit(),
+                        1.0,
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )),
+        debris: meshes.add(Cuboid::new(1.6, 0.25, 0.9)),
+        debris_material: materials.add(StandardMaterial {
+            base_color: Color::linear_rgb(0.05, 0.05, 0.055),
+            ..default()
+        }),
+        noise: noise.0.clone(),
+        nozzle: materials.add(StandardMaterial {
+            base_color: Color::BLACK,
+            unlit: true,
+            ..default()
+        }),
+        wings: puffs.add(vapour(0.0)),
+        cone: puffs.add(vapour(0.0)),
+        boom: 0.0,
+        was_supersonic: false,
+        sweep: 0.0,
+    };
+
+    // Unlit colours are display-referred here, so values above 1 bloom.
+    let flame_material = materials.add(StandardMaterial {
+        unlit: true,
+        alpha_mode: AlphaMode::Add,
+        cull_mode: None,
+        ..default()
+    });
+    let outer = meshes.add(flame_mesh(
+        0.62,
+        Vec3::new(3.4, 1.05, 0.30),
+        Vec3::new(0.9, 0.16, 0.55),
+        0.0,
+    ));
+    let inner = meshes.add(flame_mesh(
+        0.40,
+        Vec3::new(9.0, 7.6, 7.0),
+        Vec3::new(2.6, 1.0, 1.6),
+        1.0,
+    ));
+    let glow = meshes.add(Circle::new(0.56));
+
+    let wing_vapour: Vec<_> = (0..12)
+        .map(|i| {
+            let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+            let along = (i / 2) as f32 / 5.0;
+            let centre = Vec3::new(side * (1.6 + along * 4.6), 0.9, 0.2 + along * 1.4);
+            (centre, 2.3 - along * 0.8, random.unit(), 0.8, 0.75)
+        })
+        .collect();
+    let cone: Vec<_> = (0..22)
+        .map(|i| {
+            let angle = i as f32 / 11.0 * std::f32::consts::TAU;
+            let back = if i < 11 { 0.6 } else { 3.4 };
+            let radius = if i < 11 { 3.4 } else { 5.6 };
+            (
+                Vec3::new(angle.cos() * radius, angle.sin() * radius, back),
+                2.7,
+                random.unit(),
+                0.8,
+                0.6,
+            )
+        })
+        .collect();
+
+    commands
+        .spawn((
+            FlightState::start(&tuning.flight),
+            Transform::default(),
+            Visibility::default(),
+        ))
+        .with_children(|jet| {
+            jet.spawn(WorldAssetRoot(
+                assets.load(GltfAssetLabel::Scene(0).from_asset("models/f14.glb")),
+            ))
+            .observe(rig_model);
+            for side in [-1.0, 1.0] {
+                let nozzle = NOZZLE * Vec3::new(side, 1.0, 1.0);
+                for (mesh, length) in [(&outer, 10.5), (&inner, 7.0)] {
+                    jet.spawn((
+                        Flame { length },
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(flame_material.clone()),
+                        Transform::from_translation(nozzle),
+                        NotShadowCaster,
+                    ));
+                }
+                jet.spawn((
+                    NozzleGlow,
+                    Mesh3d(glow.clone()),
+                    MeshMaterial3d(effects.nozzle.clone()),
+                    Transform::from_translation(nozzle - Vec3::Z * 0.35),
+                    NotShadowCaster,
+                ));
+            }
+            jet.spawn((
+                BurnerLight,
+                PointLight {
+                    color: Color::srgb(1.0, 0.55, 0.25),
+                    intensity: 0.0,
+                    range: 160.0,
+                    radius: 0.6,
+                    ..default()
+                },
+                Transform::from_xyz(0.0, 0.4, 9.5),
+            ));
+            for (kind, puffs, material) in [
+                (Vapour::Wings, &wing_vapour, &effects.wings),
+                (Vapour::Cone, &cone, &effects.cone),
+            ] {
+                jet.spawn((
+                    kind,
+                    Mesh3d(meshes.add(puff_mesh(puffs))),
+                    MeshMaterial3d(material.clone()),
+                    Visibility::Hidden,
+                    NotShadowCaster,
+                    NoFrustumCulling,
+                ));
+            }
+        });
+
+    // Trails and streaks are ribbons in world space, rewritten every frame.
+    let ribbon = materials.add(StandardMaterial {
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        cull_mode: None,
+        ..default()
+    });
+    let mut spawn_ribbon = |bundle: TrailKind, quads: usize| {
+        commands.spawn((
+            Trail {
+                kind: bundle,
+                points: VecDeque::new(),
+            },
+            Mesh3d(meshes.add(empty_ribbon(quads))),
+            MeshMaterial3d(ribbon.clone()),
+            NotShadowCaster,
+            NoFrustumCulling,
+        ));
+    };
+    for side in [-1.0, 1.0] {
+        spawn_ribbon(TrailKind::WingTip(side), TRAIL_POINTS);
+        spawn_ribbon(TrailKind::Engine(side), TRAIL_POINTS);
+    }
+    commands.spawn((
+        Streaks {
+            places: vec![Vec3::ZERO; STREAKS],
+            random: Random::new(3),
+        },
+        Mesh3d(meshes.add(empty_ribbon(STREAKS * 2))),
+        MeshMaterial3d(ribbon),
+        NotShadowCaster,
+        NoFrustumCulling,
+    ));
+    commands.insert_resource(effects);
+}
+
+/// Finds the moving parts of the loaded model by name and attaches the navigation lights.
+fn rig_model(
+    ready: On<WorldInstanceReady>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    names: Query<&Name>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let bulb = meshes.add(Sphere::new(0.17));
+    let mut lamp = |r: f32, g: f32, b: f32| {
+        materials.add(StandardMaterial {
+            base_color: Color::linear_rgb(r, g, b),
+            unlit: true,
+            ..default()
+        })
+    };
+    let (red, green, white) = (
+        lamp(9.0, 0.25, 0.15),
+        lamp(0.2, 7.5, 1.6),
+        lamp(9.0, 9.0, 10.0),
+    );
+    let light = |material: &Handle<StandardMaterial>, at: Vec3| {
+        (
+            Mesh3d(bulb.clone()),
+            MeshMaterial3d(material.clone()),
+            Transform::from_translation(at),
+            NotShadowCaster,
+        )
+    };
+    for entity in children.iter_descendants(ready.entity) {
+        // Always sunlit: in a mountain's shadow the jet would vanish against dark rock.
+        commands.entity(entity).insert(NotShadowReceiver);
+        let Ok(name) = names.get(entity) else {
+            continue;
+        };
+        let mut part = commands.entity(entity);
+        match name.as_str() {
+            "wing_l" | "wing_r" => {
+                let side = if name.as_str() == "wing_l" { -1.0 } else { 1.0 };
+                let tip = WING_TIP * Vec3::new(side, 1.0, 1.0);
+                let color = if side < 0.0 { &red } else { &green };
+                part.insert(Wing(side)).with_children(|wing| {
+                    wing.spawn(light(color, tip - Vec3::Z * 0.7));
+                    wing.spawn((WingTip(side), Transform::from_translation(tip)));
+                });
+            }
+            "stab_l" => {
+                part.insert(Stabilator(-1.0));
+            }
+            "stab_r" => {
+                part.insert(Stabilator(1.0));
+            }
+            "body" => {
+                part.with_children(|body| {
+                    // Fin tips and spine strobe.
+                    for side in [-1.0, 1.0] {
+                        body.spawn((Strobe, light(&white, Vec3::new(side * 1.65, 2.75, 6.6))));
+                    }
+                    body.spawn((Strobe, light(&red, Vec3::new(0.0, 0.95, 0.6))));
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Unit-length flame along +Z: narrow at the nozzle, bulging, fading to nothing.
+fn flame_mesh(radius: f32, hot: Vec3, cool: Vec3, diamonds: f32) -> Mesh {
+    const RINGS: usize = 28;
+    const SIDES: usize = 12;
+    let (mut positions, mut colors, mut indices) = (vec![], vec![], vec![]);
+    for ring in 0..=RINGS {
+        let t = ring as f32 / RINGS as f32;
+        let r = radius * (0.92 + 0.5 * (t * 7.0).min(1.0) * (1.0 - t)) * (1.0 - t).powf(0.55);
+        let shock = 1.0 + diamonds * 0.75 * (t * 34.0).sin() * (1.0 - t);
+        let color = cool.lerp(hot, (1.0 - t).powf(1.4)) * (1.0 - t).powf(1.7) * shock * 0.5;
+        for side in 0..=SIDES {
+            let angle = side as f32 / SIDES as f32 * std::f32::consts::TAU;
+            positions.push([angle.cos() * r, angle.sin() * r, t]);
+            colors.push(color.extend(1.0).to_array());
+            if ring < RINGS && side < SIDES {
+                let a = (ring * (SIDES + 1) + side) as u32;
+                let b = a + SIDES as u32 + 1;
+                indices.extend([a, b, a + 1, a + 1, b, b + 1]);
+            }
+        }
+    }
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+/// Swing wings, stabilators, afterburner, vapour and blinking lights.
+pub fn animate_aircraft(
+    time: Res<Time>,
+    aircraft: Single<&FlightState>,
+    mut effects: ResMut<EffectAssets>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut puffs: ResMut<Assets<PuffMaterial>>,
+    mut parts: ParamSet<(
+        Query<(&Wing, &mut Transform)>,
+        Query<(&Stabilator, &mut Transform)>,
+        Query<(&Flame, &mut Transform, &mut Visibility)>,
+        Query<&mut Visibility, With<Strobe>>,
+        Query<(&Vapour, &mut Visibility)>,
+    )>,
+    mut light: Single<&mut PointLight, With<BurnerLight>>,
+) {
+    let dt = time.delta_secs();
+    let clock = time.elapsed_secs();
+    let ease = |rate: f32| 1.0 - (-rate * dt).exp();
+
+    // The real aircraft sweeps its wings with Mach number; here between 180 and 330 m/s.
+    let sweep = ((aircraft.speed - 180.0) / 150.0).clamp(0.0, 1.0);
+    effects.sweep += (sweep - effects.sweep) * ease(2.2);
+    for (wing, mut transform) in &mut parts.p0() {
+        transform.rotation = Quat::from_rotation_y(wing.0 * WING_TRAVEL * (1.0 - effects.sweep));
+    }
+    for (stabilator, mut transform) in &mut parts.p1() {
+        let pitch = aircraft.climb_velocity * 0.35 + aircraft.load * 0.16;
+        let roll = aircraft.bank_velocity * 0.07 * stabilator.0;
+        transform.rotation = Quat::from_rotation_x((roll - pitch).clamp(-0.4, 0.4));
+    }
+
+    let burner = aircraft.afterburner;
+    for (flame, mut transform, mut visibility) in &mut parts.p2() {
+        visibility.set_if_neq(if burner > 0.02 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        let flicker = 1.0
+            + 0.10
+                * noise(Vec2::new(
+                    clock * 23.0,
+                    flame.length + transform.translation.x * 3.0,
+                ));
+        let width = 0.75 + 0.25 * burner;
+        transform.scale = Vec3::new(width, width, (flame.length * burner * flicker).max(0.01));
+    }
+    light.intensity = burner * 2.2e8 * (1.0 + 0.15 * noise(Vec2::new(clock * 19.0, 4.0)));
+    if let Some(mut nozzle) = materials.get_mut(&effects.nozzle) {
+        let heat = 0.10 + 0.9 * aircraft.throttle.powi(2) + 5.0 * burner;
+        nozzle.base_color = Color::linear_rgb(heat * 1.3, heat * 0.42, heat * 0.12);
+    }
+
+    let supersonic = aircraft.speed > SPEED_OF_SOUND;
+    if supersonic && !effects.was_supersonic {
+        effects.boom = 1.0;
+    }
+    effects.was_supersonic = supersonic;
+    effects.boom *= 1.0 - ease(2.6);
+    let pull = ((aircraft.load - 0.72) / 0.28).clamp(0.0, 1.0)
+        * ((aircraft.speed - 150.0) / 80.0).clamp(0.0, 1.0);
+    let shimmer = 0.75 + 0.35 * noise(Vec2::new(clock * 9.0, 8.0));
+    let strengths = [
+        (Vapour::Wings, pull * 0.5 * shimmer),
+        (Vapour::Cone, effects.boom * 0.75),
+    ];
+    for (kind, mut visibility) in &mut parts.p4() {
+        let strength = strengths.iter().find(|(k, _)| k == kind).unwrap().1;
+        visibility.set_if_neq(if strength > 0.02 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        let handle = if *kind == Vapour::Wings {
+            &effects.wings
+        } else {
+            &effects.cone
+        };
+        if strength > 0.0
+            && let Some(mut material) = puffs.get_mut(handle)
+        {
+            material.settings.sun.w = strength;
+        }
+    }
+
+    // Double flash once per second.
+    let phase = clock.fract();
+    let on = phase < 0.05 || (0.14..0.19).contains(&phase);
+    for mut visibility in &mut parts.p3() {
+        visibility.set_if_neq(if on {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Ribbons
+
+const TRAIL_POINTS: usize = 150;
+const STREAKS: usize = 46;
+
+#[derive(Clone, Copy)]
+enum TrailKind {
+    WingTip(f32),
+    Engine(f32),
+}
+
+struct TrailPoint {
+    position: Vec3,
+    strength: f32,
+    age: f32,
+}
+
+#[derive(Component)]
+pub struct Trail {
+    kind: TrailKind,
+    points: VecDeque<TrailPoint>,
+}
+
+/// Three vertices across (transparent, opaque, transparent), so edges are soft without a texture.
+fn empty_ribbon(sections: usize) -> Mesh {
+    let count = sections * 3;
+    let mut indices = Vec::with_capacity(sections * 12);
+    for i in 0..sections.saturating_sub(1) as u32 {
+        let (a, b) = (i * 3, i * 3 + 3);
+        indices.extend([
+            a,
+            a + 1,
+            b,
+            b,
+            a + 1,
+            b + 1,
+            a + 1,
+            a + 2,
+            b + 1,
+            b + 1,
+            a + 2,
+            b + 2,
+        ]);
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; count])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; count])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0f32; 4]; count])
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+#[derive(Default)]
+struct RibbonWriter {
+    positions: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+}
+
+impl RibbonWriter {
+    fn section(&mut self, centre: Vec3, side: Vec3, alpha: f32) {
+        for (offset, a) in [(-1.0, 0.0), (0.0, alpha), (1.0, 0.0)] {
+            self.positions.push((centre + side * offset).to_array());
+            self.colors.push([0.93, 0.95, 1.0, a]);
+        }
+    }
+
+    fn finish(mut self, mesh: &mut Mesh, sections: usize) {
+        // Unused sections collapse onto the last one.
+        let last = self.positions.last().copied().unwrap_or_default();
+        self.positions.resize(sections * 3, last);
+        self.colors.resize(sections * 3, [0.0; 4]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colors);
+    }
+}
+
+pub fn update_trails(
+    time: Res<Time>,
+    aircraft: Single<(&FlightState, &Transform)>,
+    tips: Query<(&WingTip, &Transform, &ChildOf), Without<FlightState>>,
+    wings: Query<&Transform, (With<Wing>, Without<FlightState>)>,
+    camera: Single<&Transform, (With<Rig>, Without<FlightState>)>,
+    crashed: Option<Single<(), With<Blast>>>,
+    mut trails: Query<(&mut Trail, &Mesh3d)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let dt = time.delta_secs();
+    if dt == 0.0 {
+        return;
+    }
+    let (state, jet) = *aircraft;
+    let burner = state.afterburner;
+    let high = ((state.position.y - 1300.0) / 500.0).clamp(0.0, 1.0);
+    for (mut trail, mesh) in &mut trails {
+        let (source, strength, life, width) = match trail.kind {
+            TrailKind::WingTip(side) => {
+                let Some((_, tip, wing)) = tips.iter().find(|(tip, ..)| tip.0 == side) else {
+                    continue;
+                };
+                let Ok(wing) = wings.get(wing.parent()) else {
+                    continue;
+                };
+                let load = ((state.load - 0.45) / 0.4).clamp(0.0, 1.0);
+                let climb = (state.climb_velocity.abs() * 1.4 - 0.5).clamp(0.0, 1.0);
+                let point = jet.transform_point(wing.transform_point(tip.translation));
+                (
+                    point,
+                    0.62 * load.max(climb) + 0.10 * burner,
+                    1.5,
+                    (0.13, 0.55),
+                )
+            }
+            TrailKind::Engine(side) => {
+                let nozzle = NOZZLE * Vec3::new(side, 1.0, 1.0) + Vec3::Z * (1.0 + 7.0 * burner);
+                (
+                    jet.transform_point(nozzle),
+                    0.5 * high + 0.10 * burner,
+                    1.3 + 4.5 * high,
+                    (0.5, 3.2),
+                )
+            }
+        };
+        for point in &mut trail.points {
+            point.age += dt / life;
+        }
+        while trail.points.back().is_some_and(|p| p.age >= 1.0)
+            || trail.points.len() >= TRAIL_POINTS
+        {
+            trail.points.pop_back();
+        }
+        if crashed.is_none() {
+            // Fixed spacing keeps the ribbon smooth at any frame rate; the newest point sticks to the jet.
+            let spacing = (state.speed * life / (TRAIL_POINTS as f32 - 12.0)).max(1.5);
+            let point = TrailPoint {
+                position: source,
+                strength,
+                age: 0.0,
+            };
+            match trail.points.get(1) {
+                Some(previous) if previous.position.distance(source) < spacing => {
+                    trail.points[0] = point
+                }
+                _ => trail.points.push_front(point),
+            }
+        }
+
+        let Some(mut mesh) = meshes.get_mut(mesh) else {
+            continue;
+        };
+        let mut ribbon = RibbonWriter::default();
+        for i in 0..trail.points.len() {
+            let p = &trail.points[i];
+            let newer = &trail.points[i.saturating_sub(1)];
+            let older = &trail.points[(i + 1).min(trail.points.len() - 1)];
+            let along = newer.position - older.position;
+            let side = along
+                .cross(camera.translation - p.position)
+                .normalize_or_zero();
+            let fade = (1.0 - p.age).powi(2) * (p.age * 30.0 + 0.25).min(1.0);
+            ribbon.section(
+                p.position,
+                side * width.0.lerp(width.1, p.age),
+                p.strength * fade,
+            );
+        }
+        ribbon.finish(&mut mesh, TRAIL_POINTS);
+    }
+}
+
+/// Fine dust hanging in the air. It stands still, so it shows speed where the ground is far away.
+#[derive(Component)]
+pub struct Streaks {
+    places: Vec<Vec3>,
+    random: Random,
+}
+
+pub fn update_streaks(
+    aircraft: Single<&FlightState>,
+    tuning: Res<Tuning>,
+    camera: Single<&Transform, With<Rig>>,
+    streaks: Single<(&mut Streaks, &Mesh3d)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    const REACH: f32 = 170.0;
+    let (mut streaks, mesh) = streaks.into_inner();
+    let Streaks { places, random } = &mut *streaks;
+    let fast = aircraft.speed_fraction(&tuning.flight);
+    let forward = aircraft.forward();
+    let trail = forward * (2.0 + aircraft.speed * 0.045);
+    let Some(mut mesh) = meshes.get_mut(mesh) else {
+        return;
+    };
+    let mut ribbon = RibbonWriter::default();
+    for place in places {
+        let offset = *place - aircraft.position;
+        if offset.length() > REACH * 1.25 {
+            let scatter = Vec3::new(
+                random.range(-1.0..1.0),
+                random.range(-0.6..0.6),
+                random.range(-1.0..1.0),
+            );
+            *place = aircraft.position + (scatter + forward * 0.45) * REACH * 0.85;
+        }
+        let edge = (1.0 - offset.length() / (REACH * 1.25)).clamp(0.0, 1.0);
+        let side = forward
+            .cross(camera.translation - *place)
+            .normalize_or_zero()
+            * 0.10;
+        let alpha = fast * fast * 0.32 * (edge * 3.0).min(1.0);
+        // Transparent joints between separate streaks.
+        ribbon.section(*place - trail, side, 0.0);
+        ribbon.section(*place, side, alpha);
+    }
+    // Break the strip: every second segment connects two streaks and must stay invisible.
+    ribbon.finish_separate(&mut mesh);
+}
+
+impl RibbonWriter {
+    /// Like `finish`, but for pairs of sections that are not connected to each other.
+    fn finish_separate(self, mesh: &mut Mesh) {
+        let pairs = (self.positions.len() / 6) as u32;
+        let indices = (0..pairs)
+            .flat_map(|i| {
+                let (a, b) = (i * 6, i * 6 + 3);
+                [
+                    a,
+                    a + 1,
+                    b,
+                    b,
+                    a + 1,
+                    b + 1,
+                    a + 1,
+                    a + 2,
+                    b + 1,
+                    b + 1,
+                    a + 2,
+                    b + 2,
+                ]
+            })
+            .collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colors);
+        mesh.insert_indices(Indices::U32(indices));
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Impact
+
+/// Anything that belongs to an explosion and disappears on its own.
+#[derive(Component)]
+pub struct Blast {
+    age: f32,
+    life: f32,
+    velocity: Vec3,
+    gravity: f32,
+    scale: (f32, f32),
+    puff: Option<(Handle<PuffMaterial>, PuffSettings)>,
+}
+
+pub fn explode(
+    mut commands: Commands,
+    mut crashes: MessageReader<Crashed>,
+    effects: Res<EffectAssets>,
+    mut puffs: ResMut<Assets<PuffMaterial>>,
+    mut rig: Single<&mut Rig>,
+    mut aircraft: Single<&mut Visibility, With<FlightState>>,
+) {
+    let Some(crash) = crashes.read().last() else {
+        return;
+    };
+    let mut random = Random::new(crash.position.x.to_bits() as u64);
+    rig.trauma = 1.0;
+    **aircraft = Visibility::Hidden;
+
+    let fire = PuffSettings::new(Vec3::new(20.0, 8.5, 2.0), Vec3::new(7.0, 1.6, 0.25), 1.0);
+    let smoke = PuffSettings::new(
+        Vec3::new(0.34, 0.31, 0.28),
+        Vec3::new(0.05, 0.05, 0.056),
+        0.95,
+    );
+    let spray = PuffSettings::new(Vec3::splat(1.05), Vec3::new(0.62, 0.72, 0.80), 0.95);
+    let drift = crash.velocity * 0.10;
+    // settings, lifetime, start scale, end scale, upward speed
+    let clouds = if crash.on_water {
+        vec![
+            (spray.clone(), 1.9, 0.7, 3.8, 26.0),
+            (spray, 3.4, 1.2, 5.6, 7.0),
+            (fire, 0.55, 0.5, 1.8, 10.0),
+        ]
+    } else {
+        vec![
+            (smoke.clone(), 6.5, 0.9, 5.5, 15.0),
+            (smoke, 9.0, 0.6, 4.2, 24.0),
+            (fire.clone(), 1.3, 1.0, 3.8, 16.0),
+            (fire, 2.1, 0.6, 2.6, 27.0),
+        ]
+    };
+    for (settings, life, from, to, rise) in clouds {
+        let material = puffs.add(PuffMaterial {
+            settings: settings.clone(),
+            noise: effects.noise.clone(),
+        });
+        commands.spawn((
+            Blast {
+                age: 0.0,
+                life,
+                velocity: drift.with_y(rise),
+                gravity: 0.0,
+                scale: (from, to),
+                puff: Some((material.clone(), settings)),
+            },
+            Mesh3d(effects.puffs.clone()),
+            MeshMaterial3d(material),
+            Transform::from_translation(crash.position + Vec3::Y * 9.0 * from)
+                .with_scale(Vec3::splat(from)),
+            NotShadowCaster,
+            NoFrustumCulling,
+        ));
+    }
+    for _ in 0..18 {
+        let out = Vec3::new(
+            random.range(-1.0..1.0),
+            random.range(0.4..1.4),
+            random.range(-1.0..1.0),
+        );
+        commands.spawn((
+            Blast {
+                age: 0.0,
+                life: random.range(1.6..3.0),
+                velocity: out * random.range(25.0..60.0) + crash.velocity * 0.22,
+                gravity: 28.0,
+                scale: (random.range(0.5..1.3), 0.2),
+                puff: None,
+            },
+            Mesh3d(effects.debris.clone()),
+            MeshMaterial3d(effects.debris_material.clone()),
+            Transform::from_translation(crash.position),
+        ));
+    }
+    commands.spawn((
+        Blast {
+            age: 0.0,
+            life: 0.5,
+            velocity: Vec3::ZERO,
+            gravity: 0.0,
+            scale: (1.0, 1.0),
+            puff: None,
+        },
+        PointLight {
+            color: Color::srgb(1.0, 0.6, 0.3),
+            intensity: 4.0e9,
+            range: 500.0,
+            ..default()
+        },
+        Transform::from_translation(crash.position + Vec3::Y * 12.0),
+    ));
+}
+
+pub fn update_explosions(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut puffs: ResMut<Assets<PuffMaterial>>,
+    mut blasts: Query<(Entity, &mut Blast, &mut Transform, Option<&mut PointLight>)>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut blast, mut transform, light) in &mut blasts {
+        blast.age += dt / blast.life;
+        if blast.age >= 1.0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let t = blast.age;
+        let gravity = blast.gravity;
+        blast.velocity.y -= gravity * dt;
+        if gravity == 0.0 {
+            blast.velocity *= 1.0 - 0.9 * dt;
+        } else {
+            transform.rotate_local(Quat::from_euler(
+                EulerRot::XYZ,
+                7.0 * dt,
+                4.0 * dt,
+                5.0 * dt,
+            ));
+        }
+        transform.translation += blast.velocity * dt;
+        // Fast expansion that settles.
+        transform.scale = Vec3::splat(blast.scale.0.lerp(blast.scale.1, 1.0 - (1.0 - t).powi(3)));
+        if let Some(mut light) = light {
+            light.intensity = 4.0e9 * (1.0 - t).powi(2);
+        }
+        if let Some((handle, settings)) = &blast.puff
+            && let Some(mut material) = puffs.get_mut(handle)
+        {
+            material.settings.sun.w = settings.sun.w * (1.0 - t * t);
+            let cooling = if settings.lit.x > 1.5 {
+                (1.0 - t).powi(2) + 0.02
+            } else {
+                1.0
+            };
+            material.settings.lit = settings.lit * cooling;
+            material.settings.shade = settings.shade * cooling;
+        }
+    }
+}
+
+/// Clears the impact and old trails for a fresh start.
+pub fn reset(
+    mut commands: Commands,
+    blasts: Query<Entity, With<Blast>>,
+    mut trails: Query<&mut Trail>,
+    mut aircraft: Single<&mut Visibility, With<FlightState>>,
+) {
+    for blast in &blasts {
+        commands.entity(blast).despawn();
+    }
+    for mut trail in &mut trails {
+        trail.points.clear();
+    }
+    **aircraft = Visibility::Inherited;
+}

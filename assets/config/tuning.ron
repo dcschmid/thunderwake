@@ -1,0 +1,64 @@
+// Sky Requiem - flight and camera tuning.
+// Edit while the game runs, then press R (restart) to apply.
+// Units: metres, seconds, degrees. 100 m/s = 194 knots.
+(
+    flight: (
+        // --- Speed ---
+        start_speed: 190.0,
+        min_speed: 105.0,           // throttle 0 %
+        max_speed: 285.0,           // throttle 100 %, no afterburner
+        afterburner_speed: 470.0,
+        throttle_rate: 0.75,        // throttle change per second (1.0 = full range)
+        acceleration: 48.0,
+        afterburner_acceleration: 105.0,
+        deceleration: 42.0,
+        airbrake: 60.0,             // extra braking while holding "slower" at throttle 0
+        gravity_effect: 0.55,       // speed lost when climbing / gained when diving (1.0 = real)
+        turn_drag: 20.0,            // speed lost per second in a full-bank turn
+
+        // --- Turning ---
+        turn_rate_slow: 64.0,       // degrees per second at min_speed
+        turn_rate_fast: 25.0,       // degrees per second at afterburner_speed
+        max_bank: 76.0,
+        roll_response: 6.5,         // higher = snappier roll
+
+        // --- Climbing ---
+        max_climb_angle: 46.0,
+        max_dive_angle: 42.0,
+        pitch_response: 3.4,
+        ceiling: 3200.0,
+
+        // --- Safety ---
+        crash_clearance: 2.6,       // aircraft centre above ground that counts as impact
+        play_radius: 11200.0,       // the autopilot turns you back beyond this distance
+    ),
+    camera: (
+        yaw_response: 1.9,          // how quickly the view follows a new heading
+        max_yaw_rate: 62.0,         // degrees per second, keeps hard turns calm
+        look_ahead: 0.27,           // shifts the view forward, share of the visible height
+        side_angle: 0.0,            // view turned away from the flight path, degrees
+        shake: 1.0,
+        turn_roll: 3.0,             // subtle horizon tilt in turns, degrees
+
+        perspective: (
+            elevation: 28.0,        // view angle below horizontal
+            distance: 128.0,
+            distance_fast: 62.0,    // added at afterburner speed
+            distance_high: 60.0,    // added at the ceiling
+            fov: 52.0,
+            fov_fast: 11.0,         // added at afterburner speed
+        ),
+        orthographic: (
+            elevation: 46.0,
+            height: 140.0,          // metres of world visible vertically
+            height_fast: 70.0,
+            height_high: 90.0,
+        ),
+    ),
+    graphics: (                     // read at start-up only
+        antialiasing: 2,            // MSAA samples: 1 (off), 2 or 4
+        shadows: true,              // turning this off also removes the mountain shadows
+        shadow_map_size: 2048,
+        motion_blur: true,
+    ),
+)

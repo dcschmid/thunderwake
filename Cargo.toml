@@ -1,0 +1,42 @@
+[package]
+name = "sky-requiem"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+description = "Sky Requiem - cinematic 2.5D arcade flight prototype"
+publish = false
+
+[dependencies]
+# Both are already part of Bevy's own dependency tree; used to read assets/config/tuning.ron.
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
+
+[dependencies.bevy]
+version = "0.20.1"
+default-features = false
+# Only what the prototype uses. No audio, 2D or picking.
+features = [
+    "default_app",
+    "default_platform",
+    "3d_bevy_render",
+    "ui_bevy_render",
+    "scene",
+    "jpeg",
+]
+
+# Playable frame rates in debug builds: optimise dependencies, keep own code quick to compile.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# Bevy systems declare what they use as parameters and query types.
+[lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"

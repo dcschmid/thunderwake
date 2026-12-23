@@ -1,0 +1,225 @@
+//! Command line options and scripted test flights: `--script FILE` replays timed commands, takes
+//! screenshots and prints frame times. See `tools/tour.txt` for the format.
+
+use std::path::PathBuf;
+
+use bevy::{
+    prelude::*,
+    render::view::screenshot::{Screenshot, save_to_disk},
+};
+
+use crate::{
+    GameState, camera,
+    config::Tuning,
+    effects,
+    flight::FlightState,
+    input::{self, Actions, Controls},
+};
+
+pub struct Options {
+    pub windowed: bool,
+    pub vsync: bool,
+    pub resolution: (u32, u32),
+    script: Option<PathBuf>,
+    out: PathBuf,
+}
+
+impl Options {
+    pub fn from_args() -> Self {
+        let mut options = Self {
+            windowed: false,
+            vsync: true,
+            resolution: (1920, 1080),
+            script: None,
+            out: "screenshots".into(),
+        };
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            let mut value = || {
+                args.next()
+                    .unwrap_or_else(|| usage(&format!("{arg} needs a value")))
+            };
+            match arg.as_str() {
+                "--windowed" => options.windowed = true,
+                "--no-vsync" => options.vsync = false,
+                "--size" => {
+                    let size = value();
+                    let parsed = size
+                        .split_once('x')
+                        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+                    options.resolution =
+                        parsed.unwrap_or_else(|| usage("--size expects WIDTHxHEIGHT"));
+                    options.windowed = true;
+                }
+                "--script" => options.script = Some(value().into()),
+                "--out" => options.out = value().into(),
+                "--help" | "-h" => usage(""),
+                other => usage(&format!("unknown option {other}")),
+            }
+        }
+        options
+    }
+}
+
+fn usage(problem: &str) -> ! {
+    if !problem.is_empty() {
+        eprintln!("{problem}\n");
+    }
+    eprintln!(
+        "sky-requiem [--windowed] [--size WIDTHxHEIGHT] [--no-vsync] [--script FILE] [--out DIR]\n\n\
+         --windowed        start in a window instead of borderless fullscreen\n\
+         --size            window size, implies --windowed\n\
+         --no-vsync        uncapped frame rate\n\
+         --script, --out   replay a scripted test flight and store its screenshots"
+    );
+    std::process::exit(if problem.is_empty() { 0 } else { 2 })
+}
+
+#[derive(Resource)]
+struct Script {
+    /// Seconds, command, arguments; in order.
+    lines: std::vec::IntoIter<(f32, Vec<String>)>,
+    next: Option<(f32, Vec<String>)>,
+    /// Set by the first `input` command; until then keyboard and gamepad stay in charge.
+    held: Option<Controls>,
+    out: PathBuf,
+    frames: Vec<f32>,
+    clock: f32,
+}
+
+pub fn plugin(app: &mut App, options: Options) {
+    let Some(path) = options.script else { return };
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| usage(&format!("cannot read {}: {e}", path.display())));
+    std::fs::create_dir_all(&options.out).expect("output directory can be created");
+    let lines: Vec<_> = text
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or("").trim())
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let mut words = line.split_whitespace().map(str::to_string);
+            let time = words.next().and_then(|w| w.parse().ok());
+            (
+                time.unwrap_or_else(|| usage(&format!("script line needs a time: {line}"))),
+                words.collect(),
+            )
+        })
+        .collect();
+    let mut lines = lines.into_iter();
+    app.insert_resource(Script {
+        next: lines.next(),
+        lines,
+        held: None,
+        out: options.out,
+        frames: Vec::new(),
+        clock: -0.5,
+    })
+    .add_systems(
+        PreUpdate,
+        run_script
+            .after(input::read_input)
+            .run_if(not(in_state(GameState::Loading))),
+    );
+}
+
+fn run_script(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    tuning: Res<Tuning>,
+    mut script: ResMut<Script>,
+    mut controls: ResMut<Controls>,
+    mut actions: ResMut<Actions>,
+    mut aircraft: Single<&mut FlightState>,
+    mode: Res<camera::CameraMode>,
+    state: Res<State<GameState>>,
+    mut next: ResMut<NextState<GameState>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    // A hitch must not swallow the time between two commands.
+    script.clock += time.delta_secs().min(0.05);
+    script.frames.push(time.delta_secs() * 1000.0);
+    while script
+        .next
+        .as_ref()
+        .is_some_and(|(at, _)| *at <= script.clock)
+    {
+        let (at, words) = script.next.take().unwrap();
+        script.next = script.lines.next();
+        let number = |i: usize| {
+            words
+                .get(i)
+                .and_then(|w| w.parse::<f32>().ok())
+                .unwrap_or(0.0)
+        };
+        match words.first().map(String::as_str).unwrap_or("") {
+            // pose X Y Z HEADING SPEED
+            "pose" => {
+                let position = Vec3::new(number(1), number(2), number(3));
+                **aircraft =
+                    FlightState::at(position, number(4).to_radians(), number(5), &tuning.flight);
+                commands.run_system_cached(camera::reset);
+                commands.run_system_cached(effects::reset);
+                next.set(GameState::Flying);
+            }
+            // input TURN CLIMB THROTTLE AFTERBURNER
+            "input" => {
+                script.held = Some(Controls {
+                    turn: number(1),
+                    climb: number(2),
+                    throttle: number(3),
+                    afterburner: number(4) > 0.0,
+                });
+            }
+            "camera" => actions.camera = true,
+            "pause" => actions.pause = true,
+            "restart" => actions.restart = true,
+            "fps" => actions.toggle_fps = true,
+            "help" => actions.toggle_help = true,
+            "shot" => {
+                let path = script.out.join(format!(
+                    "{}.png",
+                    words.get(1).map_or("shot", String::as_str)
+                ));
+                commands
+                    .spawn(Screenshot::primary_window())
+                    .observe(save_to_disk(path));
+            }
+            // state LABEL: print where the aircraft is
+            "state" => println!(
+                "[{at:6.2}] {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?}",
+                words.get(1).map_or("", String::as_str),
+                aircraft.position,
+                aircraft.heading.to_degrees(),
+                aircraft.speed,
+                aircraft.bank.to_degrees(),
+                aircraft.throttle,
+                aircraft.afterburner,
+                *mode,
+                state.get()
+            ),
+            // stats LABEL: print and reset frame times
+            "stats" => {
+                let mut frames = std::mem::take(&mut script.frames);
+                frames.sort_by(f32::total_cmp);
+                let average = frames.iter().sum::<f32>() / frames.len().max(1) as f32;
+                let percentile = |p: f32| frames[((frames.len() - 1) as f32 * p) as usize];
+                println!(
+                    "[{at:6.2}] {:<14} {:5.1} fps  avg {average:5.2} ms  median {:5.2}  99% {:5.2}  max {:5.2}  ({} frames)",
+                    words.get(1).map_or("", String::as_str),
+                    1000.0 / average,
+                    percentile(0.5),
+                    percentile(0.99),
+                    percentile(1.0),
+                    frames.len()
+                );
+            }
+            "quit" => {
+                exit.write(AppExit::Success);
+            }
+            other => warn!("unknown script command: {other}"),
+        }
+    }
+    if let Some(held) = script.held {
+        *controls = held;
+    }
+}

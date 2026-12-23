@@ -1,0 +1,69 @@
+// Sea: moving ripples, depth colour near the coast, surf and drifting cloud shadows.
+
+import bevy_pbr::render::{
+    forward_io::{FragmentOutput, VertexOutput},
+    mesh_view_bindings::{globals, view},
+    pbr_fragment::pbr_input_from_standard_material,
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+};
+
+struct WaterSettings {
+    /// Half the edge length of the area covered by the coast map, metres.
+    map_half: f32,
+};
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var noise_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var tiling: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var coast_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var clamped: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> settings: WaterSettings;
+
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    var pbr_input = pbr_input_from_standard_material(in, is_front);
+    let p = in.world_position.xz;
+    let t = globals.time;
+    let distance = length(in.world_position.xyz - view.world_position);
+
+    // Three ripple layers drifting in different directions; far away they fade into roughness.
+    let swell = textureSample(noise_texture, tiling, p / 620.0 + vec2(0.006, 0.004) * t).rg - 0.5;
+    let waves = textureSample(noise_texture, tiling, p / 170.0 + vec2(-0.017, 0.012) * t).rg - 0.5;
+    let chop = textureSample(noise_texture, tiling, p / 47.0 + vec2(0.031, 0.040) * t).rg - 0.5;
+    let calm = exp(-distance / 5200.0);
+    let tilt = (swell * 0.55 + waves * 0.7 + chop * 0.6 * calm) * mix(0.35, 0.62, calm);
+    pbr_input.N = normalize(vec3(tilt.x, 1.0, tilt.y));
+
+    let map_uv = p / (2.0 * settings.map_half) + 0.5;
+    let coast = textureSample(coast_texture, clamped, map_uv);
+    let edge = max(abs(map_uv.x - 0.5), abs(map_uv.y - 0.5));
+    let on_map = 1.0 - smoothstep(0.485, 0.5, edge);
+    let depth = mix(40.0, coast.r * 42.0 - 2.0, on_map);
+    let sunlight = mix(1.0, coast.g, on_map);
+
+    let gusts = textureSample(noise_texture, tiling, p / 2400.0 + vec2(0.002, 0.001) * t).b;
+    let deep = mix(vec3(0.004, 0.022, 0.040), vec3(0.006, 0.034, 0.054), gusts);
+    var color = mix(vec3(0.050, 0.200, 0.185), deep, 1.0 - exp(-max(depth, 0.0) / 6.5));
+    color = mix(vec3(0.20, 0.27, 0.20), color, smoothstep(-0.5, 2.6, depth));
+
+    // Surf runs up the beach in slow pulses; whitecaps appear where gusts are strong.
+    let lace = textureSample(noise_texture, tiling, p / 38.0 + vec2(0.01, -0.013) * t).a;
+    let pulse = 0.5 + 0.5 * sin(t * 0.7 - depth * 2.1 + gusts * 9.0);
+    let surf = smoothstep(2.9, 0.2, depth + lace * 1.6 - pulse * 0.9) * smoothstep(0.30, 0.58, lace + 0.2);
+    let streak = textureSample(noise_texture, tiling, vec2(p.x * 0.8 + p.y * 0.6, (p.y * 0.8 - p.x * 0.6) * 3.2) / 210.0
+        + vec2(0.012, 0.008) * t).a;
+    let caps = smoothstep(0.60, 0.76, streak * lace * 1.5 + (gusts - 0.5) * 0.5) * 0.07 * calm;
+    let foam = clamp(surf * on_map + caps, 0.0, 1.0);
+    color = mix(color, vec3(0.62, 0.68, 0.70), foam);
+
+    pbr_input.material.base_color = vec4(color, 1.0);
+    pbr_input.material.perceptual_roughness = mix(mix(0.34, 0.20, calm), 0.9, foam);
+
+    let drift = vec2(t * 11.0, t * 4.0);
+    let cloud = textureSample(noise_texture, tiling, (p - drift) / 9000.0).b;
+    pbr_input.directional_shadow_factor = sunlight * mix(0.45, 1.0, smoothstep(0.60, 0.47, cloud));
+
+    var out: FragmentOutput;
+    out.color = apply_pbr_lighting(pbr_input);
+    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    return out;
+}
