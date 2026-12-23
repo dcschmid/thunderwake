@@ -1,0 +1,84 @@
+# Aircraft design lock
+
+Status: locked in Sprint 03.1, livery accepted by Daniel on 2026-12-23. The F-14 is the default aircraft, the F-16 is the internal
+second variant. Node names, axes, pivots and budgets are in [asset-contract.md](asset-contract.md),
+sources and licences in [references.md](references.md).
+
+![Design lock sheet](design-lock.jpg)
+
+The sheet is a concept render, not the game asset. **Binding:** outline, proportions, colour areas and
+colours. **Not binding:** panel lines, small antennas, leftover pylons and gear parts, exact edges.
+
+## Base models
+
+Daniel suggested using a finished free model (2026-12-23). Both jets therefore start from the CC0 models
+by **mgg8** instead of being modelled from zero. They were chosen because:
+
+- both come from one author, so the two jets share one level of detail
+- CC0 allows changes and commercial use, without a duty to credit
+- they have real dimensions, and wings, stabilators, fins, gear, tanks and markings are separate parts
+
+What stays is the shape. Paint, markings, animation parts and game budget are our own work.
+
+## Look
+
+Semi-realistic arcade: true proportions and smooth surfaces, few and large colour areas, little small
+detail. The jet is seen from behind and above, so the upper side, the fins and the nozzles matter most.
+
+| View | Scale at 1920x1080 | Consequence |
+|---|---|---|
+| Chase view | about 20 px/m slow, 15 px/m at top speed | Smallest useful painted feature: 0.15 to 0.2 m |
+| Overview | about 4.9 to 3.3 px/m | Only outline and large colour areas survive |
+
+The current jet almost disappears in front of the hazy mountains (luminance contrast about 1.0 to 1.1).
+The dark fins and the orange tips are there to fix that.
+
+## Proportions
+
+Both jets are built 1:1 in metres. The real F-16 has half the span of the F-14, so it will be about
+185 px wide in the chase view (calculated; the current F-14 measures 345 px at 120 m/s). If that is too
+small in play, use one uniform scale factor on the visual child, never a changed model.
+
+| F-14 | Target | Base model | Action |
+|---|---|---|---|
+| Length without probe | 18.86 m | 18.84 m | none |
+| Span, wings at 20 degrees | 19.54 m | 18.80 m | lengthen each wing by about 0.37 m |
+| Span, wings at 68 degrees | about 11.65 m | 11.52 m | follows from the longer wing |
+| Stabilator span | 9.97 m | 9.62 m | widen if it is visible, otherwise keep |
+| Fin tip above the wing-hinge water line | 2.7 to 2.9 m | 2.85 m | none |
+
+| F-16 | Target | Base model | Action |
+|---|---|---|---|
+| Length with probe | 15.09 m | 15.12 m | none |
+| Span over the tip rails | 9.45 m | 9.44 m | none |
+
+Outline features that must stay recognisable:
+
+- **F-14:** wide flat body between two separate engines, long nose with a two-seat canopy, fixed wing
+  gloves, swing wings, two slightly outward-canted fins, two round nozzles.
+- **F-16:** one engine, one tall fin, bubble canopy, chin intake, strakes that blend into the wing,
+  straight wing trailing edge, thin rails on the wing tips, two small ventral fins.
+
+## Livery
+
+One palette for both jets, with swapped roles, so that they are never confused.
+
+| Colour | sRGB | F-14 | F-16 |
+|---|---|---|---|
+| Cool light grey | `#9A9FA1` | hull | - |
+| Warm off-white | `#C9C4B6` | - | hull |
+| Dark slate | `#2A3038` | fins, stabilator tips, nose | wing and stabilator tips, nose, fin cap, number |
+| BrimFrame orange | `#F97316` | fin tips, wing tips | fin |
+| Light | `#E9E6DD` | number | - |
+| Canopy glass, opaque | `#10161C` | canopy | canopy |
+| Nozzle metal | `#5A5652` | nozzles | nozzle |
+
+- Numbers: `14` and `16` in B612 Mono Bold (already in the repository, OFL).
+- No national insignia, service names, squadron marks, manufacturer logos or real serial numbers.
+- Roughness: hull about 0.55, canopy about 0.12, nozzle about 0.4 with metal.
+- The canopy is opaque. No cockpit interior and no transparent material.
+
+## Configuration
+
+Gear closed, no weapons, no tanks, no pylons, no sensor pod. The tip rails of the F-16 stay, because
+they belong to its outline.

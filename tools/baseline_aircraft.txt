@@ -1,0 +1,52 @@
+# Sprint 03 comparison flight: how the aircraft model looks in the game (25 s).
+# See docs/sprint-03-report.md. Repeat it after a model change and compare the pictures.
+#   cargo run --release -- --size 1920x1080 --no-vsync --script tools/baseline_aircraft.txt --out screenshots/aircraft
+# Commands are explained in tools/tour.txt.
+
+0     help
+0     input 0 0 0 0
+
+# Chase view: wings spread, wings half swept, wings swept with afterburner
+0     pose  -600 900 7000 0 120
+0.7   stats -
+3.2   shot  a1_level_spread
+3.3   stats chase_over_sea
+3.3   pose  -600 900 7000 0 255
+3.3   input 0 0 1 0
+5.3   shot  a2_level_half_swept
+5.4   pose  -600 900 7000 0 400
+5.4   input 0 0 0 1
+7.6   shot  a3_burner_swept
+
+# Turns both ways, climb and dive
+7.7   pose  -600 900 7000 0 190
+7.7   input 1 0 0 0
+9.5   shot  a4_turn_right
+9.6   pose  -600 900 7000 0 190
+9.6   input -1 0 0 0
+11.4  shot  a5_turn_left
+11.5  pose  -600 900 7000 0 190
+11.5  input 0 1 0 0
+13.3  shot  a6_climb
+13.4  pose  -600 900 7000 0 190
+13.4  input 0 -1 0 0
+15.2  shot  a7_dive
+
+# Low over the forest, the busiest background
+15.3  pose  3300 120 -100 290 200
+15.3  input 0 0 0 0
+16.0  stats -
+18.4  shot  a8_over_forest
+18.5  stats chase_over_forest
+
+# Overview from above: the aircraft at its smallest
+18.6  camera
+18.6  pose  -600 900 7000 0 190
+20.4  shot  a9_overview
+20.5  input 1 0 0 0
+22.3  shot  a10_overview_turn
+22.4  camera
+22.5  input 0 0 0 0
+22.5  restart
+23    state restarted
+24    quit
