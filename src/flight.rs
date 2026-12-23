@@ -36,8 +36,6 @@ pub struct FlightState {
     /// -1..1, share of the possible turn rate, positive turns right. Follows the stick smoothly.
     pub turn: f32,
     pub turn_velocity: f32,
-    /// Radians, positive banks right. Only for the eye: it follows `turn` and moves nothing.
-    pub bank: f32,
     pub speed: f32,
     /// 0..1, a lever that stays where it was left.
     pub throttle: f32,
@@ -54,7 +52,7 @@ struct Pose {
     position: Vec3,
     heading: f32,
     climb: f32,
-    bank: f32,
+    turn: f32,
 }
 
 impl FlightState {
@@ -71,7 +69,6 @@ impl FlightState {
             climb_velocity: 0.0,
             turn: 0.0,
             turn_velocity: 0.0,
-            bank: 0.0,
             speed,
             throttle: ((speed - t.min_speed) / (t.max_speed - t.min_speed)).clamp(0.0, 1.0),
             afterburner: 0.0,
@@ -80,7 +77,7 @@ impl FlightState {
                 position,
                 heading,
                 climb: 0.0,
-                bank: 0.0,
+                turn: 0.0,
             },
         }
     }
@@ -105,13 +102,24 @@ impl FlightState {
         self.turn.abs()
     }
 
-    pub fn rotation(&self) -> Quat {
-        // The nose points slightly into the turn, as if pulling g.
-        let alpha = 0.035 + 0.12 * self.load();
+    /// How far the drawn aircraft leans, in radians, positive to the right. It shows the turn that
+    /// is actually flown. Like `pitch` it is only for the eye: the simulation never reads it.
+    pub fn bank(&self, t: &FlightTuning) -> f32 {
+        self.turn * t.max_bank.to_radians()
+    }
+
+    /// How far the drawn nose is raised, in radians. A fixed share of the flight path angle: at the
+    /// full angle the camera would see a diving aircraft edge-on.
+    pub fn pitch(&self, t: &FlightTuning) -> f32 {
+        self.climb * t.max_pitch / t.max_climb_angle.max(t.max_dive_angle)
+    }
+
+    /// The drawn attitude. The model's nose is -Z and its right wing +X, so there is nothing to
+    /// correct here or anywhere else.
+    pub fn rotation(&self, t: &FlightTuning) -> Quat {
         Quat::from_rotation_y(-self.heading)
-            * Quat::from_rotation_x(self.climb)
-            * Quat::from_rotation_z(-self.bank)
-            * Quat::from_rotation_x(alpha)
+            * Quat::from_rotation_x(self.pitch(t))
+            * Quat::from_rotation_z(-self.bank(t))
     }
 
     /// One tick. Everything changes here exactly once, in this order: engine, speed, heading,
@@ -138,8 +146,6 @@ impl FlightState {
             dt,
         );
         self.heading = wrap_angle(self.heading + max_turn_rate(self.speed, t) * self.turn * dt);
-        let lean = self.turn * t.max_bank.to_radians().sin();
-        self.bank = lean.clamp(-1.0, 1.0).asin();
 
         // The stick asks for a flight path angle, and with it for a climb or sink rate. Releasing
         // it levels the aircraft at the altitude reached.
@@ -203,7 +209,7 @@ impl FlightState {
             position: self.position,
             heading: self.heading,
             climb: self.climb,
-            bank: self.bank,
+            turn: self.turn,
         };
     }
 
@@ -215,7 +221,7 @@ impl FlightState {
             position: from.position + (self.position - from.position) * t,
             heading: wrap_angle(from.heading + wrap_angle(self.heading - from.heading) * t),
             climb: from.climb.lerp(self.climb, t),
-            bank: from.bank.lerp(self.bank, t),
+            turn: from.turn.lerp(self.turn, t),
             ..self.clone()
         }
     }
@@ -331,12 +337,13 @@ fn fly(
 /// Once per frame, before anything that looks at the aircraft.
 pub fn show(
     time: Res<Time<Fixed>>,
+    tuning: Res<Tuning>,
     mut aircraft: Single<(&FlightState, &mut Shown, &mut Transform)>,
 ) {
     let (state, shown, transform) = &mut *aircraft;
     shown.0 = state.blended(time.overstep_fraction());
     transform.translation = shown.position;
-    transform.rotation = shown.rotation();
+    transform.rotation = shown.rotation(&tuning.flight);
 }
 
 #[cfg(test)]
@@ -505,9 +512,9 @@ mod tests {
     fn right_input_banks_right_and_turns_clockwise() {
         let mut s = at_speed(200.0);
         fly_for(&mut s, turning(1.0), 1.0);
-        assert!(s.bank > 1.0 && s.heading > 0.3 && s.position.x > 0.0);
+        assert!(s.turn > 0.9 && s.heading > 0.3 && s.position.x > 0.0);
         // Model space: banking right lowers the right wing (+X).
-        assert!((s.rotation() * Vec3::X).y < -0.5);
+        assert!((s.rotation(&tuning()) * Vec3::X).y < -0.5);
     }
 
     #[test]
@@ -588,21 +595,106 @@ mod tests {
     }
 
     #[test]
-    fn bank_is_only_for_the_eye() {
-        let level = FlightTuning {
+    fn looks_have_no_effect_on_the_flight_path() {
+        let flat = FlightTuning {
             max_bank: 5.0,
+            max_pitch: 1.0,
             ..tuning()
+        };
+        let input = Controls {
+            turn: 0.8,
+            climb: 0.6,
+            ..BOOST
         };
         let (mut a, mut b) = (at_speed(200.0), at_speed(200.0));
         for _ in 0..600 {
-            a.step(turning(0.8), &tuning(), TICK);
-            b.step(turning(0.8), &level, TICK);
+            a.step(input, &tuning(), TICK);
+            b.step(input, &flat, TICK);
         }
-        assert_eq!(
-            (a.position, a.heading, a.speed),
-            (b.position, b.heading, b.speed)
-        );
-        assert!(a.bank > 10.0 * b.bank);
+        assert_eq!(a, b);
+        assert!(a.bank(&tuning()) > 5.0 * b.bank(&flat));
+        assert!(a.pitch(&tuning()) > 5.0 * b.pitch(&flat));
+    }
+
+    #[test]
+    fn drawn_aircraft_leans_into_the_turn_and_points_where_it_flies() {
+        let t = tuning();
+        for turn in [-1.0, -0.4, 0.0, 0.4, 1.0] {
+            for climb in [-1.0, 0.0, 1.0] {
+                let mut s = at_speed(200.0);
+                let input = Controls {
+                    turn,
+                    climb,
+                    ..default()
+                };
+                fly_for(&mut s, input, 3.0);
+                let drawn = s.rotation(&t);
+                let (nose, right, up) = (drawn * Vec3::NEG_Z, drawn * Vec3::X, drawn * Vec3::Y);
+                assert!(
+                    (nose.x.atan2(-nose.z) - s.heading).abs() < 1e-3,
+                    "nose off course"
+                );
+                assert!((nose.y.asin().to_degrees() - s.pitch(&t).to_degrees()).abs() < 0.01);
+                let steepest = if climb > 0.0 { 46.0 } else { 42.0 };
+                let expected = t.max_pitch * climb * steepest / 46.0;
+                assert!((s.pitch(&t).to_degrees() - expected).abs() < 0.1);
+                assert!((s.bank(&t).to_degrees() - t.max_bank * turn).abs() < 0.1);
+                assert!(right.y * turn <= 0.0 && (turn == 0.0) == (right.y.abs() < 1e-4));
+                assert!(up.y > 0.6, "never on its back");
+            }
+        }
+    }
+
+    #[test]
+    fn attitude_stays_within_its_limits_and_changes_smoothly() {
+        let t = tuning();
+        let mut random = crate::Random::new(11);
+        let mut s = FlightState::at(Vec3::Y * 1500.0, 3.0, 200.0, &t);
+        let (mut last, mut last_change) = (s.rotation(&t), 0.0f32);
+        for _ in 0..400 {
+            // Full keys, changing up to four times a second: the hardest a player can ask for.
+            let mut key = || random.range(-1.5..1.5f32).round();
+            let input = Controls {
+                turn: key(),
+                climb: key(),
+                throttle: key(),
+                afterburner: key() > 0.0,
+            };
+            for _ in 0..30 {
+                s.step(input, &t, TICK);
+                assert!(s.bank(&t).to_degrees().abs() <= t.max_bank + 0.01);
+                assert!(s.pitch(&t).to_degrees().abs() <= t.max_pitch + 0.01);
+                let now = s.rotation(&t);
+                assert!(now.is_normalized());
+                let change = last.angle_between(now).to_degrees();
+                assert!(change < 3.0, "jumps {change} degrees in a tick");
+                assert!((change - last_change).abs() < 0.6, "jerks");
+                (last, last_change) = (now, change);
+            }
+        }
+    }
+
+    #[test]
+    fn attitude_returns_to_level_without_swinging() {
+        let t = tuning();
+        for (turn, climb) in [(1.0, 0.0), (-1.0, 1.0), (1.0, -1.0), (0.0, -1.0)] {
+            let mut s = at_speed(200.0);
+            let input = Controls {
+                turn,
+                climb,
+                ..default()
+            };
+            fly_for(&mut s, input, 2.0);
+            let (mut bank, mut pitch) = (s.bank(&t) * turn, s.pitch(&t) * climb);
+            for _ in 0..(3.0 / TICK) as u32 {
+                s.step(Controls::default(), &t, TICK);
+                let (b, p) = (s.bank(&t) * turn, s.pitch(&t) * climb);
+                assert!(b >= 0.0 && b <= bank, "bank swings");
+                assert!(p >= 0.0 && p <= pitch + 1e-3, "pitch swings");
+                (bank, pitch) = (b, p);
+            }
+            assert!(bank < 0.001 && pitch < 0.001, "{bank} {pitch}");
+        }
     }
 
     #[test]
@@ -792,7 +884,7 @@ mod tests {
                         s.climb_velocity,
                         s.turn,
                         s.turn_velocity,
-                        s.bank,
+                        s.rotation(t).length(),
                         s.velocity().length(),
                     ];
                     let finite = s.position.is_finite() && fields.iter().all(|f| f.is_finite());
@@ -881,6 +973,7 @@ mod tests {
             app.init_resource::<Tuning>()
                 .init_resource::<Actions>()
                 .init_resource::<Log>()
+                .init_resource::<crate::effects::EffectAssets>()
                 .insert_resource(Terrain::flat(0.0))
                 .insert_resource(input)
                 .add_systems(
@@ -950,11 +1043,16 @@ mod tests {
         }
 
         fn shown(&mut self) -> Vec3 {
+            self.drawn().translation
+        }
+
+        /// The model as it is on screen. Camera and effects follow the same position.
+        fn drawn(&mut self) -> Transform {
             let world = self.0.world_mut();
             let mut drawn = world.query::<(&Shown, &Transform)>();
             let (shown, transform) = drawn.single(world).unwrap();
             assert_eq!(shown.position, transform.translation);
-            shown.position
+            *transform
         }
     }
 
@@ -1002,7 +1100,7 @@ mod tests {
 
     #[test]
     fn the_picture_moves_evenly_at_every_frame_rate() {
-        for fps in [50.0, 60.0, 75.0, 144.0, 165.0, 240.0] {
+        for fps in [30.0, 50.0, 60.0, 75.0, 120.0, 144.0, 165.0, 240.0] {
             let mut game = Game::new(at_speed(200.0), Controls::default());
             game.frames(10, fps);
             let mut last = game.shown();
@@ -1017,15 +1115,47 @@ mod tests {
     }
 
     #[test]
+    fn the_model_turns_evenly_through_south_at_every_frame_rate() {
+        for fps in [30.0, 60.0, 75.0, 120.0, 144.0, 240.0] {
+            for turn in [1.0, -1.0] {
+                let mut game = Game::new(at_speed(105.0), turning(turn));
+                game.frames((1.5 * fps) as usize, fps);
+                let expected = 70.0 / fps as f32;
+                let mut last = game.drawn().rotation;
+                let mut turned = 0.0;
+                while turned < 400.0 {
+                    game.frame(1.0 / fps);
+                    let now = game.drawn().rotation;
+                    let step = last.angle_between(now).to_degrees();
+                    assert!(
+                        (step / expected - 1.0).abs() < 0.03,
+                        "{fps} FPS: {step} degrees"
+                    );
+                    turned += step;
+                    last = now;
+                }
+            }
+        }
+    }
+
+    #[test]
     fn pause_freezes_the_flight_and_resume_does_not_catch_up() {
+        // Paused in the middle of rolling into a climbing turn.
         let mut game = Game::new(at_speed(300.0), BOOST);
-        game.frames(60, 60.0);
+        game.frames(50, 60.0);
+        game.0.insert_resource(Controls {
+            turn: 1.0,
+            climb: 1.0,
+            ..BOOST
+        });
+        game.frames(10, 60.0);
         game.press(PAUSE);
         game.frame(1.0 / 60.0);
-        let (state, shown) = (game.state(), game.shown());
-        assert!(state.afterburner > 0.9);
+        let (state, drawn) = (game.state(), game.drawn());
+        assert!(state.afterburner > 0.9 && state.turn_velocity > 1.0);
         game.frames(120, 60.0);
-        assert_eq!((game.state(), game.shown()), (state.clone(), shown));
+        assert_eq!((game.state(), game.drawn()), (state.clone(), drawn));
+        let shown = drawn.translation;
 
         // Released during the pause: the afterburner fades from where it was.
         game.0.insert_resource(Controls::default());
@@ -1051,7 +1181,9 @@ mod tests {
             game.0.insert_resource(Controls::default());
             game.press(RESTART);
             assert_eq!(game.state(), start, "paused: {paused}");
-            assert_eq!(game.shown(), start.position, "nothing blended in");
+            let level = start.rotation(&Tuning::load().flight);
+            let drawn = game.drawn();
+            assert_eq!((drawn.translation, drawn.rotation), (start.position, level));
             game.frames(60, 60.0);
             let s = game.state();
             assert!((s.speed - start.speed).abs() < 0.01 && s.afterburner == 0.0);
@@ -1386,7 +1518,7 @@ mod tests {
         hold(&mut s, right, 2.0);
         let mut other = s.clone();
         let reverse = until(&mut s, input(-1.0, 0.0, 0.0, false), &|s| s.turn < -0.9);
-        let level = until(&mut other, neutral, &|s| s.bank < 1f32.to_radians());
+        let level = until(&mut other, neutral, &|s| s.bank(&t) < 1f32.to_radians());
         let climb = until(
             &mut at_speed(t.start_speed),
             input(0.0, 1.0, 0.0, false),

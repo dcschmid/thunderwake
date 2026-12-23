@@ -1,7 +1,7 @@
 # Sprint 02 report: Arcade Flight Physics & Dynamic Camera
 
-Status: **02.1 to 02.4 done** (baseline, input, speed and turns, altitude and ground contact). 02.5 to
-02.9 not started.
+Status: **02.1 to 02.5 done** (baseline, input, speed and turns, altitude and ground contact, drawn
+attitude). 02.6 to 02.9 not started.
 
 Speeds and distances use the units of `assets/config/tuning.ron` (m/s, m). The HUD shows the same
 values in knots and feet: 100 m/s = 194 kt, 100 m = 328 ft. All are game values.
@@ -197,7 +197,7 @@ Compare only runs with the same profile. None of this says anything certain abou
 | 4 | A held turn at minimum speed drops to 86 m/s, below `min_speed` (105). | fixed in 02.3 |
 | 5 | The turn rate comes from the bank angle, which is also what the player sees. Bank limits cannot be tuned for looks alone. | fixed in 02.3 |
 | 6 | Orthographic view over open sea has no reference for speed and height. | 02.6 |
-| 7 | In a full dive the perspective camera sees the aircraft edge-on, as a thin line. | 02.5, 02.6 |
+| 7 | In a full dive the perspective camera sees the aircraft edge-on, as a thin line. | fixed in 02.5 |
 | 8 | Controls held during a restart act at once. After a crash the HUD keeps showing the last speed and "DES". | 02.7 |
 | 9 | Tuning values are not validated, for example a maximum speed below the minimum. | fixed in 02.4 |
 | 10 | Flying low over the end of the carrier's wake shows it as a faint dark rectangle on the water. Found in 02.3, not caused by it. | Sprint 05 |
@@ -539,3 +539,100 @@ In both button cases the crash now wins. The button works again from the next fr
 - `src/main.rs`: a crash wins over buttons in the same frame
 - `tools/baseline_altitude.txt`: comparison flight
 - `README.md`: tuning note, test count
+
+## 02.5 Banking, pitch and render interpolation
+
+### Flight and looks are separate
+
+`FlightState` holds only what the aircraft does: position, heading, flight path angle, turn, speed.
+It no longer has a bank angle. Lean and nose angle are calculated from it when the picture is drawn,
+in one place (`FlightState::rotation`), and the simulation never reads them.
+
+| Drawn angle | Follows | Limit | Before |
+|---|---|---|---|
+| Bank | the turn actually flown, in proportion | `max_bank` 45 deg | 76 deg |
+| Pitch | the flight path angle actually flown, in proportion | `max_pitch` 20 deg | the full path angle, up to 46 deg |
+| Heading | the flight direction, exactly | none | nose up to about 9 deg into the turn |
+
+- Both follow values that the simulation already eases with critically damped springs. There is no
+  second smoothing, so the model neither lags behind the flight nor swings after it.
+- The extra nose-up angle in turns is gone: the nose now points where the aircraft flies.
+- The model needs no axis correction. Its nose is -Z and its right wing +X.
+- The horizon tilt of the camera follows the turn instead of the drawn bank, so it did not change.
+
+**Why 45 and 20 degrees:** screenshots of the same moments with several values, in both cameras.
+With 45 degrees both wings stay visible in every turn; at 60 and 76 the aircraft gets narrow. For the
+nose the package suggests to start at 14 degrees. There a dive looks almost like level flight. At 20
+climb, level and dive are easy to tell apart, and the dive no longer shows a thin line.
+
+### Render strategy
+
+The approach from 02.3 was kept and extended to the lean. `FlightState` remembers position, heading,
+path angle and turn of the last tick. Once per frame, `show` blends them with the current ones into
+`Shown`, heading along the shorter way round. Model, camera, trails and HUD use this one state, so
+they share the same position. Nothing is integrated twice.
+
+- **Restart, spawn, crash:** last and current tick are the same, so nothing old is blended in.
+- **Pause:** ticks and frame time stand still, and with them the model, trails and lights.
+- **Fixed:** after a restart from supersonic flight the wings were still swept and eased open, and a
+  vapour cone could remain. Both now start fresh.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| fmt, check, clippy with `-D warnings`, release build | PASS |
+| `cargo test --locked` | PASS, 51 passed, 1 ignored |
+| Lean and nose in the right direction, nose on course, all combinations of turn and climb | PASS, automated |
+| Limits and smoothness with random full key changes, four times a second | PASS, automated |
+| Return to level without swinging | PASS, automated |
+| Drawn angles have no effect on the flight path | PASS, automated |
+| Even rotation through south, both directions, 30, 60, 75, 120, 144 and 240 FPS | PASS, automated |
+| Even movement, now also at 30 and 120 FPS | PASS, automated |
+| Pause while rolling in: model stands perfectly still | PASS, automated |
+| Restart: position and attitude fresh in the same frame; wings, vapour and trails reset | PASS, automated |
+| Tests against three deliberate mistakes (wrong lean, wrong blending, heading the long way) | all three caught |
+| Flight figures of `flight_baseline` | identical to 02.4; wings within 1 deg of level after 0.68 s (0.71 s) |
+| Five comparison flights, new: `tools/baseline_attitude.txt` | PASS in the game, screenshots checked |
+| Entities after three crashes and restarts | 1594 each time, as before the first one |
+| Smoothness judged by eye at 30, 60 and 120 FPS | **NOT RUN**, needs a person at the screen |
+| Flying by hand with the new angles | **NOT RUN**, needs Daniel |
+| Radeon 780M, Windows | **NOT RUN** |
+
+Frame rate on the Radeon 890M, procedure 3, one run, low-power profile, for the first time without
+other programs using the processor:
+
+| Scene | Average FPS | Median | 99 % |
+|---|---|---|---|
+| Sea and carrier | 126 | 7.8 ms | 10.8 ms |
+| Fjord | 107 | 9.2 ms | 11.7 ms |
+| Forest and airfield | 85 | 11.7 ms | 15.1 ms |
+| Town | 89 | 11.1 ms | 13.4 ms |
+| High altitude | 119 | 8.3 ms | 10.9 ms |
+| Mountains with afterburner | 80 | 12.3 ms | 16.1 ms |
+| Orthographic camera | 109 | 9.1 ms | 10.9 ms |
+
+The earlier runs shared the machine with other programs. That most likely explains the difference;
+nothing in 02.5 makes drawing cheaper.
+
+### Known limits
+
+- In a steep climb or dive the nose shows less than half of the real path angle. This is intended.
+- The stabilators use the values of the current tick without blending. The difference is too small
+  to see.
+
+### Points for the playtest
+
+1. Does 45 degrees of lean look lively enough? For the old look set `max_bank: 76.0` and press R.
+2. Can you tell climb, level flight and dive apart without looking at the altitude?
+3. Weave quickly left and right. Does the roll feel connected to the keys?
+
+### Files changed in 02.5
+
+- `src/flight.rs`: drawn attitude, blending of the turn, tests
+- `src/effects.rs`: wings and vapour reset on restart, test
+- `src/config.rs`, `assets/config/tuning.ron`: `max_bank`, new `max_pitch`
+- `src/camera.rs`: horizon tilt follows the turn
+- `src/capture.rs`: scripted flights print the number of entities
+- `tools/baseline_attitude.txt`: comparison flight
+- `README.md`: test count

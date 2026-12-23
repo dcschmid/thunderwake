@@ -234,7 +234,7 @@ pub fn follow(
     let clock = time.elapsed_secs();
     let shake =
         |seed: f32| terrain::noise(Vec2::new(clock * 11.0, seed)) * strength * t.shake * 0.0016;
-    let roll = -aircraft.bank.sin() * t.turn_roll.to_radians() * flying as i8 as f32;
+    let roll = -aircraft.turn * t.turn_roll.to_radians() * flying as i8 as f32;
     rotation *= Quat::from_euler(EulerRot::XYZ, shake(3.0), shake(47.0), roll + shake(91.0));
 
     transform.translation = position;

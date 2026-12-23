@@ -101,7 +101,7 @@ Average frame rate at 1920x1080, release build, VSync off, **Radeon 890M**:
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 46 passed |
+| `cargo test` | 51 passed |
 | Keyboard: every control in the running game | 12 of 12 passed |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |

@@ -23,7 +23,6 @@
         turn_rate_slow: 70.0,       // degrees per second at min_speed
         turn_rate_fast: 25.0,       // degrees per second at afterburner_speed, falls smoothly between
         turn_response: 8.5,         // higher = the turn follows the stick faster
-        max_bank: 76.0,             // looks only, does not change the turn
 
         // --- Altitude ---
         start_altitude: 135.0,
@@ -32,6 +31,10 @@
         max_vertical_speed: 340.0,  // limit for climbing and sinking; lower it for calmer altitude changes
         pitch_response: 3.4,        // higher = climbs, dives and levels out faster
         ceiling: 3200.0,            // hard upper limit, climbs fade out below it
+
+        // --- Looks only, no effect on the flight path ---
+        max_bank: 45.0,             // degrees the aircraft leans in a full turn
+        max_pitch: 20.0,            // degrees the nose rises or drops at the steepest climb or dive
 
         // --- Safety ---
         crash_clearance: 2.6,       // aircraft centre above ground that counts as impact

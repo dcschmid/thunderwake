@@ -1,0 +1,67 @@
+# Sprint 02 comparison flight: how the aircraft leans and points, repeated restarts (41 s).
+# See docs/sprint-02-report.md. Independent of the other baseline flights, may run at the same time.
+#   cargo run --release -- --size 1280x720 --script tools/baseline_attitude.txt --out screenshots/baseline
+# Commands are explained in tools/tour.txt.
+
+0     help
+
+# Level, dive, climb
+0     pose  -600 900 7000 0 190
+0     input 0 0 0 0
+1.5   shot  41_level
+1.6   input 0 -1 0 0
+3.4   shot  42_dive
+4     pose  -600 900 7000 0 190
+4     input 0 1 0 0
+5.8   shot  43_climb
+
+# Rolling in, full turns both ways, quick reversal, combined with climb and dive
+6.5   pose  -600 900 7000 0 190
+6.5   input 1 0 0 0
+6.85  shot  44_roll_in
+9     shot  45_turn_right
+9.1   input -1 0 0 0
+9.35  shot  46_reversal
+11.5  shot  47_turn_left
+12    pose  -600 900 7000 0 190
+12    input 1 1 0 0
+13.8  shot  48_climb_right
+14.5  pose  -600 1100 7000 0 190
+14.5  input -1 -1 0 0
+16.3  shot  49_dive_left
+17    pose  -600 1500 7500 0 300
+17    input 0.6 1 0 1
+18.8  shot  50_burner_climb_turn
+
+# The same with the orthographic camera
+19.5  camera
+19.5  pose  -600 900 7000 0 190
+19.5  input 0 -1 0 0
+21.3  shot  51_orthographic_dive
+22    pose  -600 900 7000 0 190
+22    input 1 0 0 0
+24    shot  52_orthographic_turn
+24.5  camera
+
+# Restart out of a supersonic turn: level, wings spread, no old trails
+25    pose  -600 900 7000 0 470
+25    input 1 0 0 1
+27    input 0 0 0 0
+27    restart
+27.05 shot  53_restarted
+27.2  state restarted
+
+# Crash and restart several times: the number of entities must come back
+28    pose  -600 60 7000 0 300
+28    input 0 -1 0 0
+30    restart
+30.2  state after_crash_1
+31    pose  -600 60 7000 0 300
+33    restart
+33.2  state after_crash_2
+34    pose  -600 60 7000 0 300
+36    restart
+36.2  state after_crash_3
+36.3  input 0 0 0 0
+40    state later
+40.5  quit

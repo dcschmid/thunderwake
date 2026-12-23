@@ -132,6 +132,7 @@ fn run_script(
     mut aircraft: Single<&mut FlightState>,
     mode: Res<camera::CameraMode>,
     state: Res<State<GameState>>,
+    entities: Query<()>,
     mut next: ResMut<NextState<GameState>>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -186,16 +187,17 @@ fn run_script(
             }
             // state LABEL: print where the aircraft is
             "state" => println!(
-                "[{at:6.2}] {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?}",
+                "[{at:6.2}] {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {}",
                 words.get(1).map_or("", String::as_str),
                 aircraft.position,
                 aircraft.heading.to_degrees(),
                 aircraft.speed,
-                aircraft.bank.to_degrees(),
+                aircraft.bank(&tuning.flight).to_degrees(),
                 aircraft.throttle,
                 aircraft.afterburner,
                 *mode,
-                state.get()
+                state.get(),
+                entities.iter().count()
             ),
             // stats LABEL: print and reset frame times
             "stats" => {

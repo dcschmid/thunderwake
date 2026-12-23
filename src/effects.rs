@@ -54,7 +54,7 @@ pub enum Vapour {
     Cone,
 }
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct EffectAssets {
     puffs: Handle<Mesh>,
     debris: Handle<Mesh>,
@@ -354,6 +354,11 @@ fn flame_mesh(radius: f32, hot: Vec3, cool: Vec3, diamonds: f32) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
+/// 0 = spread, 1 = swept. The real aircraft follows the Mach number; here 180 to 330 m/s.
+fn wing_sweep(speed: f32) -> f32 {
+    ((speed - 180.0) / 150.0).clamp(0.0, 1.0)
+}
+
 /// Swing wings, stabilators, afterburner, vapour and blinking lights.
 pub fn animate_aircraft(
     time: Res<Time>,
@@ -374,9 +379,7 @@ pub fn animate_aircraft(
     let clock = time.elapsed_secs();
     let ease = |rate: f32| 1.0 - (-rate * dt).exp();
 
-    // The real aircraft sweeps its wings with Mach number; here between 180 and 330 m/s.
-    let sweep = ((aircraft.speed - 180.0) / 150.0).clamp(0.0, 1.0);
-    effects.sweep += (sweep - effects.sweep) * ease(2.2);
+    effects.sweep += (wing_sweep(aircraft.speed) - effects.sweep) * ease(2.2);
     for (wing, mut transform) in &mut parts.p0() {
         transform.rotation = Quat::from_rotation_y(wing.0 * WING_TRAVEL * (1.0 - effects.sweep));
     }
@@ -866,13 +869,66 @@ pub fn reset(
     mut commands: Commands,
     blasts: Query<Entity, With<Blast>>,
     mut trails: Query<&mut Trail>,
-    mut aircraft: Single<&mut Visibility, With<FlightState>>,
+    mut effects: ResMut<EffectAssets>,
+    aircraft: Single<(&FlightState, &mut Visibility)>,
 ) {
+    let (state, mut visibility) = aircraft.into_inner();
+    // Wings and vapour belong to the new flight at once instead of easing over from the old one.
+    effects.sweep = wing_sweep(state.speed);
+    effects.was_supersonic = state.speed > SPEED_OF_SOUND;
+    effects.boom = 0.0;
     for blast in &blasts {
         commands.entity(blast).despawn();
     }
     for mut trail in &mut trails {
         trail.points.clear();
     }
-    **aircraft = Visibility::Inherited;
+    *visibility = Visibility::Inherited;
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+
+    #[test]
+    fn restart_leaves_nothing_of_the_old_flight_on_the_model() {
+        let mut world = World::new();
+        world.insert_resource(EffectAssets {
+            sweep: 1.0,
+            boom: 0.8,
+            was_supersonic: true,
+            ..default()
+        });
+        let start = FlightState::start(&Tuning::default().flight);
+        let sweep = wing_sweep(start.speed);
+        let jet = world.spawn((start, Visibility::Hidden)).id();
+        let point = TrailPoint {
+            position: Vec3::ONE,
+            strength: 1.0,
+            age: 0.5,
+        };
+        let trail = Trail {
+            kind: TrailKind::Engine(1.0),
+            points: [point].into(),
+        };
+        let trail = world.spawn(trail).id();
+        world.spawn(Blast {
+            age: 0.0,
+            life: 9.0,
+            velocity: Vec3::ZERO,
+            gravity: 0.0,
+            scale: (1.0, 1.0),
+            puff: None,
+        });
+        world.run_system_once(reset).unwrap();
+
+        let effects = world.resource::<EffectAssets>();
+        assert!(sweep < 0.2 && effects.sweep == sweep);
+        assert!(effects.boom == 0.0 && !effects.was_supersonic);
+        assert_eq!(world.get::<Visibility>(jet), Some(&Visibility::Inherited));
+        assert!(world.get::<Trail>(trail).unwrap().points.is_empty());
+        assert_eq!(world.query::<&Blast>().iter(&world).count(), 0);
+    }
 }
