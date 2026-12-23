@@ -59,32 +59,16 @@ The game finds parts by node name (`rig_model` in `src/effects.rs`), so names ar
 `_l` is the left side seen by the pilot (-X). Anchors are empties. All values are read from the exported
 files. The F-16 has no wing nodes and no sweep.
 
-**Rudders and flaperons have a rest rotation**, because their hinge lines are not parallel to an axis. The game
-must multiply: rest rotation, then `rotation_y(angle)` for rudders or `rotation_x(angle)` for flaperons. Setting the
-rotation directly would tilt them. All other parts rest without rotation.
-
-Positive angles move the rear edge of stabilators and flaperons **down** and the rear edge of rudders to the **right**,
-on both sides of the jet. So equal signs pitch, opposite signs roll.
+**Rudders and flaperons have a rest rotation**, because their hinge lines are not parallel to an axis. Setting their
+rotation directly would tilt them.
 
 ## Default pose and movement
 
 The file stores the default pose: wings at 20 degrees, all surfaces neutral, gear closed. This is
 different from the current file, which stores the wings at 68 degrees.
 
-| Part | Movement | Axis (local) | Range |
-|---|---|---|---|
-| Wings | `rotation_y(-side * 48 deg * sweep)`, `sweep` 0..1, `side` = +1 right, -1 left | vertical | 20 to 68 degrees |
-| Stabilators | pitch together, roll against each other | lateral | ±0.4 rad with spread wings |
-| Rudders | yaw | hinge line | ±0.35 rad |
-| Flaperons | roll | hinge line | ±0.35 rad |
-
-- Movement is computed in Bevy, as today. The GLB contains **no** animation clips and no root motion. A
-  preview action in the `.blend` is fine but is not exported.
-- F-14 wing and stabilator never touch between 20 and 68 degrees and ±0.4 rad. The smallest distance is
-  0.04 m at full sweep and -0.4 rad, which is too close. At ±0.2 rad it is 0.33 m. **Limit the stabilators to
-  ±0.2 rad at full sweep** in 03.4.
-- F-16 surfaces need no extra limit. Flaperon and stabilator stay at least 1.24 m apart. At full deflection the hinge
-  edges enter the airframe by 4 mm at most, which cannot be seen.
+Axes, angles, directions, limits and reset are in [animation-contract.md](animation-contract.md). The game moves the parts; the GLB
+contains **no** animation clips and no root motion.
 
 ## Budget
 
@@ -114,14 +98,16 @@ One script per aircraft builds everything: mesh, UVs, textures, `.blend` and GLB
     blender -b --factory-startup -P tools/build_f16.py
 
 `tools/aircraft_kit.py` holds what both share: mesh and wing helpers, UV packing, paint, baked shadows, export. The scripts
-hold only shapes and paint of their aircraft. After a change in the kit, build and check **both**.
+hold only shapes and paint of their aircraft. After a change in the kit, build **both** and run
+`tools/check_aircraft.py` on both, see the [animation contract](animation-contract.md).
 
 **The scripts overwrite the files in `art/aircraft/<id>/`.** Change shapes and paint in the script, or edit the `.blend`
 by hand and do not run the script again.
 
 ## Export
 
-Blender 5.3, glTF binary, +Y up, modifiers applied, no animations, no cameras or lights. Names, parents,
+Blender 5.3, glTF binary, +Y up, modifiers applied, no animations, no cameras or lights. When exporting by hand, switch
+animations **off**, because the `.blend` contains a preview clip. Names, parents,
 hinge origins, empties and axes were checked in an export and re-import test. Loading a new file in
 the game has not been tested; that is part of 03.5.
 

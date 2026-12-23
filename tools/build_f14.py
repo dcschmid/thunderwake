@@ -182,7 +182,8 @@ def nacelle(part):
     part.grid(rings, chart("nacelle"), unrolled(rings, xs), loop=True, flip=True)
     end = [rings[-1], nacelle_ring(17.4, shrink=0.05)]                          # closes the gap around the nozzle
     part.grid(end, chart("nozzle"), [[(17.26 + 0.05 * i, q[1]) for q in unrolled([r], [0])[0]] for i, r in enumerate(end)], loop=True, flip=True)
-    inner = [(8.6, 0.0, 0.0), (8.6, 0.022, -0.01), (8.6, 0.04, 0.03), (8.9, 0.06, 0.05), (9.6, 0.1, 0.1), (10.5, 0.16, 0.1), (11.6, 0.2, 0.1)]
+    # (position, distance to the outer skin, push backwards); behind the lip the roof stays 3 cm below the underside of the deck
+    inner = [(8.6, 0.0, 0.0), (8.6, 0.022, -0.01), (8.6, 0.05, 0.03), (8.9, 0.085, 0.05), (9.6, 0.145, 0.1), (10.5, 0.24, 0.1), (11.6, 0.3, 0.1)]
     duct = [nacelle_ring(x, shrink=s, push=p) for x, s, p in inner]
     part.grid(duct, chart("duct"), unrolled(duct, inner), loop=True)
     part.fan(duct[-1], chart("duct"), [(11.7 + p.x * 0.2, p.z * 0.2) for p in duct[-1]], flip=True)

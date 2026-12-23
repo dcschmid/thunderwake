@@ -616,6 +616,52 @@ def share_textures(path):
         f.write(data[:8] + struct.pack("<II", 20 + len(head) + len(rest), len(head)) + data[16:20] + head + rest)
 
 
+# --------------------------------------------------------------------------------------- movement
+
+def angle(node, sweep=0, pitch=0, roll=0, yaw=0):
+    """Angle of a moving part about its hinge, in radians: the formulas of docs/aircraft/animation-contract.md.
+
+    sweep 0..1; pitch (nose up), roll (to the right) and yaw (to the right) -1..1.
+    """
+    side = -1 if node.endswith("_l") else 1
+    return {"wing": -side * math.radians(48) * sweep,
+            "stab": -(0.25 * pitch + side * 0.15 * roll) * (1 - 0.5 * sweep),
+            "flaperon": -side * 0.35 * roll,
+            "rudder": 0.35 * yaw}[node.split("_")[0]]
+
+
+def turn(node, **pose):
+    """The same as a matrix. It always follows the rest pose: rest @ turn(...)."""
+    return Matrix.Rotation(angle(node, **pose), 4, "X" if node.startswith(("stab", "flaperon")) else "Z")
+
+
+def preview(name, parts):
+    """Clip for looking at the movement in Blender: one action, rotations of the moving parts only. The GLB does not contain it."""
+    steps = [{}, dict(pitch=1), dict(pitch=-1), dict(roll=1), dict(roll=-1), dict(yaw=1), dict(yaw=-1), {}]
+    if any(o.name.startswith("wing") for o in parts):
+        steps[1:1] = [dict(sweep=1), dict(sweep=1, pitch=1), dict(sweep=1, pitch=-1), {}]
+    scene = bpy.context.scene
+    scene.render.fps = 24
+    action = bpy.data.actions.new(f"{name}_preview")
+    for o in parts:
+        o.rotation_mode = "QUATERNION"
+        o.animation_data_create().action = action
+        o.animation_data.action_slot = action.slots.new("OBJECT", o.name)
+    rest = {o: o.rotation_quaternion.copy() for o in parts}
+    frame, before = 1, steps[0]
+    for step in steps:
+        if step != before:
+            frame += 36 if step.get("sweep") != before.get("sweep") else 16
+        scene.timeline_markers.new(" ".join(f"{k} {v:+d}" for k, v in step.items()) or "neutral", frame=frame)
+        for f in (frame, frame + 10):                                             # reach the pose and hold it
+            for o in parts:
+                o.rotation_quaternion = rest[o] @ turn(o.name, **step).to_quaternion()
+                o.keyframe_insert("rotation_quaternion", frame=f)
+        frame, before = frame + 10, step
+    scene.frame_start, scene.frame_end = 1, frame
+    scene.frame_set(1)
+
+
 def export(path):
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True, export_apply=True, export_animations=False,
@@ -642,8 +688,9 @@ def run(name, origin_x, build, paint, density, unique):
         texture(name, body, parts, paint, density, unique)
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, f"{name}.blend"), compress=True)
         bpy.ops.file.make_paths_relative()
-        bpy.ops.wm.save_mainfile(compress=True)
         export(os.path.join(OUT, f"{name}.glb"))
+        preview(name, parts)
+        bpy.ops.wm.save_mainfile(compress=True)
     total = 0
     for o in (body, *parts):
         o.data.calc_loop_triangles()

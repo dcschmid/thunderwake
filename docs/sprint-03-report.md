@@ -2,7 +2,8 @@
 
 Status: **03.1 done** (baseline, art direction, design lock), accepted by Daniel on 2026-12-23.
 **03.2 done** (F-14 model), accepted by Daniel on 2026-12-23.
-**03.3 done** (F-16 model), accepted by Daniel on 2026-12-23. 03.4 not started.
+**03.3 done** (F-16 model), accepted by Daniel on 2026-12-23.
+**03.4 done** (moving parts), accepted by Daniel on 2026-12-23. 03.5 not started.
 
 ## 03.1 Repository, aircraft art direction and design lock
 
@@ -253,3 +254,83 @@ Own estimate from the renders, not an approval. Open criteria are not converted 
    tips still separate the jets, but the F-16 has less contrast against a bright sky. Check in 03.5.
 3. Rudder and flaperons need their rest rotation in the game code, see the contract.
 4. Leading-edge flaps and air brakes do not move.
+
+## 03.4 Moving parts
+
+Start: `main` at `a52719e`, working tree clean. No game code, tuning value or shipped asset was changed.
+
+![All poses](aircraft/animation-poses.jpg)
+
+Film of both preview clips, 22 seconds: [aircraft/animation-preview.mp4](aircraft/animation-preview.mp4).
+
+### Result
+
+| File | Content |
+|---|---|
+| [aircraft/animation-contract.md](aircraft/animation-contract.md) | Parts, axes, formulas, limits, neutral pose, reset |
+| `tools/check_aircraft.py` | Repeatable check of an exported aircraft against the contract |
+| `tools/aircraft_kit.py` | Movement formulas and the preview clip |
+| `art/aircraft/f14/f14.blend`, `art/aircraft/f16/f16.blend` | Now with preview clip `f14_preview`, `f16_preview` |
+| `art/aircraft/f14/f14.glb` and textures | Intake fix, see below. `f16.glb` is unchanged |
+
+### Decisions
+
+- **The game moves all parts, the GLB has no clips.** The game already works this way, and there is only one place that
+  controls each part.
+- **F-14 stabilators move half as far with swept wings.** This replaces the fixed limit from 03.2.
+
+### Model fault found and fixed
+
+Inside the F-14 intakes the roof and the underside of the fuselage crossed each other almost in parallel over nearly a metre. Light
+splinters showed in the dark intake when seen from the front and below. The ray test of 03.2 was too coarse to hit it, so its
+"0 overlapping faces" was wrong at this spot. The inner intake walls were moved inwards by up to 8 cm (10 cm at the hidden
+end). Nodes and moving parts are identical to before, and no point outside the intakes has moved.
+The contact sheet was not rendered again, because the change cannot be seen in it.
+
+### Checks
+
+Command: `blender -b --factory-startup -P tools/check_aircraft.py -- <file>`, both files end with exit code 0.
+
+| Check | F-14 | F-16 |
+|---|---|---|
+| Node names, parents, no scaling, no clips in the GLB | PASS | PASS |
+| Same rest pose in `.blend` and GLB | PASS | PASS |
+| Preview clip: only rotations of moving parts, contract poses, no jumps, neutral at both ends | PASS | PASS |
+| Left side is the mirror image of the right side | PASS | PASS |
+| Directions for pitch, roll and yaw | PASS | PASS |
+| Sweep | PASS, span 19.54 / 16.08 / 11.35 m | no sweep, no wing nodes |
+| Stabilator against wing or flaperon, all combined end poses | PASS, at least 0.33 m | PASS, at least 1.24 m |
+| Deflected parts enter the airframe deeper than in neutral | PASS, 0 mm | PASS, at most 6 mm |
+| Holes and overlapping faces, 751,400 rays per pose | PASS, 0 in 7 poses | PASS, 0 in 3 poses |
+
+| Other check | Result |
+|---|---|
+| Finer ray test, 5.3 million rays per pose, both jets neutral and F-14 swept | PASS, 0 holes, 0 overlaps |
+| Check script notices built-in faults (wrong roll direction, missing limit, wrong axis, missing faces) | PASS, 4 of 4 |
+| Both `.blend` files copied to another folder and opened, textures found | PASS |
+| `cargo fmt --check`, `cargo test --locked` | PASS, 74 passed, 1 ignored |
+| Movement in the game, smoothing, reset, interrupted movement | NOT RUN, part of 03.5 |
+
+Calculated movement in the chase view at 1920x1080, from one end to the other:
+
+| | Sweep | Stabilator, pitch | Stabilator, roll | Rudder | Flaperon |
+|---|---|---|---|---|---|
+| F-14 | 96 px | 25 px | 15 px | 16 px | - |
+| F-16 | - | 13 px | 8 px | 11 px | 12 px |
+
+### Acceptance of 03.4
+
+| Point | Result |
+|---|---|
+| Stable, checkable hierarchy in both GLBs and sources | PASS |
+| F-14 with symmetric visible sweep, F-16 without, surfaces as in the contract | PASS |
+| Evidence for neutral and end poses, no visible intersections or scaling | PASS in Blender |
+| Re-import confirmed, names match the contract | PASS |
+| Parts that are not animated are listed | PASS, see contract |
+
+The rating "Functional movement" stays NOT RUN until the parts move in the game.
+
+### Known limits
+
+1. The movement of the F-16 is small in the chase view, because the jet is small. Judge it in 03.5; the factors can be tuned.
+2. `v0.0.2` tilts the stabilators the wrong way when rolling. Not changed here, because game code belongs to 03.5.
