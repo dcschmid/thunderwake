@@ -14,6 +14,9 @@ pub struct Tuning {
     pub input: InputTuning,
     pub camera: CameraTuning,
     pub graphics: GraphicsTuning,
+    /// Why the file could not be used the last time it was read.
+    #[serde(skip)]
+    pub problem: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -124,7 +127,10 @@ impl Tuning {
             .and_then(|text| Self::parse(&text));
         match parsed {
             Ok(tuning) => *self = tuning,
-            Err(error) => warn!("{}: {error} - keeping the values in use", path.display()),
+            Err(error) => {
+                warn!("{}: {error} - keeping the values in use", path.display());
+                self.problem = Some(error);
+            }
         }
     }
 

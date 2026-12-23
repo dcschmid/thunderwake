@@ -62,7 +62,9 @@ On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one.
 The throttle stays where you leave it. The afterburner burns while you hold it, and braking puts it
 out. Each press of Space flies one loop or roll. A loop ends at the altitude where it began, a roll
 does not change the flight path. Close to the maximum altitude there is no room for a loop. C
-switches between the view from behind and an overview from above. Flying into the ground, the sea,
+switches between the view from behind and an overview from above, and a restart keeps the chosen
+view. Keys and sticks still held during a restart do nothing until you release them. The game pauses
+when its window loses the focus. Flying into the ground, the sea,
 the carrier, the lighthouse or the airfield tower and hangars destroys the aircraft. At the edge of
 the map the autopilot turns you back.
 
@@ -71,7 +73,7 @@ the map the autopilot turns you back.
 All flight, gamepad, camera and graphics values are in `assets/config/tuning.ron`, with comments.
 Edit the file while the game runs and press R to apply everything except the `graphics` section,
 which is read at start-up. If the file contains an impossible value, the game keeps the values in use
-and names the reason in the terminal. For slower GPUs, set `antialiasing: 1` first.
+and names the reason on the screen and in the terminal. For slower GPUs, set `antialiasing: 1` first.
 
 ## Assets and licences
 
@@ -106,10 +108,11 @@ earlier, steeper camera):
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 62 passed |
+| `cargo test` | 74 passed |
 | Keyboard: every control in the running game | 12 of 12 passed |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |
+| 24 restarts from turns, crashes, pauses and the map edge | same start and same number of entities each time |
 | Fullscreen with VSync under Wayland (hidden KWin session) | steady 60 FPS |
 | One minute of random input, camera switches and restarts | no errors, longest frame 16 ms, memory steady at about 850 MiB |
 | NVIDIA RTX 5070 Laptop | runs, frame rate not measured |

@@ -1,0 +1,143 @@
+# Sprint 02 comparison flight: 24 restarts from every situation (about 40 s).
+# See docs/sprint-02-report.md. All "restarted" lines must show the start values and the same number
+# of entities.
+#   cargo run --release -- --size 1280x720 --script tools/baseline_resets.txt --out screenshots/baseline
+# Commands are explained in tools/tour.txt.
+
+0     input 0 0 0 0
+0.4   restart
+0.4   state first
+
+# Round 1: full turn and climb, crash, pause, map edge
+0.5   input 1 1 1 1
+1.9   input 0 0 0 0
+1.9   restart
+2.1   state restarted_1
+2.2   pose  -600 70 7500 0 285
+2.2   input 0 -1 0 1
+3.2   state crashed
+3.4   input 0 0 0 0
+3.4   restart
+3.6   state restarted_2
+3.7   input -1 0 0 1
+4.4   pause
+4.6   camera
+4.8   input 0 0 0 0
+4.8   restart
+5.0   state restarted_3
+5.1   pose  0 600 11300 180 285
+6.0   state edge
+6.1   restart
+6.3   state restarted_4
+
+# Round 2: full turn and climb, crash, pause, map edge
+6.5   input 1 1 1 1
+7.9   input 0 0 0 0
+7.9   restart
+8.1   state restarted_5
+8.2   pose  -600 70 7500 0 285
+8.2   input 0 -1 0 1
+9.2   state crashed
+9.4   input 0 0 0 0
+9.4   restart
+9.6   state restarted_6
+9.7   input -1 0 0 1
+10.4  pause
+10.6  camera
+10.8  input 0 0 0 0
+10.8  restart
+11.0  state restarted_7
+11.1  pose  0 600 11300 180 285
+12.0  state edge
+12.1  restart
+12.3  state restarted_8
+
+# Round 3: full turn and climb, crash, pause, map edge
+12.5  input 1 1 1 1
+13.9  input 0 0 0 0
+13.9  restart
+14.1  state restarted_9
+14.2  pose  -600 70 7500 0 285
+14.2  input 0 -1 0 1
+15.2  state crashed
+15.4  input 0 0 0 0
+15.4  restart
+15.6  state restarted_10
+15.7  input -1 0 0 1
+16.4  pause
+16.6  camera
+16.8  input 0 0 0 0
+16.8  restart
+17.0  state restarted_11
+17.1  pose  0 600 11300 180 285
+18.0  state edge
+18.1  restart
+18.3  state restarted_12
+
+# Round 4: full turn and climb, crash, pause, map edge
+18.5  input 1 1 1 1
+19.9  input 0 0 0 0
+19.9  restart
+20.1  state restarted_13
+20.2  pose  -600 70 7500 0 285
+20.2  input 0 -1 0 1
+21.2  state crashed
+21.4  input 0 0 0 0
+21.4  restart
+21.6  state restarted_14
+21.7  input -1 0 0 1
+22.4  pause
+22.6  camera
+22.8  input 0 0 0 0
+22.8  restart
+23.0  state restarted_15
+23.1  pose  0 600 11300 180 285
+24.0  state edge
+24.1  restart
+24.3  state restarted_16
+
+# Round 5: full turn and climb, crash, pause, map edge
+24.5  input 1 1 1 1
+25.9  input 0 0 0 0
+25.9  restart
+26.1  state restarted_17
+26.2  pose  -600 70 7500 0 285
+26.2  input 0 -1 0 1
+27.2  state crashed
+27.4  input 0 0 0 0
+27.4  restart
+27.6  state restarted_18
+27.7  input -1 0 0 1
+28.4  pause
+28.6  camera
+28.8  input 0 0 0 0
+28.8  restart
+29.0  state restarted_19
+29.1  pose  0 600 11300 180 285
+30.0  state edge
+30.1  restart
+30.3  state restarted_20
+
+# Round 6: full turn and climb, crash, pause, map edge
+30.5  input 1 1 1 1
+31.9  input 0 0 0 0
+31.9  restart
+32.1  state restarted_21
+32.2  pose  -600 70 7500 0 285
+32.2  input 0 -1 0 1
+33.2  state crashed
+33.4  input 0 0 0 0
+33.4  restart
+33.6  state restarted_22
+33.7  input -1 0 0 1
+34.4  pause
+34.6  camera
+34.8  input 0 0 0 0
+34.8  restart
+35.0  state restarted_23
+35.1  pose  0 600 11300 180 285
+36.0  state edge
+36.1  restart
+36.3  state restarted_24
+
+36.8  quit

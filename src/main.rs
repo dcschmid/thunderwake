@@ -11,13 +11,16 @@ mod input;
 mod landmarks;
 mod loading;
 mod terrain;
+#[cfg(test)]
+mod tests;
 mod textures;
 
 use bevy::{
     asset::AssetEventSystems,
     diagnostic::FrameTimeDiagnosticsPlugin,
     prelude::*,
-    window::{PresentMode, WindowMode},
+    state::state::StateTransition,
+    window::{PresentMode, WindowFocused, WindowMode},
 };
 
 use config::Tuning;
@@ -96,7 +99,6 @@ fn main() {
     .add_systems(
         Update,
         (
-            game_flow,
             camera::toggle_mode.run_if(not(in_state(GameState::Loading))),
             landmarks::sail,
             flight::show,
@@ -107,9 +109,11 @@ fn main() {
             effects::update_trails,
             effects::update_streaks,
             effects::update_explosions,
+            hud::fit_window,
             hud::update,
         )
-            .chain(),
+            .chain()
+            .after(change_state),
     )
     .add_systems(
         PostUpdate,
@@ -126,6 +130,9 @@ fn main() {
 /// Pausing stops virtual time, and with it the simulation ticks.
 fn states(app: &mut App) {
     app.init_state::<GameState>()
+        .init_resource::<input::Carried>()
+        .add_message::<WindowFocused>()
+        .add_systems(Update, (game_flow, change_state).chain())
         .add_systems(
             OnEnter(GameState::Paused),
             |mut time: ResMut<Time<Virtual>>| time.pause(),
@@ -136,6 +143,12 @@ fn states(app: &mut App) {
         );
 }
 
+/// Applies a new state in the frame that asked for it, not one frame later. Everything drawn after
+/// this agrees with it, and a pause holds exactly the picture on screen.
+fn change_state(world: &mut World) {
+    world.run_schedule(StateTransition);
+}
+
 /// Pause, resume, restart and quit.
 fn game_flow(
     mut commands: Commands,
@@ -143,10 +156,13 @@ fn game_flow(
     state: Res<State<GameState>>,
     mut next: ResMut<NextState<GameState>>,
     mut tuning: ResMut<Tuning>,
+    mut carried: ResMut<input::Carried>,
     mut aircraft: Single<&mut FlightState>,
+    mut focus: MessageReader<WindowFocused>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let state = *state.get();
+    let left_window = focus.read().any(|change| !change.focused);
     if actions.quit {
         exit.write(AppExit::Success);
     }
@@ -156,20 +172,18 @@ fn game_flow(
     if state == GameState::Loading || crashing {
         return;
     }
-    if actions.pause {
-        match state {
-            GameState::Flying => next.set(GameState::Paused),
-            GameState::Paused => next.set(GameState::Flying),
-            GameState::Crashed | GameState::Loading => {}
-        }
+    if state == GameState::Flying && (actions.pause || left_window) {
+        next.set(GameState::Paused);
     }
-    if actions.confirm && state == GameState::Paused {
+    if state == GameState::Paused && (actions.pause || actions.confirm) {
+        aircraft.ignore_held_stunt();
         next.set(GameState::Flying);
     }
     let retry = state == GameState::Crashed && (actions.confirm || actions.pause);
     if actions.restart || retry {
         tuning.reload();
         **aircraft = FlightState::start(&tuning.flight);
+        carried.restart();
         commands.run_system_cached(camera::reset);
         commands.run_system_cached(effects::reset);
         next.set(GameState::Flying);

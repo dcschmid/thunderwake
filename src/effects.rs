@@ -545,9 +545,6 @@ pub fn update_trails(
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let dt = time.delta_secs();
-    if dt == 0.0 {
-        return;
-    }
     let (state, jet) = *aircraft;
     let burner = state.afterburner;
     let high = ((state.position.y - 1300.0) / 500.0).clamp(0.0, 1.0);

@@ -45,7 +45,7 @@ pub struct FlightState {
     pub leaving_area: bool,
     stunt: Option<Stunt>,
     /// Each press of the button starts one stunt. True at first, so a button still held from
-    /// before a restart starts nothing.
+    /// before a restart starts nothing. The same after a pause.
     stunt_held: bool,
     /// Radians of the loop flown so far. Added to `climb` it gives the flight path angle.
     loop_angle: f32,
@@ -296,6 +296,19 @@ impl FlightState {
             - t.turn_drag * self.turn * self.turn
     }
 
+    /// A button pressed during a pause was not meant for the flight.
+    pub fn ignore_held_stunt(&mut self) {
+        self.stunt_held = true;
+    }
+
+    /// Ends the flight where it is. The attitude stays, the camera is still looking at it.
+    fn wreck(&mut self) {
+        self.speed = 0.0;
+        self.throttle = 0.0;
+        self.afterburner = 0.0;
+        self.settle();
+    }
+
     /// Makes the current pose the last one: nothing to blend until the next tick.
     fn settle(&mut self) {
         self.previous = Pose {
@@ -422,13 +435,13 @@ fn fly(
     let on_obstacle = |p: Vec3| obstacles.iter().any(|(place, o)| o.contains(place, p));
     let contact = first_contact(from, state.position, |p| on_ground(p) || on_obstacle(p));
     if let Some(point) = contact {
-        state.position = point;
-        state.settle();
         crashed.write(Crashed {
             position: point,
             velocity: state.velocity(),
             on_water: on_ground(point) && ground(point) < 0.0,
         });
+        state.position = point;
+        state.wreck();
         next_state.set(GameState::Crashed);
     }
 }
@@ -1245,13 +1258,13 @@ mod tests {
                 .add_systems(
                     Update,
                     (
-                        crate::game_flow,
                         show,
                         |mut crashes: MessageReader<Crashed>, mut log: ResMut<Log>| {
                             log.crashes += crashes.read().count();
                         },
                     )
-                        .chain(),
+                        .chain()
+                        .after(crate::change_state),
                 );
             app.world_mut().spawn(camera::Rig::default());
             app.world_mut().spawn((
@@ -1482,8 +1495,7 @@ mod tests {
         // Released during the pause: the afterburner fades from where it was.
         game.0.insert_resource(Controls::default());
         game.press(PAUSE);
-        // The clock starts again one frame after the state changes.
-        game.frames(2, 60.0);
+        game.frame(1.0 / 60.0);
         let step = game.shown().distance(shown);
         assert!((step - state.speed / 60.0).abs() < 0.1, "jumps {step} m");
         game.frames(60, 60.0);

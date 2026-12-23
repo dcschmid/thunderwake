@@ -2,7 +2,8 @@
 //!
 //! Both resources are rebuilt from the device state every frame, so nothing survives a released
 //! key, an unplugged gamepad or a lost window focus. The values are plain targets: the only
-//! smoothing is the one in `FlightState::step`.
+//! smoothing is the one in `FlightState::step`. What is still held from before a restart does not
+//! count, see `Carried`.
 
 use bevy::prelude::*;
 
@@ -34,12 +35,47 @@ pub struct Actions {
     pub toggle_help: bool,
 }
 
+/// Controls still held from before a restart. Each stays neutral until it is let go or reversed,
+/// so the pull before a crash does not steer the next flight.
+#[derive(Resource, Default)]
+pub struct Carried {
+    /// What the devices say, before anything is held back.
+    raw: Controls,
+    held: Controls,
+}
+
+impl Carried {
+    pub fn restart(&mut self) {
+        self.held = self.raw;
+    }
+
+    fn hold_back(&mut self, now: &mut Controls) {
+        self.raw = *now;
+        let held = &mut self.held;
+        for (now, held) in [
+            (&mut now.turn, &mut held.turn),
+            (&mut now.climb, &mut held.climb),
+            (&mut now.throttle, &mut held.throttle),
+        ] {
+            if *now * *held > 0.0 {
+                *now = 0.0;
+            } else {
+                *held = 0.0;
+            }
+        }
+        held.afterburner &= now.afterburner;
+        now.afterburner &= !held.afterburner;
+        // `FlightState` already waits for a new press of the stunt button.
+    }
+}
+
 /// A pressed key always wins over the gamepad for its action, and opposite keys cancel out. Between
 /// several gamepads the larger deflection counts. Nothing is ever added up.
 pub fn read_input(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
     tuning: Res<Tuning>,
+    mut carried: ResMut<Carried>,
     mut controls: ResMut<Controls>,
     mut actions: ResMut<Actions>,
 ) {
@@ -96,6 +132,7 @@ pub fn read_input(
         a.toggle_fps |= pad.just_pressed(GamepadButton::DPadUp);
     }
 
+    carried.hold_back(&mut c);
     *controls = c;
     *actions = a;
 }
@@ -140,6 +177,7 @@ mod tests {
             let mut app = App::new();
             app.add_plugins(InputPlugin)
                 .init_resource::<Tuning>()
+                .init_resource::<Carried>()
                 .init_resource::<Controls>()
                 .init_resource::<Actions>()
                 .add_systems(PreUpdate, read_input.after(bevy::input::InputSystems));

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
+    window::WindowFocused,
 };
 
 use crate::{
@@ -133,9 +134,12 @@ fn run_script(
     mode: Res<camera::CameraMode>,
     state: Res<State<GameState>>,
     entities: Query<()>,
+    mut focus: ResMut<Messages<WindowFocused>>,
     mut next: ResMut<NextState<GameState>>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    // Scripted flights go on in the background.
+    focus.clear();
     // A hitch must not swallow the time between two commands.
     script.clock += time.delta_secs().min(0.05);
     script.frames.push(time.delta_secs() * 1000.0);

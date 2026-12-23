@@ -137,6 +137,8 @@ pub fn follow(
     let altitude_fraction = (aircraft.position.y / tuning.flight.ceiling).clamp(0.0, 1.0);
 
     let cut = !rig.settled;
+    // Time stands still in a pause, so the view cannot swing over to the other camera by itself.
+    let switched_in_pause = mode.is_changed() && dt == 0.0;
     if cut {
         *rig = Rig {
             yaw: aircraft.heading,
@@ -160,7 +162,6 @@ pub fn follow(
     if !flying {
         // Slow orbit around the crash site.
         rig.yaw = wrap_angle(rig.yaw + (0.12 - rig.yaw_rate) * dt);
-        rig.fast *= 1.0 - ease(0.8);
     }
 
     // Zoom, how far the view leads the aircraft, and how much world is visible around it.
@@ -193,9 +194,8 @@ pub fn follow(
     };
     let (sin, cos) = aircraft.heading.sin_cos();
     let ahead = Vec3::new(sin, 0.0, -cos) * lead * flying as i8 as f32;
-    if cut {
+    if cut || switched_in_pause {
         rig.offset = ahead;
-        rig.elevation = base_elevation.to_radians();
     }
     let offset_step = (ahead - rig.offset) * ease(2.2);
     rig.offset += offset_step;
@@ -210,6 +210,10 @@ pub fn follow(
     let mut elevation = base_elevation.to_radians() - aircraft.climb * climb_share;
     if *mode == CameraMode::Perspective {
         elevation = elevation.max(line_of_sight_elevation(&terrain, focus, view_yaw, distance));
+    }
+    if cut || switched_in_pause {
+        rig.elevation = elevation;
+        rig.elevation_velocity = 0.0;
     }
     let Rig {
         elevation: current,
@@ -283,7 +287,7 @@ pub fn follow(
 
     // A cut is not motion.
     if let Some(blur) = &mut blur {
-        blur.shutter_angle = if cut {
+        blur.shutter_angle = if cut || mode.is_changed() {
             0.0
         } else {
             0.06 + 0.20 * rig.fast * rig.fast

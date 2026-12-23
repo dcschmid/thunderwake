@@ -3,7 +3,9 @@
 Status: **02.1 to 02.5 done** (baseline, input, speed and turns, altitude and ground contact, drawn
 attitude), plus rolls and loops at Daniel's request.
 02.6: camera from close behind instead of the oblique bird's-eye view, at Daniel's request.
-02.7 to 02.9 not started.
+02.7 done (instruments, pause, restart), accepted by Daniel on 2026-12-23.
+02.8 (tuning, playtest, QA) skipped: Daniel decided on 2026-12-23 that it is not needed. Its own checks
+were not run; what is still open is marked NOT RUN in the sections below. 02.9 not started.
 
 Speeds and distances use the units of `assets/config/tuning.ron` (m/s, m). The HUD shows the same
 values in knots and feet: 100 m/s = 194 kt, 100 m = 328 ft. All are game values.
@@ -200,10 +202,10 @@ Compare only runs with the same profile. None of this says anything certain abou
 | 5 | The turn rate comes from the bank angle, which is also what the player sees. Bank limits cannot be tuned for looks alone. | fixed in 02.3 |
 | 6 | Orthographic view over open sea has no reference for speed and height. | eased in 02.6 by a wider view |
 | 7 | In a full dive the perspective camera sees the aircraft edge-on, as a thin line. | fixed in 02.5 |
-| 8 | Controls held during a restart act at once. After a crash the HUD keeps showing the last speed and "DES". | 02.7 |
+| 8 | Controls held during a restart act at once. After a crash the HUD keeps showing the last speed and "DES". | fixed in 02.7 |
 | 9 | Tuning values are not validated, for example a maximum speed below the minimum. | fixed in 02.4 |
 | 10 | Flying low over the end of the carrier's wake shows it as a faint dark rectangle on the water. Found in 02.3, not caused by it. Clearer to see from the top of a loop next to the carrier. | Sprint 05 |
-| 11 | A refused tuning file is only reported in the log, which is out of sight in full screen. | 02.7 |
+| 11 | A refused tuning file is only reported in the log, which is out of sight in full screen. | fixed in 02.7 |
 
 ### Checks
 
@@ -309,7 +311,7 @@ at start-up). It stays idle and has no effect under these rules.
   Known Xbox controllers are mapped correctly. Check this first with a real gamepad.
 - With a round stick gate, a full diagonal gives about 70 % turn and climb; the keyboard gives 100 %
   of both. Judge this with a real gamepad before changing it.
-- Without window focus the aircraft flies on. Pausing then would belong to 02.7.
+- Without window focus the aircraft flies on (since 02.7 the game pauses).
 - In a hidden X11 session the game did not start on the Radeon 890M ("Invalid surface"), only on the
   RTX 5070. Wayland works on the 890M. A normal X11 desktop was not tested; check before a release.
 
@@ -807,3 +809,94 @@ Only the assignment in `src/input.rs` changed; help text and README follow it.
 | `cargo test --locked` | PASS, 62 passed, 1 ignored; keys, arrows and stick direction are covered |
 | S, W and both arrows with real key events in the game | PASS, X11, hidden session, RTX 5070: S and down 135 to 347 m and 216 to 424 m, W and up go down again |
 | Physical gamepad, flying by hand with the new layout | **NOT RUN** |
+
+## 02.7 Instruments, pause, restart
+
+### Game states
+
+| From | Trigger | To |
+|---|---|---|
+| Loading | everything loaded | Flying, at the start position |
+| Flying | Esc, Start, or the window loses the focus | Paused |
+| Paused | Esc, Start, Enter, A | Flying, from the same place |
+| Flying | contact with ground, sea or obstacle | Crashed |
+| Flying, Paused, Crashed | R, X; after a crash also Enter, A, Esc, Start | Flying, at the start position |
+
+- **A new state counts at once.** Buttons are handled first in each frame, then the state changes,
+  then aircraft, camera and HUD are drawn. Before, the state followed one frame later.
+- **Pause** stops the simulation, the camera, effects and lights. The HUD, C, H and F3 keep working.
+- **Restart** has one path for all states (`game_flow`). It resets position, heading, speed, throttle,
+  climb, turn, stunts, afterburner, warnings, the drawn pose, camera, trails, vapour and explosions, and
+  reads the tuning file. It keeps the camera mode, the help and the FPS display. Carrier and clouds move
+  on.
+- **Held controls:** what is still held during a restart is ignored until it is let go, or until a stick
+  is moved to the other side. Each control is freed on its own.
+- **Resume** uses what is held at that moment. A stunt button pressed during the pause starts nothing.
+- **Gamepad unplugged:** neutral at once, the aircraft flies on straight. The game does not pause.
+
+### Errors found and fixed
+
+| Error | Effect |
+|---|---|
+| State changed one frame late | the picture slid by up to 1.6 m back or 3.3 m ahead after pausing with the afterburner at 75 to 165 FPS |
+| Same cause, restart after a crash | the camera began 34 m too far back and moved in for about a second |
+| Camera switched during a pause | overview at the flat angle of the other camera, aircraft off centre |
+| HUD after a crash | last speed, "AFTERBURNER" and "DES" remained; now 0 kt, "THR 0 %", "LVL" (weakness 8) |
+| Controls held during a restart | the dive before a crash steered the new flight (weakness 8) |
+| Refused tuning file | the reason is now shown at the bottom of the screen until the file is usable (weakness 11) |
+| Restart from a pause | old trails could stay for one frame |
+| Help and compass | overlapped in windows narrower than about 1200 |
+
+The crash now sets speed, throttle and afterburner to 0 in `FlightState` itself, so camera, dust and HUD
+need no special case.
+
+### HUD
+
+- Speed, altitude, heading, throttle and afterburner come from `Shown`, the same state that places the
+  aircraft. Knots, feet and compass degrees (000 to 359) as defined at the top of this report.
+- New: `CAMERA: PERSPECTIVE` or `CAMERA: ORTHOGRAPHIC`, and the notice about the tuning file.
+- **Window size:** unchanged between 1280x720 and 1920x1080. Smaller windows shrink the HUD, larger
+  ones enlarge it.
+- Texts are only written when they change.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| fmt, clippy with `-D warnings`, release build | PASS |
+| `cargo test --locked` | PASS, 74 passed, 1 ignored; 12 new |
+| New tests in `src/tests.rs` run from key press to camera and HUD | 11, all failed before the changes |
+| Restart from a turn, loop, pause, crash and the map edge: same first picture, HUD and state | PASS, automated |
+| 40 restarts in a row: same number of entities | PASS, automated |
+| Pause at 30 to 240 FPS: picture stands still, no jump afterwards; 40 quick pauses | PASS, automated |
+| C and Y once per press, mode survives pause, crash and restart | PASS, automated |
+| HUD against the flight state in turns, rolls, both cameras, afterburner, braking, crash | PASS, automated |
+| Gamepad held through a restart, unplugged, plugged in again | PASS, automated with simulated events |
+| New flight `tools/baseline_resets.txt`: 24 restarts in the game | PASS, start values and 1597 entities each time |
+| `tools/baseline_states.txt` | PASS |
+| Real key events: dive and Shift held through crash and restart, Space during a pause, C and Esc held | PASS, X11, hidden session, RTX 5070 |
+| Another window takes the focus | PASS, paused; two screenshots 2 s apart are identical |
+| Screenshots at 1024x768, 1280x720, 1920x1080, 2560x1440; window resized in flight to 900x600, 1500x640, 1900x1040 | PASS |
+| Broken tuning file | PASS, notice shown, old values kept |
+| Frame rate on the Radeon 890M, one run each before and after | no slowdown visible (68 to 102 before, 72 to 100 FPS after); other programs were running |
+| Daniel's verdict | accepted on 2026-12-23: "that's fine" (translated); no single points named |
+| 20 restarts by hand | **NOT RUN** |
+| Physical gamepad, Radeon 780M, Windows | **NOT RUN** |
+
+### Points for the playtest
+
+1. Crash with the stick still pulled and press R. Is it right that the keys must be pressed again?
+2. Switch to another window and back. Is the automatic pause welcome?
+3. Is the HUD large enough on your screen?
+
+### Files changed
+
+- `src/main.rs`: order of buttons, state and picture; pause without focus
+- `src/tests.rs`: new, tests of the whole flow
+- `src/input.rs`: controls held through a restart
+- `src/flight.rs`: aircraft stands still after a crash, stunt button after a pause
+- `src/camera.rs`: switch during a pause, start of a flight
+- `src/hud.rs`: camera text, notice, window size
+- `src/config.rs`, `src/effects.rs`, `src/capture.rs`: reason of a refused file, trails, scripted flights
+- `tools/baseline_resets.txt`: 24 restarts
+- `README.md`: restart, focus, notice, test results

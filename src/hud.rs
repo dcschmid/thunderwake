@@ -3,11 +3,13 @@
 use bevy::{
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
     prelude::*,
+    window::PrimaryWindow,
 };
 
 use crate::{
     GameState,
     camera::CameraMode,
+    config::Tuning,
     flight::{FEET, FlightState, KNOTS, SPEED_OF_SOUND, Shown, wrap_angle},
     input::Actions,
     terrain::Terrain,
@@ -33,6 +35,7 @@ pub enum Readout {
     Engine,
     Camera,
     Warning,
+    Notice,
     Fps,
 }
 
@@ -189,7 +192,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
             panel
                 .spawn(Node {
                     flex_direction: FlexDirection::Column,
-                    width: px(168),
+                    width: px(185),
                     ..default()
                 })
                 .with_children(|column| {
@@ -205,7 +208,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
         .spawn(corner(Node {
             right: px(34),
             bottom: px(30),
-            width: px(204),
+            width: px(240),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexEnd,
             padding: UiRect::axes(px(16), px(12)),
@@ -219,6 +222,24 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
             panel.spawn((Readout::Ground, text("", 15.0, false, FAINT)));
             panel.spawn((Readout::Camera, text("", 15.0, false, INK)));
         });
+
+    // Notice, bottom centre
+    commands
+        .spawn(corner(Node {
+            width: percent(100),
+            bottom: px(30),
+            justify_content: JustifyContent::Center,
+            ..default()
+        }))
+        .with_child((
+            Node {
+                max_width: px(620),
+                ..default()
+            },
+            Readout::Notice,
+            text("", 14.0, false, AMBER),
+            TextLayout::justify(Justify::Center),
+        ));
 
     // Controls
     commands
@@ -283,6 +304,21 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
         });
 }
 
+/// The layout fits windows from 1280x720 to 1920x1080 as it is. Smaller ones shrink it, so nothing
+/// overlaps, and larger ones enlarge it, so it stays readable.
+pub fn fit_window(window: Single<&Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale>) {
+    let wanted = ui_scale(window.width(), window.height());
+    if scale.0 != wanted {
+        scale.0 = wanted;
+    }
+}
+
+fn ui_scale(width: f32, height: f32) -> f32 {
+    let share = |w: f32, h: f32| (width / w).min(height / h);
+    // A minimised window has no size at all.
+    share(1280.0, 720.0).clamp(0.25, 1.0) * share(1920.0, 1080.0).max(1.0)
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update(
     time: Res<Time>,
@@ -290,6 +326,7 @@ pub fn update(
     state: Res<State<GameState>>,
     mode: Res<CameraMode>,
     terrain: Res<Terrain>,
+    tuning: Res<Tuning>,
     diagnostics: Res<DiagnosticsStore>,
     aircraft: Single<&Shown>,
     mut readouts: Query<(&Readout, &mut Text, &mut TextColor, &mut Visibility)>,
@@ -302,7 +339,7 @@ pub fn update(
     let heading = aircraft.heading.to_degrees().rem_euclid(360.0);
     for (mark, mut transform) in &mut marks {
         let offset = wrap_angle((mark.0 - heading).to_radians()).to_degrees() * PIXELS_PER_DEGREE;
-        transform.translation = Val2::px(offset, 0.0);
+        transform.set_if_neq(UiTransform::from_translation(Val2::px(offset, 0.0)));
     }
 
     let ground = terrain
@@ -342,12 +379,17 @@ pub fn update(
             Readout::Engine if burner => ("AFTERBURNER".into(), AMBER),
             Readout::Engine => (format!("THR {:.0} %", aircraft.throttle * 100.0), INK),
             Readout::Camera => match *mode {
-                CameraMode::Perspective => ("CAM PERSPECTIVE".into(), FAINT),
-                CameraMode::Orthographic => ("CAM ORTHOGRAPHIC".into(), FAINT),
+                CameraMode::Perspective => ("CAMERA: PERSPECTIVE".into(), FAINT),
+                CameraMode::Orthographic => ("CAMERA: ORTHOGRAPHIC".into(), FAINT),
             },
             Readout::Warning => {
                 let flying = *state.get() == GameState::Flying;
                 (if flying && blink { warning } else { "" }.into(), RED)
+            }
+            Readout::Notice => {
+                let problem = tuning.problem.as_ref();
+                let notice = problem.map(|p| format!("tuning.ron not applied: {p}"));
+                (notice.unwrap_or_default(), AMBER)
             }
             Readout::Fps => {
                 if actions.toggle_fps {
@@ -431,5 +473,26 @@ fn warning(aircraft: &FlightState, terrain: &Terrain, clearance: f32) -> &'stati
         "LEAVING AREA - TURNING BACK"
     } else {
         ""
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_keeps_its_size_in_common_windows_and_follows_others() {
+        for (width, height) in [
+            (1280.0, 720.0),
+            (1600.0, 900.0),
+            (1707.0, 1067.0),
+            (1920.0, 1080.0),
+        ] {
+            assert_eq!(ui_scale(width, height), 1.0);
+        }
+        assert_eq!(ui_scale(2560.0, 1440.0), 2560.0 / 1920.0);
+        assert_eq!(ui_scale(3440.0, 1440.0), 1440.0 / 1080.0, "ultra-wide");
+        assert_eq!(ui_scale(1024.0, 768.0), 0.8);
+        assert_eq!(ui_scale(0.0, 0.0), 0.25);
     }
 }
