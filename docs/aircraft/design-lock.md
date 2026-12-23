@@ -11,14 +11,19 @@ colours. **Not binding:** panel lines, small antennas, leftover pylons and gear 
 
 ## Base models
 
-Daniel suggested using a finished free model (2026-12-23). Both jets therefore start from the CC0 models
-by **mgg8** instead of being modelled from zero. They were chosen because:
+**Changed in 03.2:** the F-14 is our own mesh, built from outlines measured in the NASA drawing. Laid over
+that drawing, the downloaded F-14 has its whole front fuselage about 0.5 m too high, engine housings that are
+too shallow, and gloves and stabilators in the wrong place. 03.1 had only compared length and span. The
+file stays in the repository as a visual reference. Whether the F-16 model is good enough is checked in 03.3.
+
+Daniel suggested using a finished free model (2026-12-23). In 03.1 both jets were therefore meant to start
+from the CC0 models by **mgg8**. They were chosen because:
 
 - both come from one author, so the two jets share one level of detail
 - CC0 allows changes and commercial use, without a duty to credit
 - they have real dimensions, and wings, stabilators, fins, gear, tanks and markings are separate parts
 
-What stays is the shape. Paint, markings, animation parts and game budget are our own work.
+For the F-16 the shape stays. Paint, markings, animation parts and game budget are our own work.
 
 ## Look
 
@@ -39,13 +44,13 @@ Both jets are built 1:1 in metres. The real F-16 has half the span of the F-14, 
 185 px wide in the chase view (calculated; the current F-14 measures 345 px at 120 m/s). If that is too
 small in play, use one uniform scale factor on the visual child, never a changed model.
 
-| F-14 | Target | Base model | Action |
+| F-14 | Target | Downloaded model | Our model (03.2) |
 |---|---|---|---|
-| Length without probe | 18.86 m | 18.84 m | none |
-| Span, wings at 20 degrees | 19.54 m | 18.80 m | lengthen each wing by about 0.37 m |
-| Span, wings at 68 degrees | about 11.65 m | 11.52 m | follows from the longer wing |
-| Stabilator span | 9.97 m | 9.62 m | widen if it is visible, otherwise keep |
-| Fin tip above the wing-hinge water line | 2.7 to 2.9 m | 2.85 m | none |
+| Length without probe | 18.86 m | 18.84 m | 18.86 m |
+| Span, wings at 20 degrees | 19.54 m | 18.80 m | 19.54 m |
+| Span, wings at 68 degrees | about 11.65 m | 11.52 m | 11.36 m, accepted |
+| Stabilator span | 9.97 m | 9.62 m | 9.97 m |
+| Fin tip above the wing-hinge water line | 2.7 to 2.9 m | 2.85 m | 2.82 m |
 
 | F-16 | Target | Base model | Action |
 |---|---|---|---|

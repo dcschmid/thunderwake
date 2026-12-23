@@ -2,7 +2,10 @@
 
 All links opened on 2026-12-23. "Perspective" marks pictures that must not be measured.
 
-## Base models (used in the game)
+## Downloaded models
+
+The F-14 file is a visual reference only since 03.2; no part of it is in our F-14 mesh or textures. The F-16
+file is the planned base for 03.3.
 
 | | F-14 | F-16 |
 |---|---|---|
@@ -42,7 +45,7 @@ removed for the game.
 
 ## Shape references
 
-Used for measuring and checking the base models. Copies are kept only locally in
+Used for measuring and checking the models. Copies are kept only locally in
 `art/aircraft/references/`; the repository does not redistribute them.
 
 ### Drawings
@@ -60,6 +63,15 @@ Used for measuring and checking the base models. Copies are kept only locally in
 
 No true rear drawing was found for either jet. The rear view uses the mirrored front outline and photos.
 The F-14 drawing differs by 3 to 4 % between its axes; where they disagree, the table values count.
+Its front view sits about 0.16 m lower than its side view. The side view counts.
+
+## Origin of our F-14 (03.2)
+
+| Part | Origin | Rights |
+|---|---|---|
+| Mesh, UVs, textures | own work, `tools/build_f14.py`, outlines measured in NASA CR-163098 | ours |
+| Number "14" | B612 Mono Bold, `assets/fonts/` | OFL 1.1 |
+| Panel lines | simplified from the same drawing | ours |
 
 ### Photos (all perspective, for impression only)
 

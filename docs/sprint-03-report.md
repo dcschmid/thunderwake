@@ -1,6 +1,7 @@
 # Sprint 03 report: Aircraft Models & Animations
 
-Status: **03.1 done** (baseline, art direction, design lock), accepted by Daniel on 2026-12-23. 03.2 not started.
+Status: **03.1 done** (baseline, art direction, design lock), accepted by Daniel on 2026-12-23.
+**03.2 done** (F-14 model), accepted by Daniel on 2026-12-23. 03.3 not started.
 
 ## 03.1 Repository, aircraft art direction and design lock
 
@@ -86,3 +87,84 @@ during the run, and the laptop was in its power-saving profile. 03.5 needs a cle
 2. The licence of the base models is stated on Sketchfab, the files came from the author's own site.
    Download both once from Sketchfab before a public release.
 3. The F-16 is half as wide as the F-14 on screen. Whether that is too small shows in 03.5.
+
+## 03.2 F-14 master model
+
+Start: `main` at `8715fb3`, working tree clean. No game code, tuning value or shipped asset was changed.
+
+![Contact sheet](aircraft/f14-contact-sheet.jpg)
+
+### Result
+
+| File | Content |
+|---|---|
+| `tools/build_f14.py` | Builds mesh, UVs, textures, `.blend` and GLB in about 15 seconds |
+| `art/aircraft/f14/f14.blend` | Editable source: collections `airframe`, `moving_parts`, `anchors` |
+| `art/aircraft/f14/f14_basecolor.jpg`, `f14_orm.jpg`, `f14_normal.png` | Texture set, 2048 px |
+| `art/aircraft/f14/f14.glb` | Static export, 21,136 triangles, 2 materials, 1.96 MB, no animation |
+| [aircraft/f14-contact-sheet.jpg](aircraft/f14-contact-sheet.jpg) | All views, rendered from the exported GLB |
+
+### Decision: own mesh instead of the downloaded model
+
+03.1 chose a CC0 model as the base after comparing length and span only. The full outline comparison in 03.2
+showed that its front fuselage sits about 0.5 m too high and that engine housings, gloves and stabilators are
+off. Correcting that would have meant rebuilding most of it. The new mesh follows the measured drawing.
+
+### Correction rounds
+
+1. **Blockout against the drawing** (top, side, front): fuselage, engine housings, gloves, wing slot.
+2. **Textured model against drawing and photos:** rear deck lowered between the engines, tail end closed,
+   intake roof cleared, rudder axis put on the real hinge line, canopy and all tips rounded.
+3. **Measured check:** 10 of 108,054 hits went through an open ring, 2.5 cm wide, between engine housing
+   and nozzle. It could not be seen in the renders. Closed; the repeated check found none.
+
+The overlay on the NASA drawing is kept locally (`art/aircraft/references/f14-overlay-sprint-03.2.jpg`), because the
+repository does not redistribute the drawings.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| Length, span, stabilator span | 18.86 / 19.54 / 9.97 m, equal to the targets |
+| Outline over the drawing, top and side | PASS, judged by eye: about one line width, except small antennas and the wing tip, which is about 0.2 m longer because the table span counts |
+| Outline over the drawing, front | PASS with the known 0.16 m offset of the drawing |
+| `.blend` copied to another folder, opened, edit mode, textures found | PASS, relative paths |
+| GLB re-imported: names, parents, pivots, axes, scale 1, no mirroring | PASS |
+| Holes: 760,266 rays from 26 directions, wings at 20 and at 68 degrees | PASS, 0 |
+| Overlapping faces closer than 4 mm (flicker), same rays | PASS, 0 |
+| Wing against stabilator, 5 sweep angles, 13 deflections, both sides | PASS, never touch; limit needed, see contract |
+| Zero-size faces, loose points, UVs outside the texture | PASS, none |
+| `cargo fmt --check`, `cargo test --locked` | PASS |
+| Loaded in the game, frame time, Radeon 780M | NOT RUN, part of 03.5 |
+| Movement in the game | NOT RUN, part of 03.4 and 03.5 |
+
+### Provisional quality rating
+
+Own estimate from the renders, not an approval. Open criteria are not converted to 100.
+
+| Criterion | Points | Reason |
+|---|---|---|
+| Silhouette and proportions | 32 of 35 | Outline matches; small sensors, probe and antennas are left out |
+| Geometry and shading | 17 of 20 | Clean and closed; simple intake interior and burner |
+| Materials | 12 of 15 | Consistent paint; little wear, left and right share the texture except the fins |
+| Functional movement | NOT RUN (15) | Pivots, neutral pose and clearance are checked, movement is not |
+| Readability in the game | NOT RUN (15) | Only a Blender picture with the game's camera values: 417 px wide at 1920x1080 |
+
+### Acceptance of 03.2
+
+| Point | Result |
+|---|---|
+| Source file exists, reopens, is editable | PASS |
+| Static GLB exported and re-imported | PASS |
+| Recognisable F-14 with our own look | PASS, accepted by Daniel on 2026-12-23 |
+| Moving parts in a stable hierarchy with pivots and neutral pose | PASS |
+| No visible holes, flicker, shading or export errors | PASS in Blender, NOT RUN in the game |
+| Portable materials, complete source list | PASS |
+
+### Known limits
+
+1. At full sweep the stabilators must be limited to ±0.2 rad.
+2. The rudders need their rest rotation in the game code, see the contract.
+3. Slats, flaps and spoilers are only painted lines.
+4. The span at 68 degrees is 11.36 m instead of about 11.65 m. The cause was not examined and the
+   difference was accepted, because the spread position matches exactly.
