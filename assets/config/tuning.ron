@@ -49,26 +49,31 @@
         full_deflection: 0.95,      // counts as fully pushed; worn sticks may not reach 1.0
     ),
     camera: (
-        yaw_response: 1.9,          // how quickly the view follows a new heading
-        max_yaw_rate: 62.0,         // degrees per second, keeps hard turns calm
-        look_ahead: 0.27,           // shifts the view forward, share of the visible height
+        yaw_response: 2.8,          // how quickly the view follows a new heading
+        max_yaw_rate: 80.0,         // degrees per second, keeps hard turns calm
         side_angle: 0.0,            // view turned away from the flight path, degrees
         shake: 1.0,
         turn_roll: 3.0,             // subtle horizon tilt in turns, degrees
 
+        // Close behind the aircraft, horizon in the picture.
         perspective: (
-            elevation: 28.0,        // view angle below horizontal
-            distance: 128.0,
-            distance_fast: 62.0,    // added at afterburner speed
-            distance_high: 60.0,    // added at the ceiling
-            fov: 52.0,
-            fov_fast: 11.0,         // added at afterburner speed
+            elevation: 12.0,        // view angle below horizontal
+            climb_share: 0.4,       // how much the view follows climb and dive, 0 to 1
+            look_ahead: 34.0,       // the view aims at a point this far ahead of the aircraft
+            distance: 46.0,         // behind the aircraft
+            distance_fast: 4.0,     // added at afterburner speed
+            distance_high: 6.0,     // added at the ceiling
+            fov: 60.0,
+            fov_fast: 10.0,         // added at afterburner speed
         ),
+        // Overview from above.
         orthographic: (
             elevation: 46.0,
-            height: 140.0,          // metres of world visible vertically
-            height_fast: 70.0,
-            height_high: 90.0,
+            climb_share: 0.22,
+            look_ahead: 0.27,       // shifts the view forward, share of the visible height
+            height: 220.0,          // metres of world visible vertically
+            height_fast: 110.0,     // added at afterburner speed
+            height_high: 90.0,      // added at the ceiling
         ),
     ),
     graphics: (                     // read at start-up only

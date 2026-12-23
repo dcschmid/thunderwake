@@ -62,7 +62,6 @@ pub struct InputTuning {
 pub struct CameraTuning {
     pub yaw_response: f32,
     pub max_yaw_rate: f32,
-    pub look_ahead: f32,
     pub shake: f32,
     pub side_angle: f32,
     pub turn_roll: f32,
@@ -74,6 +73,8 @@ pub struct CameraTuning {
 #[serde(deny_unknown_fields)]
 pub struct PerspectiveTuning {
     pub elevation: f32,
+    pub climb_share: f32,
+    pub look_ahead: f32,
     pub distance: f32,
     pub distance_fast: f32,
     pub distance_high: f32,
@@ -85,6 +86,8 @@ pub struct PerspectiveTuning {
 #[serde(deny_unknown_fields)]
 pub struct OrthographicTuning {
     pub elevation: f32,
+    pub climb_share: f32,
+    pub look_ahead: f32,
     pub height: f32,
     pub height_fast: f32,
     pub height_high: f32,

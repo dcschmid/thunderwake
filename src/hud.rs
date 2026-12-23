@@ -235,7 +235,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
         ))
         .with_child(text(
             "A D    turn          left stick\n\
-             W S    climb / dive  left stick\n\
+             S W    climb / dive  stick back/fwd\n\
              E Q    faster / slower   RT LT\n\
              SHIFT  afterburner       RB\n\
              SPACE  loop              LB\n\

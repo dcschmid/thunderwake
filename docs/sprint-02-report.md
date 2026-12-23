@@ -1,7 +1,9 @@
 # Sprint 02 report: Arcade Flight Physics & Dynamic Camera
 
 Status: **02.1 to 02.5 done** (baseline, input, speed and turns, altitude and ground contact, drawn
-attitude), plus rolls and loops at Daniel's request. 02.6 to 02.9 not started.
+attitude), plus rolls and loops at Daniel's request.
+02.6: camera from close behind instead of the oblique bird's-eye view, at Daniel's request.
+02.7 to 02.9 not started.
 
 Speeds and distances use the units of `assets/config/tuning.ron` (m/s, m). The HUD shows the same
 values in knots and feet: 100 m/s = 194 kt, 100 m = 328 ft. All are game values.
@@ -192,11 +194,11 @@ Compare only runs with the same profile. None of this says anything certain abou
 | # | Observation | Package |
 |---|---|---|
 | 1 | Flight runs in `Update` with sub-steps that depend on the frame time. Results are close at all tested rates, but not identical. Hitches above 0.1 s slow the game down. 02.3 expects an existing `FixedUpdate` path. Moving there makes render interpolation necessary (02.5). | fixed in 02.3 |
-| 2 | The camera turns with the heading, tilts the horizon by up to 3 deg, and zooms with distance and FOV together. v1.1 asks for a fixed world orientation, no roll and one zoom mechanism. **Needs Daniel's decision**: it changes the look of the game, and the README notes positive feedback on the current feel. | 02.6 |
+| 2 | The camera turns with the heading, tilts the horizon by up to 3 deg, and zooms with distance and FOV together. v1.1 asks for a fixed world orientation, no roll and one zoom mechanism. **Needs Daniel's decision**: it changes the look of the game, and the README notes positive feedback on the current feel. | decided on 2026-12-23, see 02.6 |
 | 3 | Gamepad restart is on Select instead of X; LB also fires the afterburner. | fixed in 02.2 |
 | 4 | A held turn at minimum speed drops to 86 m/s, below `min_speed` (105). | fixed in 02.3 |
 | 5 | The turn rate comes from the bank angle, which is also what the player sees. Bank limits cannot be tuned for looks alone. | fixed in 02.3 |
-| 6 | Orthographic view over open sea has no reference for speed and height. | 02.6 |
+| 6 | Orthographic view over open sea has no reference for speed and height. | eased in 02.6 by a wider view |
 | 7 | In a full dive the perspective camera sees the aircraft edge-on, as a thin line. | fixed in 02.5 |
 | 8 | Controls held during a restart act at once. After a crash the HUD keeps showing the last speed and "DES". | 02.7 |
 | 9 | Tuning values are not validated, for example a maximum speed below the minimum. | fixed in 02.4 |
@@ -236,7 +238,7 @@ Flight and camera values are unchanged; `flight_baseline` prints the same figure
 | Action | Keyboard | Gamepad | Kind |
 |---|---|---|---|
 | Turn | A / D, arrows | left stick | held |
-| Climb / descend | W / S, arrows | left stick | held |
+| Climb / descend | W / S, arrows (swapped after 02.6) | left stick | held |
 | Accelerate / brake | E / Q, Page Up / Down | RT / LT | held |
 | Afterburner | Shift | RB | held |
 | Switch camera | C | Y | once per press |
@@ -716,3 +718,92 @@ B, Select and the D-pad sides are free.
 - `src/config.rs`, `assets/config/tuning.ron`: durations
 - `src/capture.rs`, `tools/tour.txt`, `tools/baseline_stunts.txt`: scripted flights can fly stunts
 - `README.md`: controls, test count
+
+## 02.6 Camera
+
+Daniel first stopped this package, then asked on 2026-12-23 for a camera closer to the aircraft, more
+from behind than from above, like the one in the racing game. This outranks v1.2, which rules out a
+classical rear chase camera. Intended differences from v1.2, not defects:
+
+- the main view is a chase camera and turns with the aircraft, north is not kept at the top
+- the horizon tilts by up to 3 degrees in turns
+- distance and field of view both change with speed
+
+### Two views, switched with C or Y
+
+| | Perspective (default) | Orthographic |
+|---|---|---|
+| Purpose | flying, from close behind | overview from above |
+| View angle below the horizon | 12 degrees (was 28) | 46 degrees |
+| Distance or size | 46 m behind the aircraft, up to 6 m more at the ceiling and 4 m more at full speed | 220 m visible from top to bottom (was 140), up to 110 m more at full speed |
+| Field of view | 60 degrees, up to 70 at full speed | none |
+| Look-ahead | aims 34 m ahead of the aircraft | 27 % of the visible height, more with speed |
+| Climb and dive | view follows 40 % of the angle | 22 % |
+
+All values are in `tuning.ron`. The proportions come from the chase camera of the racing game, scaled to
+the size of the aircraft. The aircraft is drawn about twice as large as before.
+
+### Behaviour
+
+- **Turns:** the view follows a new heading faster (`yaw_response` 2.8 instead of 1.9, at most 80
+  instead of 62 degrees per second). The old limit was below the fastest turn rate of 70, so the
+  aircraft would have been seen from the side in long turns.
+- **Distance and look-ahead are separate.** Tied together, as before, the camera came so close at full
+  speed that it cut off the aircraft.
+- **Loop:** the aircraft rises in the picture and stays below the compass.
+- **Restart:** the first picture already has the final angle and look-ahead.
+- **Ridges** between camera and aircraft still raise the view. Only the perspective view does this.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| fmt, clippy with `-D warnings`, release build | PASS |
+| `cargo test --locked` | PASS, 62 passed, 1 ignored |
+| Aircraft stays in the picture: 105 to 470 m/s, level, turn, climb, dive, loop, roll and the reverse, for windows from 5:4 | PASS, automated, perspective view |
+| No jumps in the picture, same view after a restart | PASS, automated, at 60 FPS |
+| Three deliberate mistakes in the camera | all found by the new tests |
+| 17 scenes in the game: sea, low flight, valley, ceiling, stunts, crash, overview | PASS, screenshots at 1280x720 |
+| Picture at 30 and 120 FPS, other window sizes on screen | **NOT RUN** |
+| Flying by hand | PASS, Daniel on 2026-12-23, RTX 5070, release build: "I really like it like this" (translated). General impression, single manoeuvres not named |
+
+Frame rate at 1920x1080 on the Radeon 890M. Both runs had other programs in the background, so only
+the rough comparison counts:
+
+| Scene | Old camera | New camera |
+|---|---|---|
+| Sea and carrier | 82 | 93 |
+| Fjord | 69 | 65 |
+| Forest and airfield | 58 | 68 |
+| Town | 62 | 72 |
+| High altitude | 75 | 98 |
+| Mountains with afterburner | 57 | 71 |
+| Orthographic, already 220 m in both | 71 | 85 |
+
+For Sprint 04: from behind, enemies beside or behind the aircraft are out of sight. The overview, or a
+marker in the HUD, has to cover that.
+
+### Files changed
+
+- `src/camera.rs`: chase view, tests
+- `src/config.rs`, `assets/config/tuning.ron`: values per view
+- `README.md`: views, test count
+
+## Addition after 02.6: climb and dive swapped
+
+Requested by Daniel on 2026-12-23: as in a real aircraft, pulling the stick back climbs. This outranks
+the layout in v1.2 (W climbs, S descends).
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Climb | S or arrow down | left stick down (towards you) |
+| Dive | W or arrow up | left stick up (away from you) |
+
+Only the assignment in `src/input.rs` changed; help text and README follow it.
+
+| Check | Result |
+|---|---|
+| fmt, clippy with `-D warnings`, release build | PASS |
+| `cargo test --locked` | PASS, 62 passed, 1 ignored; keys, arrows and stick direction are covered |
+| S, W and both arrows with real key events in the game | PASS, X11, hidden session, RTX 5070: S and down 135 to 347 m and 216 to 424 m, W and up go down again |
+| Physical gamepad, flying by hand with the new layout | **NOT RUN** |

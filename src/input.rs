@@ -51,9 +51,10 @@ pub fn read_input(
             [KeyCode::KeyA, KeyCode::ArrowLeft],
             [KeyCode::KeyD, KeyCode::ArrowRight],
         ),
+        // As with a real control stick: pulling back climbs, pushing forward dives.
         climb: axis(
-            [KeyCode::KeyS, KeyCode::ArrowDown],
             [KeyCode::KeyW, KeyCode::ArrowUp],
+            [KeyCode::KeyS, KeyCode::ArrowDown],
         ),
         throttle: axis(
             [KeyCode::KeyQ, KeyCode::PageDown],
@@ -78,7 +79,7 @@ pub fn read_input(
         // Bevy reports triggers unfiltered; without the deadzone a worn one would creep the throttle.
         let trigger = |button| shape(pad.get(button).unwrap_or(0.0), &tuning.input);
         c.turn = stronger(c.turn, shape(stick.x, &tuning.input));
-        c.climb = stronger(c.climb, shape(stick.y, &tuning.input));
+        c.climb = stronger(c.climb, shape(-stick.y, &tuning.input));
         c.throttle = stronger(
             c.throttle,
             trigger(GamepadButton::RightTrigger2) - trigger(GamepadButton::LeftTrigger2),
@@ -250,8 +251,10 @@ mod tests {
         for (key, expected) in [
             (KeyCode::KeyA, turn(-1.0)),
             (KeyCode::KeyD, turn(1.0)),
-            (KeyCode::KeyW, climb(1.0)),
-            (KeyCode::KeyS, climb(-1.0)),
+            (KeyCode::KeyW, climb(-1.0)),
+            (KeyCode::KeyS, climb(1.0)),
+            (KeyCode::ArrowUp, climb(-1.0)),
+            (KeyCode::ArrowDown, climb(1.0)),
             (KeyCode::KeyQ, throttle(-1.0)),
             (KeyCode::KeyE, throttle(1.0)),
             (KeyCode::ShiftLeft, burner),
@@ -269,7 +272,7 @@ mod tests {
         let mut rig = Rig::new();
         let pad = rig.connect();
         rig.axis(pad, GamepadAxis::LeftStickX, -1.0);
-        rig.axis(pad, GamepadAxis::LeftStickY, 1.0);
+        rig.axis(pad, GamepadAxis::LeftStickY, -1.0);
         rig.button(pad, GamepadButton::RightTrigger2, 1.0);
         rig.button(pad, GamepadButton::RightTrigger, 1.0);
         let expected = Controls {

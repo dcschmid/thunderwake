@@ -1,4 +1,5 @@
-//! The 2.5D chase camera: a high, oblique view that follows heading changes calmly.
+//! The flight camera: close behind the aircraft, or an orthographic overview from above. Both follow
+//! heading changes calmly.
 
 use bevy::{
     camera::{Exposure, Hdr, ScalingMode},
@@ -45,7 +46,7 @@ pub struct Rig {
 
 /// How far a looping aircraft rises in the picture, share of the visible height. Stays below the
 /// compass.
-const LOOP_LIFT: f32 = 0.26;
+const LOOP_LIFT: f32 = 0.33;
 /// Distance of the orthographic camera; only matters for clipping and levels of detail.
 const ORTHOGRAPHIC_DISTANCE: f32 = 550.0;
 /// Bevy's atmosphere derives its view rays from the near plane, so it must not sit at the camera.
@@ -141,7 +142,6 @@ pub fn follow(
             yaw: aircraft.heading,
             fast: speed_fraction,
             high: altitude_fraction,
-            elevation: t.perspective.elevation.to_radians(),
             settled: true,
             ..default()
         };
@@ -154,7 +154,7 @@ pub fn follow(
     // Heading: proportional, rate limited, and the rate itself is smoothed.
     let limit = t.max_yaw_rate.to_radians();
     let wanted = (wrap_angle(aircraft.heading - rig.yaw) * t.yaw_response).clamp(-limit, limit);
-    rig.yaw_rate += (wanted - rig.yaw_rate) * ease(5.0);
+    rig.yaw_rate += (wanted - rig.yaw_rate) * ease(8.0);
     rig.yaw = wrap_angle(rig.yaw + rig.yaw_rate * dt);
     let flying = *state.get() != GameState::Crashed;
     if !flying {
@@ -163,31 +163,40 @@ pub fn follow(
         rig.fast *= 1.0 - ease(0.8);
     }
 
-    // How much world is visible decides zoom and how far the view may lead the aircraft.
-    let (distance, fov, visible, base_elevation) = match *mode {
+    // Zoom, how far the view leads the aircraft, and how much world is visible around it.
+    let (distance, fov, visible, lead, base_elevation, climb_share) = match *mode {
         CameraMode::Perspective => {
             let p = &t.perspective;
-            let distance = p.distance + p.distance_fast * rig.fast + p.distance_high * rig.high;
+            let behind = p.distance + p.distance_fast * rig.fast + p.distance_high * rig.high;
             let fov = (p.fov + p.fov_fast * rig.fast * rig.fast).to_radians();
             (
-                distance,
+                behind + p.look_ahead,
                 fov,
-                2.0 * distance * (fov * 0.5).tan(),
+                2.0 * behind * (fov * 0.5).tan(),
+                p.look_ahead,
                 p.elevation,
+                p.climb_share,
             )
         }
         CameraMode::Orthographic => {
             let o = &t.orthographic;
             let visible = o.height + o.height_fast * rig.fast + o.height_high * rig.high;
-            (ORTHOGRAPHIC_DISTANCE, 0.0, visible, o.elevation)
+            (
+                ORTHOGRAPHIC_DISTANCE,
+                0.0,
+                visible,
+                visible * o.look_ahead * (0.45 + 0.75 * rig.fast),
+                o.elevation,
+                o.climb_share,
+            )
         }
     };
     let (sin, cos) = aircraft.heading.sin_cos();
-    let ahead = Vec3::new(sin, 0.0, -cos)
-        * visible
-        * t.look_ahead
-        * (0.45 + 0.75 * rig.fast)
-        * flying as i8 as f32;
+    let ahead = Vec3::new(sin, 0.0, -cos) * lead * flying as i8 as f32;
+    if cut {
+        rig.offset = ahead;
+        rig.elevation = base_elevation.to_radians();
+    }
     let offset_step = (ahead - rig.offset) * ease(2.2);
     rig.offset += offset_step;
     // The camera climbs less than a looping aircraft, so the loop is seen to rise and come back.
@@ -198,7 +207,7 @@ pub fn follow(
     let view_yaw = rig.yaw + t.side_angle.to_radians();
 
     // Climbing opens the view towards the horizon, diving looks further down.
-    let mut elevation = base_elevation.to_radians() - aircraft.climb * 0.22;
+    let mut elevation = base_elevation.to_radians() - aircraft.climb * climb_share;
     if *mode == CameraMode::Perspective {
         elevation = elevation.max(line_of_sight_elevation(&terrain, focus, view_yaw, distance));
     }
@@ -296,4 +305,201 @@ fn line_of_sight_elevation(terrain: &Terrain, focus: Vec3, yaw: f32, distance: f
         })
         .fold(f32::MIN, f32::max)
         .min(1.25)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{flight::FlightState, input::Controls};
+    use bevy::ecs::system::RunSystemOnce;
+    use std::time::Duration;
+
+    const FRAME: f32 = 1.0 / 60.0;
+
+    /// An aircraft over flat ground and the camera that follows it.
+    struct Scene {
+        world: World,
+        aircraft: FlightState,
+    }
+
+    impl Scene {
+        fn new(speed: f32, altitude: f32) -> Self {
+            let tuning = Tuning::default();
+            let aircraft = FlightState::at(Vec3::Y * altitude, 0.6, speed, &tuning.flight);
+            let mut world = World::new();
+            world.insert_resource(tuning);
+            world.insert_resource(Time::<()>::default());
+            world.insert_resource(Terrain::flat(0.0));
+            world.insert_resource(CameraMode::Perspective);
+            world.insert_resource(State::new(GameState::Flying));
+            world.spawn(Shown::new(&aircraft));
+            world.spawn((
+                Rig::default(),
+                Transform::default(),
+                Projection::Perspective(default()),
+                ChromaticAberration::default(),
+            ));
+            let mut scene = Self { world, aircraft };
+            scene.look();
+            scene
+        }
+
+        fn look(&mut self) {
+            let shown = Shown::new(&self.aircraft);
+            *self
+                .world
+                .query::<&mut Shown>()
+                .single_mut(&mut self.world)
+                .unwrap() = shown;
+            self.world
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_secs_f32(FRAME));
+            self.world.run_system_once(follow).unwrap();
+        }
+
+        fn fly(&mut self, seconds: f32, input: Controls) -> Vec<Vec2> {
+            let flight = self.world.resource::<Tuning>().flight.clone();
+            (0..(seconds / FRAME) as u32)
+                .map(|_| {
+                    self.aircraft.step(input, &flight, FRAME * 0.5);
+                    self.aircraft.step(input, &flight, FRAME * 0.5);
+                    self.look();
+                    self.on_screen()
+                })
+                .collect()
+        }
+
+        /// The aircraft in the picture: x right, y up, the upper edge at 1. Its distance is checked.
+        fn on_screen(&mut self) -> Vec2 {
+            let (camera, projection) = self
+                .world
+                .query::<(&Transform, &Projection)>()
+                .single(&self.world)
+                .unwrap();
+            let Projection::Perspective(lens) = projection else {
+                panic!("perspective view expected");
+            };
+            let seen = camera.rotation.inverse() * (self.aircraft.position - camera.translation);
+            assert!(
+                (35.0..110.0).contains(&-seen.z),
+                "aircraft {} m in front of the camera",
+                -seen.z
+            );
+            seen.xy() / -seen.z / (lens.fov * 0.5).tan()
+        }
+    }
+
+    /// The narrowest supported picture is 5:4.
+    fn assert_framed(path: &[Vec2], what: &str) {
+        for p in path {
+            assert!(p.x.abs() < 0.8 && p.y > -0.8 && p.y < 0.7, "{what}: {p}");
+        }
+    }
+
+    #[test]
+    fn aircraft_stays_in_the_picture() {
+        let full = |turn, climb| Controls {
+            turn,
+            climb,
+            ..default()
+        };
+        for speed in [105.0, 190.0, 285.0, 470.0] {
+            let afterburner = speed > 285.0;
+            for (name, input) in [
+                ("level", full(0.0, 0.0)),
+                ("turn", full(1.0, 0.0)),
+                ("climbing turn", full(-1.0, 1.0)),
+                ("dive", full(0.0, -1.0)),
+                (
+                    "loop",
+                    Controls {
+                        stunt: true,
+                        ..default()
+                    },
+                ),
+                (
+                    "roll",
+                    Controls {
+                        stunt: true,
+                        ..full(1.0, 0.0)
+                    },
+                ),
+            ] {
+                let mut scene = Scene::new(speed, 1500.0);
+                let input = Controls {
+                    afterburner,
+                    ..input
+                };
+                // The stunt button counts once it has been released after the start.
+                scene.fly(
+                    1.0,
+                    Controls {
+                        afterburner,
+                        ..default()
+                    },
+                );
+                let there = scene.fly(3.5, input);
+                let back = scene.fly(
+                    1.5,
+                    Controls {
+                        turn: -input.turn,
+                        climb: -input.climb,
+                        stunt: false,
+                        ..input
+                    },
+                );
+                assert_framed(&there, &format!("{name} at {speed} m/s"));
+                assert_framed(&back, &format!("reversed {name} at {speed} m/s"));
+            }
+        }
+    }
+
+    #[test]
+    fn view_moves_without_jumps() {
+        let mut scene = Scene::new(190.0, 1500.0);
+        let mut last = scene.on_screen();
+        for (turn, climb, stunt) in [
+            (1.0, 0.0, false),
+            (-1.0, 0.0, false),
+            (0.0, 1.0, false),
+            (0.0, -1.0, false),
+            (0.0, 0.0, true),
+            (0.0, 0.0, false),
+        ] {
+            for p in scene.fly(
+                2.0,
+                Controls {
+                    turn,
+                    climb,
+                    stunt,
+                    ..default()
+                },
+            ) {
+                assert!(p.distance(last) < 0.05, "{last} to {p} in one frame");
+                last = p;
+            }
+        }
+    }
+
+    #[test]
+    fn restart_begins_with_the_settled_view() {
+        let mut scene = Scene::new(190.0, 1500.0);
+        let first = scene.on_screen();
+        scene.fly(3.0, Controls::default());
+        assert!(first.distance(scene.on_screen()) < 0.03);
+
+        scene.fly(
+            3.0,
+            Controls {
+                turn: 1.0,
+                climb: 1.0,
+                ..default()
+            },
+        );
+        let tuning = scene.world.resource::<Tuning>().flight.clone();
+        scene.aircraft = FlightState::at(Vec3::new(4000.0, 1500.0, -900.0), 0.6, 190.0, &tuning);
+        scene.world.run_system_once(reset).unwrap();
+        scene.look();
+        assert!(first.distance(scene.on_screen()) < 0.001);
+    }
 }
