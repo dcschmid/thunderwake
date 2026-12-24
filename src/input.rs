@@ -29,6 +29,8 @@ pub struct Controls {
 #[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
 pub struct Actions {
     pub camera: bool,
+    /// Chooses a target, or the next one, see `target::switch`.
+    pub next_target: bool,
     pub pause: bool,
     pub restart: bool,
     pub confirm: bool,
@@ -109,6 +111,8 @@ pub fn read_input(
     };
     let mut a = Actions {
         camera: keys.just_pressed(KeyCode::KeyC),
+        // Each beside a trigger: K next to J, G next to F.
+        next_target: keys.any_just_pressed([KeyCode::KeyK, KeyCode::KeyG]),
         pause: keys.just_pressed(KeyCode::Escape),
         restart: keys.just_pressed(KeyCode::KeyR),
         confirm: keys.just_pressed(KeyCode::Enter),
@@ -128,12 +132,13 @@ pub fn read_input(
             trigger(GamepadButton::RightTrigger2) - trigger(GamepadButton::LeftTrigger2),
         );
         // Bevy's names: RightTrigger is RB, LeftTrigger is LB, North is Y, West is X, South is A,
-        // East is B.
+        // East is B, RightThumb is a press of the right stick.
         let tapped = |button| pad.pressed(button) || pad.just_pressed(button);
         c.afterburner |= pad.pressed(GamepadButton::RightTrigger);
         c.stunt |= tapped(GamepadButton::LeftTrigger);
         c.fire |= tapped(GamepadButton::East);
         a.camera |= pad.just_pressed(GamepadButton::North);
+        a.next_target |= pad.just_pressed(GamepadButton::RightThumb);
         a.pause |= pad.just_pressed(GamepadButton::Start);
         a.restart |= pad.just_pressed(GamepadButton::West);
         a.confirm |= pad.just_pressed(GamepadButton::South);
@@ -404,6 +409,10 @@ mod tests {
             camera: true,
             ..default()
         };
+        let next_target = Actions {
+            next_target: true,
+            ..default()
+        };
         let pause = Actions {
             pause: true,
             ..default()
@@ -416,7 +425,14 @@ mod tests {
             ("C", key(KeyCode::KeyC), camera),
             ("Escape", key(KeyCode::Escape), pause),
             ("R", key(KeyCode::KeyR), restart),
+            ("K", key(KeyCode::KeyK), next_target),
+            ("G", key(KeyCode::KeyG), next_target),
             ("Y", button(GamepadButton::North), camera),
+            (
+                "right stick",
+                button(GamepadButton::RightThumb),
+                next_target,
+            ),
             ("Start", button(GamepadButton::Start), pause),
             ("X", button(GamepadButton::West), restart),
             // Free for later: Select used to restart.

@@ -8,7 +8,7 @@
 use bevy::prelude::*;
 
 use crate::{
-    combat::{DamageRequest, Health, HitRadius, Team},
+    combat::{self, DamageRequest, Health, HitRadius, Team},
     config::Tuning,
     flight::{FlightState, first_contact},
     input::Controls,
@@ -126,8 +126,7 @@ pub fn fly_shots(
             .iter()
             .filter(|(_, team, health, ..)| **team != shot.team && health.alive())
             .filter_map(|(target, _, _, radius, place, flight)| {
-                // The transform of a flying aircraft is blended for the picture.
-                let centre = flight.map_or(place.translation, |flight| flight.position);
+                let centre = combat::position(place, flight);
                 Some((entry(from, way, centre, radius.0)?, target))
             })
             // At the same distance always the same one.
@@ -209,10 +208,6 @@ mod tests {
     }
 
     impl Fight {
-        fn tuning(&mut self) -> Mut<'_, Tuning> {
-            self.game.app.world_mut().resource_mut::<Tuning>()
-        }
-
         fn fired(&self) -> &[(f64, Shot, FlightState)] {
             &self.game.app.world().resource::<Fired>().0
         }
@@ -220,11 +215,6 @@ mod tests {
         fn shots(&mut self) -> Vec<Shot> {
             let world = self.game.app.world_mut();
             world.query::<&Shot>().iter(world).copied().collect()
-        }
-
-        fn put(&mut self, entity: Entity, place: Vec3) {
-            let place = Transform::from_translation(place);
-            self.game.app.world_mut().entity_mut(entity).insert(place);
         }
 
         /// One shot, and time for it to arrive or to disappear.

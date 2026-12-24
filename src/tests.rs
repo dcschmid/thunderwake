@@ -14,6 +14,7 @@ use bevy::{
     },
     state::app::StatesPlugin,
     time::TimeUpdateStrategy,
+    window::PrimaryWindow,
 };
 
 use super::*;
@@ -24,6 +25,7 @@ use crate::{
     flight::{FEET, KNOTS, Shown},
     hud::Readout,
     input::Controls,
+    target::Targeting,
     terrain::Terrain,
 };
 
@@ -78,6 +80,7 @@ impl Session {
                     flight::show,
                     camera::follow,
                     hud::update,
+                    hud::mark_target,
                 )
                     .chain()
                     .after(change_state),
@@ -94,7 +97,11 @@ impl Session {
         app.world_mut()
             .resource_mut::<NextState<GameState>>()
             .set(GameState::Flying);
-        let window = app.world_mut().spawn_empty().id();
+        let window = Window {
+            resolution: (1280, 720).into(),
+            ..default()
+        };
+        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
         let mut session = Self {
             app,
             window,
@@ -686,6 +693,44 @@ fn firing_changes_neither_the_flight_nor_the_picture() {
         }
     }
     assert!(firing.entities() > quiet.entities(), "shots in the air");
+}
+
+#[test]
+fn choosing_and_locking_a_target_changes_neither_the_flight_nor_the_picture() {
+    let mut quiet = Session::new();
+    let mut locking = Session::new();
+    for s in [&mut quiet, &mut locking] {
+        let ahead = Vec3::new(-1385.0, 135.0, 4200.0);
+        for place in [ahead, ahead + Vec3::X * 300.0] {
+            s.app.world_mut().spawn((
+                combatant(Team::Enemy, &Tuning::default().combat),
+                Transform::from_translation(place),
+            ));
+        }
+    }
+    let mut locked = 0;
+    for frame in 0..400 {
+        for s in [&mut quiet, &mut locking] {
+            match frame {
+                100 => s.hold(&[KeyCode::KeyD, KeyCode::KeyS]),
+                200 => s.hold(&[KeyCode::Space]),
+                300 => s.key(KeyCode::KeyC, true),
+                _ => {}
+            }
+        }
+        if frame % 80 == 0 {
+            locking.key(KeyCode::KeyK, true);
+        } else {
+            locking.key(KeyCode::KeyK, false);
+        }
+        quiet.frames(1);
+        locking.frames(1);
+        assert_eq!(quiet.flight(), locking.flight());
+        assert_eq!(quiet.picture(), locking.picture());
+        let targeting = locking.app.world().resource::<Targeting>();
+        locked += targeting.locked().is_some() as usize;
+    }
+    assert!(locked > 20, "there was a lock");
 }
 
 #[test]

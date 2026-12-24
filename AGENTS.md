@@ -1,0 +1,86 @@
+# Working on THUNDERWAKE
+
+Notes for coding agents and new contributors. What the game is and how to play it is in the [README](README.md).
+`CLAUDE.md` only points here, so there is one file to keep up to date.
+
+THUNDERWAKE is a 2.5D arcade flight game in Rust with Bevy 0.20.1. It is one program, not an engine. It grows in sprints that are
+split into small packages (04.1, 04.2, ...). Results, values and open points of each sprint are in `docs/sprint-XX-report.md`.
+
+## How we work
+
+- **One package at a time.** Build only the package that was handed over, then stop. Do not start the next one and do not pull later
+  features forward. If something later is needed, name it in the report.
+- **The current instruction wins**, then the text of the package, then older documents and example values.
+- **Commit, tag, push and publish only when asked.** The repository is public: no private paths, names of machines or personal data.
+- **Never reset, stash or overwrite changes you did not make.** Look at `git status` first.
+- **Report honestly.** Every check is PASS, FAIL or NOT RUN. A test without window and GPU says nothing about frame rates, and a simulated
+  gamepad is not a gamepad. Never invent measurements, screenshots or playtests.
+- **No new dependency, engine, framework or large refactoring** without asking. No reformatting of files you do not work on.
+- In-game text, code, comments and documents are in English. Use short, plain sentences.
+
+## Commands
+
+```sh
+cargo run --release                                             # play
+cargo run --release -- --script tools/target_practice.txt       # play with something to shoot at
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked                                             # whole game without window and GPU, about 10 s
+```
+
+All three checks have to pass before a package is done. For everything visible, also run the game and look at the pictures:
+
+```sh
+cargo run --release -- --size 1280x720 --script tools/cannon.txt --out screenshots/cannon
+```
+
+Scripts replay timed commands, save pictures and print the state of the flight. The format is explained in `tools/tour.txt`. `screenshots/`
+is not part of the repository.
+
+## Where things are
+
+| File | Task |
+|---|---|
+| `src/main.rs` | plugins, order of the systems in a frame, game states, pause and restart |
+| `src/flight.rs` | `FlightState`, the one truth about the flight, and the crash |
+| `src/input.rs` | keyboard and gamepad to `Controls` (held) and `Actions` (pressed) |
+| `src/combat.rs` | teams, health, damage, destruction, reset; order of the fight within a tick |
+| `src/cannon.rs` | rate of fire, shots, hits |
+| `src/target.rs` | choosing a target and the lock; `Targeting::locked` for guided weapons |
+| `src/camera.rs`, `src/hud.rs`, `src/effects.rs` | what is seen; they only read the simulation |
+| `src/aircraft.rs` | the F-14 and F-16 models and their moving parts |
+| `src/terrain.rs`, `src/environment.rs`, `src/landmarks.rs` | the world |
+| `src/config.rs`, `assets/config/tuning.ron` | all tuning values, with limits |
+| `src/capture.rs`, `tools/*.txt` | command line and scripted flights |
+| `src/tests.rs` | `Session`: the whole game driven by key presses; `combat::tests::Fight` adds targets |
+
+## Rules of the code
+
+- **Simulation runs in `FixedUpdate`, 120 ticks per second.** Timers and hits count ticks, never frames. A frame may hold no tick or many.
+  Anything pressed once is therefore handled in `Update`.
+- **`FlightState` is the truth.** `position`, `forward()` and `velocity()` decide. The `Transform` of the player is blended for the picture, and the
+  drawn lean and pitch are only for the eye. Neither they nor the camera may decide what is hit.
+- **One way to do damage:** write a `DamageRequest`. `Hit` is the answer. Effects, sound and instruments read `Hit` and never change health.
+- **The end of a flight** always goes through `flight::crash`. After it nothing counts any more, not even in the rest of the frame.
+- **A pause stops virtual time**, and the fight with it. Use `Time`, not `Time<Real>`.
+- **A restart leaves nothing behind.** Whatever a feature creates is removed in `combat::reset` or `effects::reset`. A test counts the entities.
+- **New tuning values** need a field in `config.rs`, a limit, a commented line in `tuning.ron` and a case in the test for refused values. Both
+  aircraft share the values for combat; flight values exist once per aircraft.
+- **New controls** use only free inputs, for keyboard and gamepad. Add them to the help panel, the README and the tests. Y and C always
+  switch the camera, RB and Shift are the afterburner, X and R restart.
+
+## Decisions to keep
+
+These look different from older plans on purpose:
+
+- S and stick back climb, W and stick forward dive, as in an aircraft.
+- The normal view is close behind the aircraft. The view from above is only an overview.
+- Rolls and loops stay.
+- Speeds, turning, altitude, lean and camera distance were approved by playing. Do not change them along the way.
+- The F-14 and the F-16 fly differently, and both wear realistic military greys.
+
+## Assets
+
+The two flying jets are our own models, built by `tools/build_f14.py` and `tools/build_f16.py`; `tools/check_aircraft.py` checks them against
+`docs/aircraft/asset-contract.md`. Everything from others is listed with author and licence in `assets/CREDITS.md`. Add an entry before
+using anything new, and only with a licence that allows commercial use.

@@ -6,7 +6,8 @@
 //! instruments only read `Hit`, they never change health.
 //!
 //! Order within a tick: `flight::fly`, `cannon::fire`, `cannon::fly_shots`, `apply_damage`,
-//! `remove_destroyed`. So a shot sees where everybody is now and counts in the tick in which it hits.
+//! `remove_destroyed`, `target::track`. So a shot sees where everybody is now and counts in the tick
+//! in which it hits, and nobody aims at a target that is gone.
 
 use bevy::prelude::*;
 
@@ -16,6 +17,8 @@ use crate::{
     cannon::{self, Cannon},
     config::{CombatTuning, Tuning},
     flight::{self, Crashed, FlightState},
+    hud,
+    target::{self, Targeting},
 };
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
@@ -95,14 +98,20 @@ impl Hit {
     }
 }
 
-/// Where the motionless test target stands. Only test scripts set it, a normal flight has none.
+/// Where an aircraft really is. The transform of a flying one is blended for the picture.
+pub fn position(place: &Transform, flight: Option<&FlightState>) -> Vec3 {
+    flight.map_or(place.translation, |flight| flight.position)
+}
+
+/// Motionless aircraft to try things on. Only test scripts place them, a normal flight has none.
 #[derive(Resource, Default)]
-pub struct TestTarget(pub Option<Transform>);
+pub struct TestTargets(pub Vec<(Team, Transform)>);
 
 pub fn plugin(app: &mut App) {
     app.add_message::<DamageRequest>()
         .add_message::<Hit>()
-        .init_resource::<TestTarget>()
+        .init_resource::<TestTargets>()
+        .init_resource::<Targeting>()
         .add_systems(
             FixedUpdate,
             (
@@ -110,9 +119,17 @@ pub fn plugin(app: &mut App) {
                 cannon::fly_shots,
                 apply_damage,
                 remove_destroyed,
+                target::track,
             )
                 .chain()
                 .after(flight::fly)
+                .run_if(in_state(GameState::Flying)),
+        )
+        .add_systems(
+            Update,
+            target::switch
+                .after(crate::change_state)
+                .before(hud::mark_target)
                 .run_if(in_state(GameState::Flying)),
         )
         .add_systems(OnEnter(GameState::Crashed), cannon::clear);
@@ -159,22 +176,23 @@ fn apply_damage(
 fn remove_destroyed(
     mut commands: Commands,
     mut hits: MessageReader<Hit>,
-    mut player: Single<(&mut FlightState, &mut Health)>,
+    mut player: Single<(Entity, &mut FlightState, &mut Health)>,
     mut crashed: MessageWriter<Crashed>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    let (state, health) = &mut *player;
+    let (player, state, health) = &mut *player;
     for hit in hits.read().filter(|hit| hit.destroyed()) {
-        match hit.team {
-            Team::Player => flight::crash(
+        if hit.target == *player {
+            flight::crash(
                 hit.position,
                 false,
                 state,
                 health,
                 &mut crashed,
                 &mut next_state,
-            ),
-            Team::Enemy => commands.entity(hit.target).despawn(),
+            );
+        } else {
+            commands.entity(hit.target).despawn();
         }
     }
 }
@@ -184,7 +202,8 @@ pub fn reset(
     mut commands: Commands,
     tuning: Res<Tuning>,
     assets: Res<AssetServer>,
-    target: Res<TestTarget>,
+    targets: Res<TestTargets>,
+    mut targeting: ResMut<Targeting>,
     mut requests: ResMut<Messages<DamageRequest>>,
     mut hits: ResMut<Messages<Hit>>,
     player: Single<Entity, With<FlightState>>,
@@ -192,6 +211,7 @@ pub fn reset(
 ) {
     requests.clear();
     hits.clear();
+    *targeting = default();
     commands.run_system_cached(cannon::clear);
     commands
         .entity(*player)
@@ -199,10 +219,10 @@ pub fn reset(
     for entity in &others {
         commands.entity(entity).despawn();
     }
-    if let Some(place) = target.0 {
+    for &(team, place) in &targets.0 {
         let scene = GltfAssetLabel::Scene(0).from_asset(Aircraft::F16.model());
         commands.spawn((
-            combatant(Team::Enemy, &tuning.combat),
+            combatant(team, &tuning.combat),
             place,
             Visibility::default(),
             WorldAssetRoot(assets.load(scene)),
@@ -234,7 +254,10 @@ pub mod tests {
             let mut game = Session::new();
             game.app
                 .init_resource::<Log>()
-                .insert_resource(TestTarget(Some(Transform::from_translation(PLACE))))
+                .insert_resource(TestTargets(vec![(
+                    Team::Enemy,
+                    Transform::from_translation(PLACE),
+                )]))
                 .add_systems(
                     Update,
                     |mut hits: MessageReader<Hit>,
@@ -267,11 +290,24 @@ pub mod tests {
 
         /// Another one, beside the test target.
         pub fn spawn(&mut self, team: Team) -> Entity {
+            self.spawn_at(team, Vec3::ZERO)
+        }
+
+        pub fn spawn_at(&mut self, team: Team, position: Vec3) -> Entity {
             let bundle = (
                 combatant(team, &Tuning::default().combat),
-                Transform::default(),
+                Transform::from_translation(position),
             );
             self.game.app.world_mut().spawn(bundle).id()
+        }
+
+        pub fn put(&mut self, entity: Entity, place: Vec3) {
+            let place = Transform::from_translation(place);
+            self.game.app.world_mut().entity_mut(entity).insert(place);
+        }
+
+        pub fn tuning(&mut self) -> Mut<'_, Tuning> {
+            self.game.app.world_mut().resource_mut::<Tuning>()
         }
 
         pub fn request(&mut self, attacker: Entity, team: Team, target: Entity, amount: f32) {

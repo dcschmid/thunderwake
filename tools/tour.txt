@@ -5,10 +5,10 @@
 #   pose X Y Z HEADING SPEED            place the aircraft (metres, degrees, m/s)
 #   input TURN CLIMB THROTTLE BURNER [STUNT] [FIRE]   hold the controls (-1..1, last three 0 or 1);
 #                                       replaces the devices, also what they hold back after a restart
-#   camera | pause | restart | fps | help
+#   camera | next_target | pause | restart | fps | help
 #   shot NAME     save a screenshot       state LABEL   print the flight state
 #   stats LABEL   print frame times since the last stats line
-#   target X Y Z HEADING                put the motionless test target there, everybody as new
+#   target X Y Z HEADING [friend]       add a motionless test target there, everybody as new
 #   damage FROM TO AMOUNT               player or enemy, a hit without a weapon; not in the same
 #                                       line group as `target`, it appears one frame later
 #   quit

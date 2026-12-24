@@ -9,10 +9,11 @@ use bevy::{
 use crate::{
     GameState,
     aircraft::ModelProblem,
-    camera::CameraMode,
+    camera::{CameraMode, Rig},
     config::Tuning,
     flight::{FEET, FlightState, KNOTS, SPEED_OF_SOUND, Shown, wrap_angle},
     input::Actions,
+    target::{Lock, Targeting},
     terrain::Terrain,
 };
 
@@ -25,6 +26,11 @@ const PLATE: Color = Color::srgba(0.015, 0.04, 0.05, 0.58);
 const TAPE_WIDTH: f32 = 460.0;
 const PIXELS_PER_DEGREE: f32 = 4.2;
 const LEVER_HEIGHT: f32 = 104.0;
+/// The bracket around the target.
+const BRACKET: f32 = 52.0;
+/// Its size when the lock begins to build up. It closes in on the target from there.
+const BRACKET_OPEN: f32 = 2.0;
+const METRES_PER_MILE: f32 = 1852.0;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Readout {
@@ -45,6 +51,17 @@ pub enum Readout {
 pub struct CompassMark(f32);
 #[derive(Component)]
 pub struct ThrottleBar;
+/// The line that says whether there is a target and how far the lock is.
+#[derive(Component)]
+pub struct TargetStatus;
+/// Follows the target through the picture.
+#[derive(Component)]
+pub struct Bracket;
+/// Its four corners, and the closed frame that only a complete lock has.
+#[derive(Component)]
+pub struct BracketLine;
+#[derive(Component)]
+pub struct BracketFrame;
 #[derive(Component)]
 pub struct Help;
 #[derive(Component)]
@@ -224,23 +241,97 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
             panel.spawn((Readout::Camera, text("", 15.0, false, INK)));
         });
 
-    // Notice, bottom centre
+    // Target and notice, bottom centre
     commands
         .spawn(corner(Node {
             width: percent(100),
             bottom: px(30),
-            justify_content: JustifyContent::Center,
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(8),
             ..default()
         }))
-        .with_child((
-            Node {
-                max_width: px(620),
-                ..default()
-            },
-            Readout::Notice,
-            text("", 14.0, false, AMBER),
-            TextLayout::justify(Justify::Center),
-        ));
+        .with_children(|bottom| {
+            bottom
+                .spawn((
+                    Node {
+                        padding: UiRect::axes(px(12), px(4)),
+                        border_radius: BorderRadius::all(px(3)),
+                        ..default()
+                    },
+                    BackgroundColor(PLATE),
+                ))
+                .with_child((TargetStatus, text("", 15.0, true, FAINT)));
+            bottom.spawn((
+                Node {
+                    max_width: px(620),
+                    ..default()
+                },
+                Readout::Notice,
+                text("", 14.0, false, AMBER),
+                TextLayout::justify(Justify::Center),
+            ));
+        });
+
+    // Target bracket. The parent is a point without size that `mark_target` moves around.
+    let centred = |size: f32| Node {
+        width: px(size),
+        height: px(size),
+        left: px(-size / 2.0),
+        top: px(-size / 2.0),
+        ..corner(default())
+    };
+    commands
+        .spawn((
+            Bracket,
+            corner(default()),
+            UiTransform::default(),
+            GlobalZIndex(-1),
+            Visibility::Hidden,
+        ))
+        .with_children(|bracket| {
+            bracket.spawn((
+                BracketFrame,
+                Node {
+                    border: px(1).all(),
+                    ..centred(BRACKET - 10.0)
+                },
+                BorderColor::all(AMBER),
+                Visibility::Hidden,
+            ));
+            // Each corner lies on a slightly larger dark one, or it would be lost against the sky.
+            for (shade, size, width) in [(true, BRACKET + 2.0, 5), (false, BRACKET, 3)] {
+                bracket.spawn(centred(size)).with_children(|corners| {
+                    for (right, bottom) in
+                        [(false, false), (true, false), (false, true), (true, true)]
+                    {
+                        let line = |on: bool| if on { px(width) } else { px(0) };
+                        let edge = |on: bool| if on { px(0) } else { auto() };
+                        let mut piece = corners.spawn((
+                            corner(Node {
+                                width: px(12 + width),
+                                height: px(12 + width),
+                                left: edge(!right),
+                                right: edge(right),
+                                top: edge(!bottom),
+                                bottom: edge(bottom),
+                                border: UiRect {
+                                    left: line(!right),
+                                    right: line(right),
+                                    top: line(!bottom),
+                                    bottom: line(bottom),
+                                },
+                                ..default()
+                            }),
+                            BorderColor::all(PLATE),
+                        ));
+                        if !shade {
+                            piece.insert((BracketLine, BorderColor::all(INK)));
+                        }
+                    }
+                });
+            }
+        });
 
     // Controls
     commands
@@ -263,6 +354,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
              SPACE  loop              LB\n\
              SPACE + A D   roll       LB + stick\n\
              J F    cannon            B\n\
+             K G    next target       RS press\n\
              C      camera            Y\n\
              R      restart           X\n\
              ESC    pause             START\n\
@@ -463,6 +555,109 @@ pub fn update(
     }
 }
 
+/// Bracket and status line of the chosen target. Runs after the camera, whose view of this very frame
+/// it needs. Wherever the target cannot be seen there is no bracket, and the line says where it is.
+pub fn mark_target(
+    targeting: Res<Targeting>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&Transform, &Projection), With<Rig>>,
+    aircraft: Single<&Shown>,
+    places: Query<&Transform>,
+    bracket: Single<(&mut UiTransform, &mut Visibility), (With<Bracket>, Without<BracketFrame>)>,
+    mut frame: Single<&mut Visibility, With<BracketFrame>>,
+    mut lines: Query<&mut BorderColor, With<BracketLine>>,
+    status: Single<(&mut Text, &mut TextColor), With<TargetStatus>>,
+) {
+    let (mut transform, mut visibility) = bracket.into_inner();
+    let (mut text, mut color) = status.into_inner();
+    let target = targeting
+        .state()
+        .and_then(|(target, lock)| Some((places.get(target).ok()?.translation, lock)));
+    let Some((position, lock)) = target else {
+        visibility.set_if_neq(Visibility::Hidden);
+        color.set_if_neq(TextColor(FAINT));
+        if text.0 != "NO TARGET" {
+            text.0 = "NO TARGET".into();
+        }
+        return;
+    };
+
+    let (word, tint) = match lock {
+        Lock::Selected => ("TARGET", INK),
+        Lock::Acquiring(_) => ("LOCKING", INK),
+        Lock::Locked => ("LOCKED", AMBER),
+        Lock::Lost => ("LOCK LOST", INK),
+    };
+    let way = position - aircraft.position;
+    let (view, lens) = *camera;
+    let seen = on_screen(view, lens, window.size(), position);
+    let mut line = format!("{word}  {:.1} NM", way.length() / METRES_PER_MILE);
+    if seen.is_none() {
+        line += "  ";
+        line += side(way, aircraft.heading);
+    }
+    if text.0 != line {
+        text.0 = line;
+    }
+    color.set_if_neq(TextColor(tint));
+
+    visibility.set_if_neq(if seen.is_some() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+    if let Some(place) = seen {
+        let open = match lock {
+            Lock::Acquiring(share) => BRACKET_OPEN.lerp(1.0, share),
+            Lock::Locked => 1.0,
+            Lock::Selected | Lock::Lost => BRACKET_OPEN,
+        };
+        transform.set_if_neq(UiTransform {
+            translation: Val2::new(vw(place.x * 100.0), vh(place.y * 100.0)),
+            scale: Vec2::splat(open),
+            ..default()
+        });
+    }
+    // Shape and word tell the lock as well as the colour does.
+    frame.set_if_neq(if lock == Lock::Locked {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+    for mut line in &mut lines {
+        line.set_if_neq(BorderColor::all(tint));
+    }
+}
+
+/// Where this point is in the picture, as shares of its width and height from the top left corner.
+/// `None` beside the picture and behind the camera.
+fn on_screen(view: &Transform, lens: &Projection, size: Vec2, point: Vec3) -> Option<Vec2> {
+    // A minimised window has no size. After a change of the view the shape of the picture is only known
+    // to Bevy one frame later, so it is worked out here.
+    if size.min_element() <= 0.0 {
+        return None;
+    }
+    let mut lens = lens.clone();
+    lens.update(size.x, size.y);
+    let clip = lens.get_clip_from_view() * view.to_matrix().inverse() * point.extend(1.0);
+    let place = clip.xyz() / clip.w;
+    let inside = place.xy().abs().max_element() <= 1.0;
+    // Depth runs from 1 at the front to 0 far away. Behind the camera it is outside of that.
+    (inside && (0.0..=1.0).contains(&place.z))
+        .then(|| Vec2::new(0.5 + place.x / 2.0, 0.5 - place.y / 2.0))
+}
+
+/// Which way to turn towards something out of sight.
+fn side(way: Vec3, heading: f32) -> &'static str {
+    let off = wrap_angle(way.x.atan2(-way.z) - heading).to_degrees();
+    match off {
+        -45.0..=45.0 => "AHEAD",
+        45.0..=135.0 => "RIGHT",
+        -135.0..=-45.0 => "LEFT",
+        _ => "BEHIND",
+    }
+}
+
 /// Looks along the flight path for terrain within the next seconds.
 fn warning(aircraft: &FlightState, terrain: &Terrain, clearance: f32) -> &'static str {
     // A loop comes back up by itself.
@@ -482,7 +677,10 @@ fn warning(aircraft: &FlightState, terrain: &Terrain, clearance: f32) -> &'stati
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::ScalingMode;
+
     use super::*;
+    use crate::combat::tests::{Fight, PLACE};
 
     #[test]
     fn layout_keeps_its_size_in_common_windows_and_follows_others() {
@@ -498,5 +696,212 @@ mod tests {
         assert_eq!(ui_scale(3440.0, 1440.0), 1440.0 / 1080.0, "ultra-wide");
         assert_eq!(ui_scale(1024.0, 768.0), 0.8);
         assert_eq!(ui_scale(0.0, 0.0), 0.25);
+    }
+
+    /// A camera at the origin that looks north, and what of the point it sees.
+    fn seen(lens: &Projection, point: Vec3) -> Option<Vec2> {
+        on_screen(&Transform::IDENTITY, lens, Vec2::new(1600.0, 900.0), point)
+    }
+
+    #[test]
+    fn a_point_is_found_in_the_picture_and_nowhere_else() {
+        // The shape of the picture is not known to these cameras yet, as after a change of the view.
+        let perspective = Projection::Perspective(PerspectiveProjection {
+            fov: 60_f32.to_radians(),
+            near: 1.0,
+            ..default()
+        });
+        let overview = Projection::Orthographic(OrthographicProjection {
+            near: 120.0,
+            far: 9000.0,
+            scaling_mode: ScalingMode::FixedVertical {
+                viewport_height: 220.0,
+            },
+            ..OrthographicProjection::default_3d()
+        });
+        // Half the height of the picture in metres, 1000 m away.
+        for (lens, half) in [
+            (perspective, 1000.0 * 30_f32.to_radians().tan()),
+            (overview, 110.0),
+        ] {
+            let at = |x: f32, y: f32| Vec3::new(x * half * 16.0 / 9.0, y * half, -1000.0);
+            for (x, y) in [
+                (0.0, 0.0),
+                (0.5, 0.0),
+                (0.0, 0.5),
+                (-0.99, -0.99),
+                (0.99, 0.99),
+            ] {
+                let place = seen(&lens, at(x, y)).unwrap();
+                let expected = Vec2::new(0.5 + x / 2.0, 0.5 - y / 2.0);
+                assert!(place.distance(expected) < 1e-3, "{place} for {x}, {y}");
+            }
+            for (x, y) in [
+                (1.01, 0.0),
+                (-1.01, 0.0),
+                (0.0, 1.01),
+                (0.0, -1.01),
+                (40.0, 40.0),
+            ] {
+                assert_eq!(seen(&lens, at(x, y)), None, "{x}, {y}");
+            }
+            // Behind the camera, straight and to the side, and exactly in it.
+            for point in [Vec3::Z * 1000.0, Vec3::new(3.0, 5.0, 1000.0), Vec3::ZERO] {
+                assert_eq!(seen(&lens, point), None, "{point}");
+            }
+            let nothing = on_screen(&Transform::IDENTITY, &lens, Vec2::ZERO, at(0.0, 0.0));
+            assert_eq!(nothing, None, "minimised window");
+        }
+    }
+
+    #[test]
+    fn the_status_names_the_way_to_a_target_out_of_sight() {
+        for heading in [0.0, 1.0, 3.0, -2.5] {
+            let way = |off: f32| Quat::from_rotation_y(-heading - off.to_radians()) * Vec3::NEG_Z;
+            for (off, name) in [
+                (0.0, "AHEAD"),
+                (-40.0, "AHEAD"),
+                (90.0, "RIGHT"),
+                (-90.0, "LEFT"),
+                (170.0, "BEHIND"),
+                (-170.0, "BEHIND"),
+            ] {
+                assert_eq!(side(way(off) * 800.0, heading), name, "{off} at {heading}");
+            }
+        }
+    }
+
+    impl Fight {
+        fn status(&mut self) -> String {
+            let world = self.game.app.world_mut();
+            let mut texts = world.query_filtered::<&Text, With<TargetStatus>>();
+            texts.single(world).unwrap().0.clone()
+        }
+
+        /// Place of the bracket as shares of the picture, and its size. `None` if it is hidden.
+        fn bracket(&mut self) -> Option<(Vec2, f32)> {
+            let world = self.game.app.world_mut();
+            let mut brackets = world.query_filtered::<(&UiTransform, &Visibility), With<Bracket>>();
+            let (transform, visibility) = brackets.single(world).unwrap();
+            let Val2 {
+                x: Val::Vw(x),
+                y: Val::Vh(y),
+            } = transform.translation
+            else {
+                panic!("{:?}", transform.translation);
+            };
+            (*visibility != Visibility::Hidden)
+                .then_some((Vec2::new(x, y) / 100.0, transform.scale.x))
+        }
+
+        fn frame_is_closed(&mut self) -> bool {
+            let world = self.game.app.world_mut();
+            let mut frames = world.query_filtered::<&Visibility, With<BracketFrame>>();
+            *frames.single(world).unwrap() != Visibility::Hidden
+        }
+    }
+
+    #[test]
+    fn bracket_and_status_follow_the_target_in_both_views() {
+        let mut fight = Fight::new();
+        assert_eq!(fight.status(), "NO TARGET");
+        assert!(!fight.frame_is_closed());
+        let target = fight.enemy();
+        let start = PLACE + Vec3::Z * 1500.0;
+        fight.game.place(start, 0.0, 190.0);
+        fight.game.fly(0.5);
+        fight.game.tap(KeyCode::KeyK);
+        fight.game.frames(2);
+        assert_eq!(fight.status(), "LOCKING  0.8 NM");
+        let (place, size) = fight.bracket().unwrap();
+        assert!((place.x - 0.5).abs() < 0.01 && (0.2..0.5).contains(&place.y));
+        assert!(size > 1.8 && !fight.frame_is_closed());
+        fight.game.fly(0.4);
+        let closer = fight.bracket().unwrap().1;
+        assert!(closer < size && closer > 1.0);
+        fight.game.fly(0.5);
+        assert_eq!(fight.status(), "LOCKED  0.7 NM");
+        assert_eq!(fight.bracket().unwrap().1, 1.0);
+        assert!(fight.frame_is_closed());
+
+        // Far ahead it is outside the overview. The change shows in the same frame, in a pause as well.
+        fight.game.tap(KeyCode::Escape);
+        fight.game.tap(KeyCode::KeyC);
+        assert_eq!(fight.bracket(), None);
+        assert_eq!(fight.status(), "LOCKED  0.7 NM  AHEAD");
+        fight.game.tap(KeyCode::KeyC);
+        assert!(fight.bracket().is_some());
+        assert_eq!(fight.status(), "LOCKED  0.7 NM");
+        fight.game.tap(KeyCode::KeyC);
+        fight.game.tap(KeyCode::Escape);
+        // Close ahead it is inside.
+        let position = fight.game.flight().position;
+        fight.put(target, position + Vec3::NEG_Z * 60.0);
+        fight.game.frames(1);
+        let (place, _) = fight.bracket().unwrap();
+        assert!((place.x - 0.5).abs() < 0.02, "{place}");
+        fight.game.tap(KeyCode::KeyC);
+
+        // Beside and behind: no bracket in the middle of the picture, and no closed frame.
+        for (way, side) in [
+            (Vec3::X, "RIGHT"),
+            (Vec3::NEG_X, "LEFT"),
+            (Vec3::Z, "BEHIND"),
+        ] {
+            let position = fight.game.flight().position;
+            fight.put(target, position + way * 1000.0);
+            fight.game.fly(0.5);
+            assert_eq!(fight.bracket(), None);
+            assert!(fight.status().ends_with(side), "{}", fight.status());
+            assert!(fight.status().starts_with("LOCK LOST"));
+            assert!(!fight.frame_is_closed());
+        }
+        fight.game.app.world_mut().despawn(target);
+        fight.game.frames(2);
+        assert_eq!(
+            (fight.status(), fight.bracket()),
+            ("NO TARGET".into(), None)
+        );
+    }
+
+    #[test]
+    fn the_bracket_stays_on_the_target_through_turns_climbs_and_loops() {
+        let mut fight = Fight::new();
+        fight.game.tap(KeyCode::KeyK);
+        let mut shown = 0;
+        for keys in [
+            vec![KeyCode::KeyD],
+            vec![KeyCode::KeyA, KeyCode::KeyS],
+            vec![KeyCode::Space],
+            vec![KeyCode::KeyD, KeyCode::KeyW],
+        ] {
+            fight.game.hold(&keys);
+            for _ in 0..100 {
+                fight.game.frames(1);
+                let world = fight.game.app.world_mut();
+                let mut cameras = world.query_filtered::<(&Transform, &Projection), With<Rig>>();
+                let (view, lens) = cameras.single(world).unwrap();
+                // The other way round: the direction in which the camera sees the target.
+                let way = view.rotation.inverse() * (PLACE - view.translation);
+                let Projection::Perspective(lens) = lens else {
+                    panic!("perspective view expected");
+                };
+                let half = (lens.fov / 2.0).tan();
+                let share = Vec2::new(way.x / (half * 16.0 / 9.0), way.y / half) / -way.z;
+                let visible = way.z < 0.0 && share.abs().max_element() <= 1.0;
+                let bracket = fight.bracket();
+                assert_eq!(bracket.is_some(), visible, "{share}");
+                if let Some((place, _)) = bracket {
+                    let expected = Vec2::new(0.5 + share.x / 2.0, 0.5 - share.y / 2.0);
+                    assert!(place.distance(expected) < 1e-3, "{place}, {expected}");
+                    shown += 1;
+                }
+            }
+            fight.game.release(&keys);
+        }
+        assert!(
+            (40..360).contains(&shown),
+            "both cases, shown {shown} times"
+        );
     }
 }

@@ -1,0 +1,68 @@
+# Sprint 04.3: choosing a target and locking on in the running game (20 s).
+#   cargo run --release -- --size 1280x720 --script tools/target_lock.txt --out screenshots/target
+# Commands are explained in tools/tour.txt. Every new stage of the lock prints a line.
+
+0     help
+0     input 0 0 0 0
+0     target -1385 300 4000 90         # A, straight ahead
+0     target -900 350 3500 90          # B, further away, a little to the right
+0     target -3500 400 5000 90         # C, to the left, outside the picture
+0     target -1330 300 4800 90 friend  # nearer than all of them, never chosen
+0     pose  -1385 300 5700 0 190
+0.8   state start                      # no target
+0.8   shot  1_no_target
+
+# A first. The lock takes 0.8 s
+1     next_target
+1.5   state acquiring                  # A
+1.5   shot  2_acquiring
+2.2   state locked                     # A
+2.2   shot  3_locked
+
+# A pause holds the lock while it builds up
+2.4   next_target
+2.7   pause
+2.8   state paused                     # B, Acquiring
+4.2   state still_paused               # B, Acquiring
+4.2   pause
+4.3   state resumed                    # B, Acquiring
+5     state locked_b                   # B, Locked
+
+# C cannot be seen, then a new round begins with A
+5.1   next_target
+5.6   state beside                     # C, Selected
+5.6   shot  4_beside
+5.7   next_target
+5.8   input 0 0 0 0 0 1
+6.8   shot  5_locked_and_firing        # A
+8.3   state destroyed                  # A is gone, B took its place
+8.3   input 0 0 0 0
+
+# The view from above
+8.4   camera
+8.4   pose  -1385 300 4190 0 190
+8.6   next_target
+9.1   shot  6_overview                 # A close ahead
+9.3   camera
+
+# Turning away: the lock holds for a moment, then it is lost and has to begin again
+9.5   pose  -1385 300 5700 0 190
+9.6   state restarted                  # no target, everybody back
+9.8   next_target
+11    state locked_again               # A
+11    input 1 0 0 0
+12.6  state lost                       # A, Lost
+12.6  shot  7_lost
+12.8  input -1 0 0 0
+14.4  input 0 0 0 0
+
+# Into the sea with a target
+15    pose  -1385 90 5700 0 285
+15.1  next_target
+15.2  input 0 -1 0 0
+17    state sea                        # Crashed, no target
+17    shot  8_crashed
+17.4  input 0 0 0 0
+17.4  restart
+18    state after_sea                  # no target
+18.2  quit

@@ -13,6 +13,7 @@ mod hud;
 mod input;
 mod landmarks;
 mod loading;
+mod target;
 mod terrain;
 #[cfg(test)]
 mod tests;
@@ -125,6 +126,7 @@ fn main() {
             effects::update_explosions,
             hud::fit_window,
             hud::update,
+            hud::mark_target,
         )
             .chain()
             .after(change_state),

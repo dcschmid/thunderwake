@@ -4,7 +4,7 @@ A cinematic 2.5D arcade flight prototype. You fly an F-14 Tomcat or an F-16 Figh
 islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 
 This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
-[step by step](docs/sprint-04-report.md): the cannon works, but a normal flight has no enemies or missions yet. To shoot at something, see
+[step by step](docs/sprint-04-report.md): the cannon and the target lock work, but a normal flight has no enemies or missions yet. To shoot at something, see
 [target practice](#target-practice). Current version: 0.0.3, an internal pre-alpha. Its [release record](docs/release/0.0.3.md)
 lists the build, the tests and what is still open.
 
@@ -45,7 +45,7 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 | `--windowed`, `--size 1600x900` | window instead of borderless fullscreen |
 | `--no-vsync` | uncapped frame rate |
 | `--aircraft f16` | fly the F-16 instead of the F-14 |
-| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon |
+| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one. Under X11 this only works with the GPU that
 draws the desktop; with the other one the game stops at the start. Wayland has no such limit.
@@ -61,6 +61,7 @@ draws the desktop; with the other one the game stops at the start. Wayland has n
 | Loop | Space | LB |
 | Roll left / right | A / D + Space | left stick + LB |
 | Fire the cannon | hold J or F | hold B |
+| Choose a target, next target | K or G | press the right stick |
 | Switch camera | C | Y |
 | Pause | Esc | Start |
 | Restart | R | X |
@@ -82,9 +83,15 @@ the map the autopilot turns you back.
 cargo run --release -- --script tools/target_practice.txt
 ```
 
-A motionless F-16 hangs straight ahead of the start, 1500 m away. The cannon reaches about 1500 m at cruising speed and never runs out of
-ammunition. Shots go exactly where the aircraft flies, not where its nose seems to point in a climb or turn. Thirteen hits bring the
-target down, R brings it back. There is no hit effect yet: the terminal prints a line for every hit.
+Three motionless enemies hang ahead of the start, the nearest one 1500 m away, and a friend who cannot be hit. The cannon reaches about 1500 m at cruising speed and never runs out of
+ammunition. Shots go exactly where the aircraft flies, not where its nose seems to point in a climb or turn. Thirteen hits bring a
+target down, R brings everybody back. There is no hit effect yet: the terminal prints a line for every hit.
+
+K or G chooses a target, those ahead first and the nearest of them before the others. Each further press moves on to the next one. Keep
+the target within 20 degrees of your flight path and 3000 m (1.6 NM), and the bracket closes in on it. After 0.8 seconds it is locked: the
+bracket turns orange and gets a closed frame. If you turn away for longer than a quarter of a second, the lock is lost. The line at the
+bottom always says whether there is a target, how far away it is and, if you cannot see it, on which side. The lock has no use yet, it is made
+for the missiles that come next. The cannon does not need it.
 
 ## The two aircraft
 
@@ -140,8 +147,8 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 114 passed (2026-12-24) |
-| Keyboard: every control in the running game | 12 of 12 passed; the cannon keys J and F on 2026-12-24 |
+| `cargo test` | 129 passed (2026-12-24) |
+| Keyboard: every control in the running game | 12 of 12 passed; the cannon keys J and F and the target keys K and G on 2026-12-24 |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |
 | 24 restarts from turns, crashes, pauses and the map edge | same start and same number of entities each time |

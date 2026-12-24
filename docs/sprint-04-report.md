@@ -1,7 +1,8 @@
 # Sprint 04 report: Air Combat, Weapons & Enemy AI
 
 Status: **04.1 done** (teams, health, damage) and **04.2 done** (cannon). Daniel flew 04.2 on 2026-12-24 and accepted it for now
-("das passt erstmal"). There was no separate word on 04.1, which 04.2 builds on.
+("das passt erstmal"). There was no separate word on 04.1, which 04.2 builds on. **04.3 done** (choosing a target and locking on),
+flown by Daniel on 2026-12-24 and accepted ("danke das passt").
 
 ## 04.1 Combat foundation, teams and damage
 
@@ -197,7 +198,7 @@ In the section `combat` of `assets/config/tuning.ron`, applied by a restart, the
 - **Order in a tick:** `flight::fly`, `cannon::fire`, `cannon::fly_shots`, `apply_damage`, `remove_destroyed`, chained in `combat::plugin`. Missiles
   (04.4) fit beside `fly_shots`; `entry` is the sweep against a sphere.
 - **Shots at the player** already work and use its true position, not the drawn one (test). Nobody fires them yet.
-- **Inputs still free:** K, L, Tab, Ctrl and the mouse among others; right stick, D-pad left and right, Select.
+- **Inputs still free:** L, Tab, Ctrl and the mouse among others; D-pad left and right, Select. (K, G and the right stick are used by 04.3.)
 - **Scripts:** `input` replaces the devices completely. A scripted trigger therefore fires on after a restart, a held key does not.
 
 ### Deviations
@@ -249,3 +250,145 @@ Repeat in the running game:
    Moving targets come with 04.5, the balancing with 04.9.
 2. In a steep climb or dive, shots leave visibly above or below the drawn nose, see the rules. If that disturbs, 04.7 can add a muzzle flash there.
 3. From directly behind, distant tracers are small orange dots. That is geometry, not a fault.
+
+## 04.3 Target selection and lock-on
+
+Start: `main` at `ffcd4da`, working tree clean, 114 tests passing. `AGENTS.md` and `CLAUDE.md` did not exist; both were added on Daniel's
+request in the same session.
+
+The player can choose an enemy and lock on. The lock has no effect yet, the missiles of 04.4 will ask for it. The cannon works as before,
+with or without a target.
+
+### Try it by hand
+
+    cargo run --release -- --script tools/target_practice.txt
+
+Press **K** or **G**, on the gamepad the **right stick**. There are three enemies and one friend now. The terminal prints every stage of the lock.
+
+### What was added
+
+| File | Change |
+|---|---|
+| `src/target.rs` | New: `Targeting`, `Lock`, `switch`, `track`, 10 tests |
+| `src/hud.rs` | Bracket around the target, status line at the bottom, one line in the help panel, 4 tests |
+| `src/combat.rs` | Runs the lock last in every tick, a restart empties it; `position` for the true place of an aircraft; several test targets instead of one, also friends. Only the player itself ends the flight when destroyed, not everybody on its side |
+| `src/input.rs` | `Actions::next_target` for K, G and the right stick |
+| `src/config.rs`, `assets/config/tuning.ron` | Five values in the section `combat`, with limits |
+| `src/capture.rs`, `tools/tour.txt` | Script: `next_target`, `target ... friend`; `state` prints the lock, and every new stage prints a line |
+| `src/main.rs`, `src/cannon.rs`, `src/flight.rs`, `src/tests.rs` | Wiring and test helpers. 1 test: locking changes neither flight nor camera nor instruments |
+| `tools/target_lock.txt`, `tools/target_practice.txt` | New scripted check (18 s); more targets for practice by hand |
+
+No new dependency, no new asset. Flight, camera and damage rules are unchanged.
+
+### Controls
+
+| Input | Why this one |
+|---|---|
+| K | beside J, the trigger for those who fly with W A S D |
+| G | beside F, the trigger for those who fly with the arrow keys |
+| Right stick, pressed | the right thumb is there already, and the left one can go on steering |
+
+T would be the obvious key, but it lies beside R, and that restarts the flight. Alt+Tab would press Tab by accident.
+
+### Values
+
+In the section `combat` of `assets/config/tuning.ron`, applied by a restart, the same for both jets.
+
+| Value | Setting | Allowed | Reason |
+|---|---|---|---|
+| `lock_time` | 0.8 s | 0.01 to 10 | proposal of the sprint specification |
+| `lock_grace` | 0.25 s | 0 to 5 | the same |
+| `target_range` | 6000 m | 100 to 30,000 | **own estimate.** About half the way from the centre of the map to its edge |
+| `lock_range` | 3000 m | 100 to `target_range` | **own estimate.** Twice the reach of the cannon |
+| `lock_angle` | 20 degrees | 1 to 90 | **own estimate**, to each side of the flight path. The normal view shows about 45 |
+
+### Rules
+
+- **Who can be chosen:** everybody on the other side who is alive and within `target_range`. Mountains do not matter for this.
+- **Order:** first those within 45 degrees of the flight path, then the rest; in both groups near before far; at the same distance always the same order.
+- **Switching:** every press takes the best one who has not had a turn in this round. So each round has everybody once, even if they change
+  places all the time. The lock begins anew. If there is only one enemy, it stays chosen and keeps its lock.
+- **Nobody is chosen by itself** at the start of a flight.
+- **A target that is gone** (destroyed, removed or out of range) is replaced once, in the same tick, by the best one left. If there is none, there is
+  no target until the button is pressed again.
+- **The lock builds up** in simulation ticks while the target is within `lock_range` and `lock_angle` and no mountain is in between.
+- **Out of the aim**, a complete lock still counts for `lock_grace`, and a building one waits. After that both are gone and begin at zero.
+- **Pause** holds everything, and the button does nothing. **Crash, being shot down and restart** leave no target.
+
+| Asked for | Here | Status line |
+|---|---|---|
+| No Target | `Targeting::state()` is `None` | `NO TARGET` |
+| Selected | `Lock::Selected` | `TARGET  1.1 NM  LEFT` |
+| Acquiring | `Lock::Acquiring(share)` | `LOCKING  0.7 NM`, the bracket closes in |
+| Locked | `Lock::Locked` | `LOCKED  0.7 NM`, orange, closed frame |
+| Lost | `Lock::Lost`: there was a lock, and the grace is over | `LOCK LOST  0.6 NM  LEFT` |
+
+The bracket is only shown where the target really is in the picture. Beside the picture and behind the camera there is none, and the status line
+says `AHEAD`, `LEFT`, `RIGHT` or `BEHIND` instead.
+
+### Interfaces for the next packages
+
+| Name in `src/target.rs` | Use |
+|---|---|
+| `Targeting::locked() -> Option<Entity>` | **04.4:** the one question before a launch. A living enemy with a complete lock, or nobody. Remove the `expect(dead_code)` there |
+| `Targeting::state() -> Option<(Entity, Lock)>` | for instruments, effects and sound (04.7) |
+| `hud::mark_target` | bracket and status line; the final look belongs to 04.7 |
+
+- **Order in a tick:** `track` runs last, after `remove_destroyed`. A launch system beside `cannon::fire` therefore sees a lock whose target was
+  alive at the end of the tick before.
+- **A missile should remember the entity** it was launched at. `Targeting` may name somebody else a moment later.
+- **Enemies that fly (04.5)** need nothing here: `combat::position` uses the true place of whoever has a `FlightState`. Many systems expect exactly
+  one `FlightState`, that of the player, so enemies need a component of their own or those systems a marker for the player.
+- **Inputs still free:** L, V, Tab, Ctrl and the mouse among others; D-pad left and right, the left stick pressed, Select.
+
+### Deviations
+
+- **A mountain in between prevents the lock.** This was not asked for. It fits the cannon, whose shots stop there as well.
+- **Distances are in nautical miles**, like the knots and feet of the other instruments.
+- **`tools/target_practice.txt` has more targets** than in 04.2. The first one hangs where it was.
+- The controls in `docs/release/README-player.md` are still those of `v0.0.3`. They are updated with the mini-release 04.10.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --all-targets --locked -- -D warnings` | PASS |
+| `cargo test --locked` | PASS, 129 passed, 1 ignored (prints measurements); before 114 |
+| `cargo build --release --locked` | PASS |
+| Do the tests notice faults? 24 rules broken one at a time in a copy | PASS, each fault fails at least one test. One was missed at first, because the broken condition was not needed; it was removed |
+| `tools/target_lock.txt`, hidden KWin window, 1280x720, log read and pictures viewed | PASS with the F-14 on Radeon 890M and the F-16 on RTX 5070: order of the targets, lock, pause, loss, replacement, restart and crash as noted in the script. No errors in the log |
+| `tools/cannon.txt` and `tools/combat_damage.txt` of 04.1 and 04.2 | PASS, 13 hits from 92 to 0 and all health values as before |
+| Real key events in the running game, X11 | PASS on RTX 5070: K, G (held 0.6 s: one change), K in the pause (nothing), K together with D, Shift and J, R, C |
+| Frame rate, 1920x1080, VSync off | Radeon 890M, fjord, three runs of each version in turn, two values per run: version before 63.4 to 67.8 FPS, this one 66.0 to 70.4 FPS. With four more aircraft in the scene 58.8 to 60.0 FPS without and 59.6 to 60.0 FPS with a lock. The computer was in its power-saving profile, so these values cannot be compared with the 83 FPS noted for 04.2 |
+| Flown by Daniel, target practice, F-14, RTX 5070, 2026-12-24 | About 70 s: four locks on the first target, lost each time when turning away and built up again on the next approach; 12 hits, 4 health left. No errors. Accepted, no remarks on single values. Changing to another target and the replacement after a kill did not occur in this flight |
+| Physical gamepad | **NOT RUN**, none tried. The right stick is covered by a test with simulated gamepad events |
+| Radeon 780M, Windows | **NOT RUN**, not available |
+
+Repeat in the running game:
+
+    cargo run --release -- --size 1280x720 --script tools/target_lock.txt --out screenshots/target
+
+### Acceptance of 04.3
+
+| Point | Result |
+|---|---|
+| Choosing among at least three test targets, with friends and others who cannot be chosen, is reproducible | PASS, test with six aircraft and a wreck over five restarts, script with four |
+| Switching has no conflict with other controls | PASS, tests for every input, key events |
+| The lock builds up with a valid target | PASS, 0.8 s within one tick at 8 to 240 FPS |
+| It is lost when the target is out of the aim, removed or destroyed | PASS, tests at five frame rates, script |
+| Switching begins anew, the grace works, a pause stops the time | PASS |
+| In the picture, beside it and at changing angles the display is right | PASS, tests in both views, through turns, climbs and a loop, pictures viewed |
+| The camera is unchanged | PASS, identical flight, camera and instruments in every frame |
+| Nothing left after a restart | PASS |
+| The cannon works without a lock | PASS, all tests and the script of 04.2 run without a target |
+| By hand | lock, loss and cannon: Daniel's flight. Changing the target: key events only. Gamepad: **NOT RUN** with a device |
+
+### Open points
+
+1. Daniel had no objection to 20 degrees and 3000 m after one short flight at a motionless target. Changing between targets has not been tried by
+   hand, and moving enemies come with 04.5.
+2. A friend looks like an enemy, both are the same grey F-16. Only the bracket tells them apart. This matters as soon as friends fly along.
+3. The bracket has a fixed size. Closer than about 300 m the target is larger than it. The final look belongs to 04.7.
+4. In two flights by hand the target was left with 4 health after 12 hits, and nothing in the picture says so. The display comes with 04.7, the
+   balancing with 04.9.

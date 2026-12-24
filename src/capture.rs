@@ -14,11 +14,12 @@ use crate::{
     aircraft::Aircraft,
     camera,
     cannon::Shot,
-    combat::{self, DamageRequest, Health, Hit, HitRadius, Team, TestTarget},
+    combat::{self, DamageRequest, Health, Hit, HitRadius, Team, TestTargets},
     config::Tuning,
     effects,
     flight::FlightState,
     input::{self, Actions, Controls},
+    target::{self, Lock, Targeting},
 };
 
 pub struct Options {
@@ -133,7 +134,32 @@ pub fn plugin(app: &mut App, options: Options) {
             .after(input::read_input)
             .run_if(not(in_state(GameState::Loading))),
     )
-    .add_systems(Update, print_hits);
+    .add_systems(Update, (print_hits, print_lock.after(target::switch)));
+}
+
+/// One line whenever the lock reaches another stage or another target.
+fn print_lock(
+    targeting: Res<Targeting>,
+    places: Query<&Transform>,
+    mut last: Local<Option<String>>,
+) {
+    let line = lock_line(&targeting, &places);
+    if last.as_ref() != Some(&line) {
+        println!("         {line}");
+        *last = Some(line);
+    }
+}
+
+fn lock_line(targeting: &Targeting, places: &Query<&Transform>) -> String {
+    let Some((target, lock)) = targeting.state() else {
+        return "no target".into();
+    };
+    let stage = match lock {
+        Lock::Acquiring(_) => "Acquiring".into(),
+        lock => format!("{lock:?}"),
+    };
+    let place = places.get(target).map_or(Vec3::NAN, |p| p.translation);
+    format!("target at {place:.0} {stage}")
 }
 
 fn print_hits(mut hits: MessageReader<Hit>) {
@@ -161,9 +187,9 @@ fn run_script(
     mode: Res<camera::CameraMode>,
     kind: Res<Aircraft>,
     state: Res<State<GameState>>,
-    entities: Query<()>,
+    counts: (Query<()>, Query<(), With<Shot>>),
     combatants: Query<(Entity, &Team, &Health, &HitRadius)>,
-    shots: Query<(), With<Shot>>,
+    mut targets: (ResMut<TestTargets>, Res<Targeting>, Query<&Transform>),
     mut focus: ResMut<Messages<WindowFocused>>,
     mut next: ResMut<NextState<GameState>>,
     mut exit: MessageWriter<AppExit>,
@@ -208,12 +234,13 @@ fn run_script(
                     fire: number(6) > 0.0,
                 });
             }
-            // target X Y Z HEADING
+            // target X Y Z HEADING [friend]
             "target" => {
-                commands.insert_resource(TestTarget(Some(
-                    Transform::from_xyz(number(1), number(2), number(3))
-                        .with_rotation(Quat::from_rotation_y(-number(4).to_radians())),
-                )));
+                let place = Transform::from_xyz(number(1), number(2), number(3))
+                    .with_rotation(Quat::from_rotation_y(-number(4).to_radians()));
+                let friend = words.get(5).is_some_and(|word| word == "friend");
+                let team = if friend { Team::Player } else { Team::Enemy };
+                targets.0.0.push((team, place));
                 commands.run_system_cached(combat::reset);
             }
             // damage FROM TO AMOUNT
@@ -238,6 +265,7 @@ fn run_script(
                 }
             }
             "camera" => actions.camera = true,
+            "next_target" => actions.next_target = true,
             "pause" => actions.pause = true,
             "restart" => actions.restart = true,
             "fps" => actions.toggle_fps = true,
@@ -253,7 +281,7 @@ fn run_script(
             }
             // state LABEL: print where the aircraft is
             "state" => println!(
-                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {}{}",
+                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {} {}{}",
                 kind.id(),
                 words.get(1).map_or("", String::as_str),
                 aircraft.position,
@@ -264,8 +292,9 @@ fn run_script(
                 aircraft.afterburner,
                 *mode,
                 state.get(),
-                entities.iter().count(),
-                shots.iter().count(),
+                counts.0.iter().count(),
+                counts.1.iter().count(),
+                lock_line(&targets.1, &targets.2),
                 combatants
                     .iter()
                     .map(|(_, team, health, radius)| format!(
