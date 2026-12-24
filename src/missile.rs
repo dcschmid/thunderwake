@@ -1,0 +1,833 @@
+//! Guided missiles, the second weapon: few, slow to reload, and only for a locked target. They are a
+//! game rule and no model of real ones.
+//!
+//! `launch` answers the button, `fly` moves the missiles in every tick between `cannon::fly_shots` and
+//! `combat::apply_damage`. Like a shot, a missile never changes health itself, it writes a
+//! `DamageRequest`. What it looks like is up to `effects::draw_missiles`.
+
+use bevy::prelude::*;
+
+use crate::{
+    cannon::{Scenery, entry},
+    combat::{self, DamageRequest, Health, HitRadius, Team},
+    config::Tuning,
+    flight::FlightState,
+    input::Actions,
+    target::Targeting,
+};
+
+/// Missiles start this far below the aircraft centre, clear of the belly.
+const DROP: f32 = 2.5;
+
+/// The missiles an aircraft still carries.
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub struct Rack {
+    left: u32,
+    /// Seconds until the next one may leave.
+    cooldown: f32,
+}
+
+/// What the button would do now.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Readiness {
+    Empty,
+    Reloading,
+    NoLock,
+    Ready,
+}
+
+impl Rack {
+    pub fn new(missiles: u32) -> Self {
+        Self {
+            left: missiles,
+            cooldown: 0.0,
+        }
+    }
+
+    pub fn left(&self) -> u32 {
+        self.left
+    }
+
+    /// Both the launch and the instruments ask this, so they cannot disagree.
+    pub fn readiness(&self, locked: bool) -> Readiness {
+        if self.left == 0 {
+            Readiness::Empty
+        } else if self.cooldown > 0.0 {
+            Readiness::Reloading
+        } else if !locked {
+            Readiness::NoLock
+        } else {
+            Readiness::Ready
+        }
+    }
+}
+
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub struct Missile {
+    owner: Entity,
+    team: Team,
+    /// The one it was launched at, and the only one it can hit. `None` once it has lost it.
+    target: Option<Entity>,
+    pub position: Vec3,
+    /// Length 1.
+    pub direction: Vec3,
+    pub speed: f32,
+    /// Seconds until it disappears.
+    remaining: f32,
+}
+
+#[cfg(test)]
+impl Missile {
+    pub fn test(team: Team, target: Entity, position: Vec3, velocity: Vec3) -> Self {
+        let (direction, speed) = velocity.normalize_and_length();
+        Self {
+            owner: Entity::PLACEHOLDER,
+            team,
+            target: Some(target),
+            position,
+            direction,
+            speed,
+            remaining: 8.0,
+        }
+    }
+}
+
+/// A missile has hit its target or the ground. Only for the eye, the damage is a `Hit`.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Impact {
+    pub position: Vec3,
+}
+
+/// The button. In `Update`, because a press lasts one frame, and that may hold no tick or many. Only a
+/// missile that really leaves is taken from the rack. After a crash the state is no longer `Flying`,
+/// and a wreck has no lock either.
+pub fn launch(
+    mut commands: Commands,
+    actions: Res<Actions>,
+    tuning: Res<Tuning>,
+    targeting: Res<Targeting>,
+    player: Single<(Entity, &FlightState, &Team, &mut Rack)>,
+) {
+    let (owner, flight, &team, mut rack) = player.into_inner();
+    let target = targeting.locked();
+    let ready = rack.readiness(target.is_some()) == Readiness::Ready;
+    if !actions.launch || !ready {
+        return;
+    }
+    let t = &tuning.combat;
+    rack.left -= 1;
+    rack.cooldown = t.missile_cooldown;
+    let right = Vec3::new(flight.heading.cos(), 0.0, flight.heading.sin());
+    let position = flight.position - right.cross(flight.forward()) * DROP;
+    commands.spawn((
+        Missile {
+            owner,
+            team,
+            target,
+            position,
+            direction: flight.forward(),
+            speed: flight.speed,
+            remaining: t.missile_lifetime,
+        },
+        Transform::from_translation(position),
+        Visibility::default(),
+    ));
+}
+
+/// Steers each missile towards its target, never faster than it can turn, and moves it. One that has
+/// lost its target, because that is gone or lies behind it, flies straight on for a moment and
+/// disappears. It never looks for another one.
+pub fn fly(
+    mut commands: Commands,
+    time: Res<Time>,
+    tuning: Res<Tuning>,
+    scenery: Scenery,
+    targets: Query<(&Team, &Health, &HitRadius, &Transform, Option<&FlightState>)>,
+    mut racks: Query<&mut Rack>,
+    mut missiles: Query<(Entity, &mut Missile)>,
+    mut requests: MessageWriter<DamageRequest>,
+    mut impacts: MessageWriter<Impact>,
+) {
+    let dt = time.delta_secs();
+    let t = &tuning.combat;
+    for mut rack in &mut racks {
+        rack.cooldown = (rack.cooldown - dt).max(0.0);
+    }
+    for (entity, mut missile) in &mut missiles {
+        let from = missile.position;
+        let target = missile.target.and_then(|target| {
+            let (team, health, radius, place, flight) = targets.get(target).ok()?;
+            let centre = combat::position(place, flight);
+            let ahead = missile.direction.dot(centre - from) > -radius.0;
+            (*team != missile.team && health.alive() && ahead).then_some((
+                target,
+                centre,
+                radius.0 + t.missile_reach,
+            ))
+        });
+        if let Some((_, centre, _)) = target {
+            let wanted = (centre - from).normalize_or(missile.direction);
+            let most = t.missile_turn_rate.to_radians() * dt;
+            missile.direction = missile.direction.rotate_towards(wanted, most).normalize();
+        } else if missile.target.take().is_some() {
+            missile.remaining = missile.remaining.min(t.missile_linger);
+        }
+        // Launched by something faster, it stays as fast.
+        if missile.speed < t.missile_speed {
+            missile.speed = (missile.speed + t.missile_acceleration * dt).min(t.missile_speed);
+        }
+        let way = missile.direction * missile.speed * dt;
+        missile.position += way;
+        missile.remaining -= dt;
+
+        let hit = target
+            .and_then(|(target, centre, radius)| Some((entry(from, way, centre, radius)?, target)));
+        let wall = scenery.contact(from, way);
+        if let Some((share, target)) = hit
+            && wall.is_none_or(|wall| share <= wall)
+        {
+            requests.write(DamageRequest {
+                attacker: missile.owner,
+                team: missile.team,
+                target,
+                amount: t.missile_damage,
+            });
+        }
+        let end = [hit.map(|(share, _)| share), wall];
+        if let Some(share) = end.into_iter().flatten().min_by(f32::total_cmp) {
+            impacts.write(Impact {
+                position: from + way * share,
+            });
+            commands.entity(entity).despawn();
+        } else if missile.remaining <= 0.0 {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        GameState,
+        combat::tests::{Fight, PLACE},
+        landmarks::Obstacle,
+        target::tests::{START, range},
+    };
+    use KeyCode::*;
+
+    const TICK: f32 = 1.0 / 120.0;
+    const FRAME_RATES: [f64; 5] = [8.0, 30.0, 60.0, 144.0, 240.0];
+
+    /// Every tick of every missile, and when each was launched.
+    #[derive(Resource, Default)]
+    struct Flown {
+        launches: Vec<(f64, Missile)>,
+        ticks: Vec<Missile>,
+        impacts: Vec<Vec3>,
+    }
+
+    /// The shooting range of the target tests, with a record of all missiles.
+    fn missile_range() -> Fight {
+        let mut fight = range();
+        fight
+            .game
+            .app
+            .init_resource::<Flown>()
+            .add_observer(
+                |new: On<Add<Missile>>,
+                 time: Res<Time<Virtual>>,
+                 missiles: Query<&Missile>,
+                 mut flown: ResMut<Flown>| {
+                    let missile = *missiles.get(new.entity).unwrap();
+                    flown.launches.push((time.elapsed_secs_f64(), missile));
+                },
+            )
+            .add_systems(
+                FixedUpdate,
+                (|missiles: Query<&Missile>,
+                  mut impacts: MessageReader<Impact>,
+                  mut flown: ResMut<Flown>| {
+                    flown.ticks.extend(&missiles);
+                    flown.impacts.extend(impacts.read().map(|i| i.position));
+                })
+                .after(fly),
+            );
+        fight
+    }
+
+    impl Fight {
+        fn rack(&self) -> Rack {
+            *self.game.app.world().get::<Rack>(self.player).unwrap()
+        }
+
+        fn missiles(&mut self) -> Vec<Missile> {
+            let world = self.game.app.world_mut();
+            world.query::<&Missile>().iter(world).copied().collect()
+        }
+
+        fn flown(&self) -> &Flown {
+            self.game.app.world().resource::<Flown>()
+        }
+
+        /// A missile that nobody launched.
+        fn throw(&mut self, missile: Missile) {
+            let world = self.game.app.world_mut();
+            world.spawn((missile, Transform::default(), Visibility::default()));
+        }
+
+        /// Presses the button, which must do nothing at all.
+        fn refused(&mut self, why: &str) {
+            let (left, count) = (self.rack().left, self.missiles().len());
+            for key in [KeyL, KeyV] {
+                self.game.tap(key);
+                self.game.frames(1);
+                assert_eq!(self.rack().left, left, "{why}");
+                assert_eq!(self.missiles().len(), count, "{why}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_launch_takes_exactly_one_missile_off_the_rack() {
+        for fps in FRAME_RATES {
+            for key in [KeyL, KeyV] {
+                let mut fight = missile_range();
+                fight.game.fps = fps;
+                assert_eq!(fight.rack(), Rack::new(4));
+                let target = fight.lock_on();
+                let flight = fight.game.flight();
+                fight.game.tap(key);
+                assert_eq!(fight.rack().left, 3, "{fps} FPS");
+                assert_eq!(fight.missiles().len(), 1, "{fps} FPS");
+                let launched = fight.flown().launches[0].1;
+                assert_eq!(
+                    (launched.owner, launched.team),
+                    (fight.player, Team::Player)
+                );
+                assert_eq!(launched.target, Some(target));
+                assert_eq!(launched.speed, flight.speed);
+                assert!(launched.direction.distance(flight.forward()) < 1e-5);
+                // Nothing is hit in the moment of the launch.
+                assert!(fight.log().hits.is_empty());
+                assert_eq!(fight.health(target), Some(100.0));
+            }
+        }
+    }
+
+    #[test]
+    fn a_missile_starts_below_the_aircraft_whatever_that_does() {
+        for keys in [&[][..], &[KeyS], &[KeyW], &[KeyD], &[KeyS, KeyA]] {
+            let mut fight = missile_range();
+            fight.lock_on();
+            fight.game.hold(keys);
+            fight.game.frames(12);
+            // The launch is after the ticks of its frame.
+            fight.game.tap(KeyL);
+            let flight = fight.game.flight();
+            let start = fight.flown().launches[0].1;
+            let below = start.position - flight.position;
+            assert!((below.length() - DROP).abs() < 1e-3, "{keys:?}");
+            assert!(below.dot(flight.forward()).abs() < 1e-3, "{keys:?}");
+            assert!(below.y < -0.8 * DROP, "{keys:?}: {below}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_lost_when_no_missile_can_leave() {
+        for fps in FRAME_RATES {
+            let mut fight = missile_range();
+            fight.game.fps = fps;
+            fight.refused("nobody chosen");
+            fight.game.tap(KeyK);
+            fight.refused("still locking");
+            fight.game.fly(1.0);
+            let target = fight.targeting().locked().unwrap();
+            fight.game.tap(Escape);
+            fight.refused("paused");
+            assert_eq!(fight.game.state(), GameState::Paused);
+            fight.game.tap(Escape);
+            fight.game.frames(1);
+            assert!(fight.missiles().is_empty(), "not made up for later");
+
+            fight.game.tap(KeyL);
+            assert_eq!(fight.missiles().len(), 1);
+            fight.refused("reloading");
+            fight.game.tap(Escape);
+            fight.game.fly(3.0);
+            fight.game.tap(Escape);
+            fight.game.frames(1);
+            fight.refused("the pause does not reload");
+
+            // To the side, out of the aim.
+            fight.game.place(START, 1.5, 190.0);
+            fight.game.fly(2.0);
+            assert!(fight.targeting().state().is_some() && fight.missiles().is_empty());
+            fight.refused("lock lost");
+            assert_eq!(fight.rack().left, 3);
+            assert_eq!(fight.health(target), Some(60.0));
+
+            // `crash` waits for 240 frames, which must be long enough to fall.
+            fight.game.fps = fps.min(120.0);
+            fight.game.crash();
+            fight.refused("crashed");
+            assert!(fight.missiles().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_wreck_launches_nothing() {
+        // Pressed in the frame of the crash. At 8 FPS that holds 15 ticks.
+        for fps in [8.0, 60.0, 120.0] {
+            let mut fight = missile_range();
+            fight.game.fps = fps;
+            let enemy = fight.lock_on();
+            fight.request(enemy, Team::Enemy, fight.player, 100.0);
+            fight.game.tap(KeyL);
+            assert_eq!(fight.rack().left, 4, "{fps} FPS");
+            fight.game.frames(2);
+            assert_eq!(fight.game.state(), GameState::Crashed);
+            assert!(fight.flown().launches.is_empty(), "{fps} FPS");
+        }
+    }
+
+    #[test]
+    fn holding_the_button_launches_only_one() {
+        for fps in FRAME_RATES {
+            let mut fight = missile_range();
+            fight.game.fps = fps;
+            fight.tuning().combat.missile_damage = 1.0;
+            fight.game.place(START + Vec3::Z * 1500.0, 0.0, 190.0);
+            fight.lock_on();
+            fight.game.hold(&[KeyL]);
+            fight.game.fly(4.0);
+            assert_eq!(fight.flown().launches.len(), 1, "{fps} FPS");
+            assert_eq!(fight.rack().left, 3);
+            fight.game.release(&[KeyL]);
+            fight.game.frames(1);
+            fight.game.tap(KeyL);
+            assert_eq!(fight.flown().launches.len(), 2, "{fps} FPS");
+        }
+    }
+
+    #[test]
+    fn four_missiles_one_and_a_half_seconds_apart() {
+        for fps in FRAME_RATES {
+            let mut fight = missile_range();
+            fight.game.fps = fps;
+            fight.tuning().combat.missile_damage = 1.0;
+            fight.game.place(START + Vec3::Z * 1700.0, 0.0, 190.0);
+            let target = fight.lock_on();
+            // Hammering on the button.
+            for _ in 0..(9.0 * fps) as usize / 2 {
+                fight.game.tap(KeyL);
+                fight.game.frames(1);
+            }
+            let launches = &fight.flown().launches;
+            assert_eq!(launches.len(), 4, "{fps} FPS");
+            for pair in launches.windows(2) {
+                let pause = pair[1].0 - pair[0].0;
+                // Every second frame there is a press, and every tick counts down.
+                let late = 3.0 / fps + 2.0 * TICK as f64;
+                assert!((1.499..1.5 + late).contains(&pause), "{fps} FPS: {pause} s");
+            }
+            assert_eq!(fight.rack().left, 0);
+            fight.refused("empty");
+            fight.game.fly(3.0);
+            fight.refused("empty for good");
+            assert_eq!(fight.log().hits.len(), 4, "{fps} FPS");
+            assert_eq!(fight.health(target), Some(96.0));
+        }
+    }
+
+    #[test]
+    fn a_missile_flies_the_same_way_at_every_frame_rate() {
+        let flown = FRAME_RATES.map(|fps| {
+            let mut fight = missile_range();
+            fight.game.fps = fps;
+            let enemy = fight.enemy();
+            let from = PLACE + Vec3::new(500.0, -150.0, 900.0);
+            fight.throw(Missile::test(Team::Player, enemy, from, Vec3::Z * -200.0));
+            fight.game.fly(4.0);
+            assert_eq!(fight.health_after_each_hit(), [60.0], "{fps} FPS");
+            assert_eq!(fight.flown().impacts.len(), 1, "{fps} FPS");
+            fight.flown().ticks.clone()
+        });
+        assert!(flown[0].len() > 150);
+        assert!(flown.iter().all(|other| *other == flown[0]));
+    }
+
+    #[test]
+    fn it_turns_and_accelerates_within_its_limits() {
+        let t = Tuning::default().combat;
+        let from = PLACE + Vec3::new(0.0, 100.0, 1500.0);
+        for (degrees, speed) in [(0.0, 190.0), (20.0, 285.0), (60.0, 470.0), (85.0, 900.0)] {
+            for axis in [Vec3::Y, Vec3::X, Vec3::new(0.6, 0.8, 0.0)] {
+                let mut fight = missile_range();
+                let enemy = fight.enemy();
+                let aim = (PLACE - from).normalize();
+                let way = Quat::from_axis_angle(axis, f32::to_radians(degrees)) * aim * speed;
+                let first = Missile::test(Team::Player, enemy, from, way);
+                fight.throw(first);
+                fight.game.fly(5.0);
+                let what = format!("{degrees} degrees at {speed} m/s around {axis}");
+                assert_eq!(fight.health_after_each_hit(), [60.0], "{what}");
+                let mut last = first;
+                let mut axis = Vec3::ZERO;
+                for &now in &fight.flown().ticks {
+                    let turn = last.direction.angle_between(now.direction).to_degrees();
+                    assert!(turn <= t.missile_turn_rate * TICK + 0.05, "{what}: {turn}");
+                    // In one curve, without swinging from side to side.
+                    let around = last.direction.cross(now.direction);
+                    // The angle is only exact to 0.02 degrees, so 0.06 back and forth do not count.
+                    assert!(axis.dot(around) >= -1e-6, "{what}");
+                    axis = around;
+                    let gain = now.speed - last.speed;
+                    assert!((-1e-3..=t.missile_acceleration * TICK + 1e-3).contains(&gain));
+                    assert!(now.speed <= t.missile_speed.max(speed) + 1e-3, "{what}");
+                    let step = now.position - last.position;
+                    let expected = now.direction * now.speed * TICK;
+                    assert!(step.distance(expected) < 2e-3, "{what}");
+                    last = now;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_its_own_target_is_hit_and_only_once() {
+        for fps in FRAME_RATES {
+            let mut fight = missile_range();
+            fight.game.fps = fps;
+            let target = fight.lock_on();
+            // All of them exactly in the way.
+            let others = [Team::Player, Team::Enemy, Team::Player].map(|team| fight.spawn(team));
+            for (i, other) in others.into_iter().enumerate() {
+                fight.put(other, PLACE + Vec3::Z * (150.0 + 200.0 * i as f32));
+            }
+            fight.game.tap(KeyL);
+            assert_eq!(fight.flown().launches[0].1.target, Some(target));
+            fight.game.fly(4.0);
+            assert_eq!(fight.health_after_each_hit(), [60.0], "{fps} FPS");
+            let hit = &fight.log().hits[0];
+            assert_eq!((hit.attacker, hit.target), (fight.player, target));
+            let flight = fight.game.flight();
+            assert!(flight.position.z > PLACE.z, "still on the way there");
+            for other in others.into_iter().chain([fight.player]) {
+                assert_eq!(fight.health(other), Some(100.0), "{fps} FPS");
+            }
+            assert!(fight.missiles().is_empty());
+        }
+    }
+
+    #[test]
+    fn neither_the_owner_nor_its_side_can_be_a_target() {
+        for team in [Team::Player, Team::Enemy] {
+            let mut fight = missile_range();
+            let friend = fight.spawn_at(team, PLACE + Vec3::X * 300.0);
+            let target = if team == Team::Player {
+                fight.player
+            } else {
+                friend
+            };
+            let place = if team == Team::Player {
+                START
+            } else {
+                PLACE + Vec3::X * 300.0
+            };
+            let mut missile =
+                Missile::test(team, target, place + Vec3::X * 200.0, Vec3::X * -500.0);
+            missile.owner = target;
+            fight.throw(missile);
+            fight.game.fly(1.0);
+            assert_eq!(fight.health(target), Some(100.0));
+            assert!(fight.log().hits.is_empty() && fight.missiles().is_empty());
+            assert!(fight.flown().impacts.is_empty(), "it flies past");
+        }
+    }
+
+    #[test]
+    fn three_hits_destroy_the_target_and_the_fourth_missile_finds_nobody() {
+        for fps in [8.0, 60.0, 144.0] {
+            let mut fight = missile_range();
+            fight.game.fps = fps;
+            fight.tuning().combat.missile_cooldown = 0.0;
+            let target = fight.lock_on();
+            for _ in 0..4 {
+                fight.game.tap(KeyL);
+                fight.game.fly(0.25);
+            }
+            // Right behind the target, where the last missile comes by.
+            let bystander = fight.spawn(Team::Enemy);
+            fight.put(bystander, PLACE - Vec3::Z * 60.0);
+            assert_eq!(fight.missiles().len(), 4, "{fps} FPS");
+            fight.game.fly(4.0);
+            assert_eq!(
+                fight.health_after_each_hit(),
+                [60.0, 20.0, 0.0],
+                "{fps} FPS"
+            );
+            assert_eq!(fight.health(target), None);
+            assert_eq!(fight.health(bystander), Some(100.0), "{fps} FPS");
+            assert!(fight.missiles().is_empty());
+        }
+    }
+
+    #[test]
+    fn choosing_another_target_does_not_redirect_a_missile() {
+        for fps in FRAME_RATES {
+            // In the same frame as the launch, or on the way.
+            for together in [true, false] {
+                let mut fight = missile_range();
+                fight.game.fps = fps;
+                let first = fight.lock_on();
+                let second = fight.spawn_at(Team::Enemy, PLACE + Vec3::X * 250.0);
+                if together {
+                    fight.game.hold(&[KeyL, KeyK]);
+                    fight.game.frames(1);
+                } else {
+                    fight.game.tap(KeyL);
+                    fight.game.fly(0.5);
+                    fight.game.tap(KeyK);
+                }
+                assert_eq!(fight.flown().launches.len(), 1);
+                let chosen = |fight: &Fight| fight.targeting().state().map(|(target, _)| target);
+                assert_eq!(chosen(&fight), Some(second), "{fps} FPS");
+                fight.game.fly(3.0);
+                assert_eq!(fight.health(first), Some(60.0), "{fps} FPS");
+                assert_eq!(fight.health(second), Some(100.0), "{fps} FPS");
+                assert_eq!(chosen(&fight), Some(second), "{fps} FPS");
+            }
+        }
+    }
+
+    #[test]
+    fn without_its_target_it_flies_straight_on_and_disappears() {
+        for fps in FRAME_RATES {
+            for end in ["despawned", "shot down", "wreck"] {
+                let mut fight = missile_range();
+                fight.game.fps = fps;
+                fight.lock_on();
+                // To one side, so that it is in a curve.
+                let target = fight.enemy();
+                fight.put(target, PLACE + Vec3::X * 400.0);
+                fight.game.tap(KeyL);
+                fight.game.fly(0.5);
+                let bystander = fight.spawn(Team::Enemy);
+                let world = fight.game.app.world_mut();
+                match end {
+                    "despawned" => assert!(world.despawn(target)),
+                    "wreck" => world.get_mut::<Health>(target).unwrap().destroy(),
+                    _ => fight.request(fight.player, Team::Player, target, 100.0),
+                }
+                // Two ticks. At 240 FPS only every second frame holds one.
+                fight.game.frames(if fps > 200.0 { 4 } else { 2 });
+                let missile = fight.missiles()[0];
+                assert_eq!(missile.target, None, "{fps} FPS, {end}");
+                assert!(missile.remaining <= 0.5);
+                let ahead = missile.position + missile.direction * 100.0;
+                fight.put(bystander, ahead);
+                let seen = fight.flown().ticks.len();
+                fight.game.fly(0.6);
+                assert!(fight.missiles().is_empty(), "{fps} FPS");
+                let rest = &fight.flown().ticks[seen..];
+                assert!(rest.iter().all(|m| m.direction == missile.direction));
+                assert!(
+                    rest.last().unwrap().position.distance(ahead) > 20.0,
+                    "went past"
+                );
+                assert!(rest.len() <= 60, "{fps} FPS: {} ticks", rest.len());
+                assert_eq!(fight.health(bystander), Some(100.0));
+                assert!(fight.flown().impacts.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn one_that_has_flown_past_does_not_come_back() {
+        for side in [60.0, 150.0, 400.0] {
+            let mut fight = missile_range();
+            let enemy = fight.enemy();
+            // Far too close and too fast for the curve.
+            let from = PLACE + Vec3::X * side;
+            fight.throw(Missile::test(Team::Player, enemy, from, Vec3::Z * -700.0));
+            fight.game.fly(3.0);
+            assert!(fight.missiles().is_empty(), "{side} m");
+            assert!(fight.log().hits.is_empty(), "{side} m");
+            assert_eq!(fight.flown().ticks.last().unwrap().target, None);
+        }
+    }
+
+    #[test]
+    fn it_disappears_after_its_lifetime() {
+        let mut fight = missile_range();
+        fight.game.place(Vec3::new(0.0, 1500.0, 0.0), 0.0, 190.0);
+        let enemy = fight.enemy();
+        fight.put(enemy, Vec3::new(0.0, 1500.0, -9000.0));
+        let from = Vec3::new(0.0, 1500.0, -10.0);
+        fight.throw(Missile::test(Team::Player, enemy, from, Vec3::Z * -200.0));
+        fight.game.fly(7.9);
+        assert_eq!(fight.missiles().len(), 1);
+        fight.game.fly(0.2);
+        assert!(fight.missiles().is_empty() && fight.log().hits.is_empty());
+    }
+
+    #[test]
+    fn a_target_that_flies_straight_is_hit_from_every_side_and_a_hard_turn_may_help() {
+        const SIDES: usize = 24;
+        let hits = |speed: f32, turn: f32| {
+            let mut hits = 0;
+            for side in 0..SIDES {
+                let heading = side as f32 / SIDES as f32 * std::f32::consts::TAU;
+                let mut fight = missile_range();
+                let target = fight.enemy();
+                fight.game.app.add_systems(
+                    FixedUpdate,
+                    (move |time: Res<Time>, mut all: Query<&mut Transform>| {
+                        let angle = heading + turn * time.elapsed_secs();
+                        let way = Vec3::new(angle.sin(), 0.0, -angle.cos());
+                        if let Ok(mut place) = all.get_mut(target) {
+                            place.translation += way * speed * time.delta_secs();
+                        }
+                    })
+                    .before(fly),
+                );
+                let velocity = Quat::from_rotation_y(0.3) * Vec3::NEG_Z * 190.0;
+                fight.throw(Missile::test(Team::Player, target, START, velocity));
+                while !fight.missiles().is_empty() {
+                    fight.game.frames(1);
+                }
+                fight.game.frames(1);
+                hits += fight.log().hits.len();
+            }
+            println!("{speed} m/s, {turn} rad/s: {hits} of {SIDES}");
+            hits
+        };
+        assert_eq!(hits(190.0, 0.0), SIDES);
+        let (straight, turning) = (hits(285.0, 0.0), hits(285.0, 0.9));
+        assert!(straight > turning && straight >= SIDES * 3 / 4 && turning >= SIDES / 3);
+    }
+
+    #[test]
+    fn the_sea_and_solid_buildings_stop_missiles() {
+        let mut fight = missile_range();
+        let enemy = fight.enemy();
+        fight.put(enemy, Vec3::new(PLACE.x, -40.0, PLACE.z));
+        let from = PLACE + Vec3::new(0.0, -200.0, 800.0);
+        fight.throw(Missile::test(Team::Player, enemy, from, Vec3::Z * -400.0));
+        fight.game.fly(4.0);
+        assert!(fight.missiles().is_empty() && fight.log().hits.is_empty());
+        let impact = fight.flown().impacts[0];
+        assert!(impact.y.abs() < 1.0 && impact.z > PLACE.z, "{impact}");
+
+        // A wall 600 m before the aircraft; the target behind or in front of it.
+        for (target, health, speed) in [
+            (500.0, 100.0, 700.0),
+            (575.0, 100.0, 5000.0),
+            (612.0, 60.0, 5000.0),
+            (700.0, 60.0, 700.0),
+        ] {
+            let mut fight = missile_range();
+            fight.tuning().combat.missile_speed = speed;
+            let enemy = fight.enemy();
+            fight.put(enemy, PLACE + Vec3::Z * target);
+            fight.game.app.world_mut().spawn((
+                Obstacle {
+                    centre: Vec3::ZERO,
+                    half: Vec3::new(80.0, 80.0, 1.0),
+                },
+                GlobalTransform::from_translation(PLACE + Vec3::Z * 600.0),
+            ));
+            // At 5000 m/s the wall and the target near it are met in the same tick.
+            let from = PLACE + Vec3::Z * 1080.0;
+            fight.throw(Missile::test(Team::Player, enemy, from, Vec3::Z * -speed));
+            fight.game.fly(2.0);
+            assert_eq!(fight.health(enemy), Some(health), "target at {target}");
+            assert_eq!(fight.flown().impacts.len(), 1);
+            assert!(fight.missiles().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_pause_holds_missiles_in_the_air() {
+        let mut fight = missile_range();
+        fight.lock_on();
+        fight.game.tap(KeyL);
+        fight.game.fly(0.5);
+        fight.game.tap(Escape);
+        let (missiles, rack) = (fight.missiles(), fight.rack());
+        assert!(missiles.len() == 1 && rack.cooldown > 0.9);
+        fight.game.fly(10.0);
+        assert_eq!((fight.missiles(), fight.rack()), (missiles, rack));
+        fight.game.tap(Escape);
+        fight.game.fly(3.0);
+        assert_eq!(fight.health_after_each_hit(), [60.0]);
+    }
+
+    #[test]
+    fn a_restart_and_a_crash_leave_nothing() {
+        let mut fight = missile_range();
+        let entities = fight.game.entities();
+        for round in 0..12 {
+            // The restart has read the values from the file again.
+            fight.tuning().combat.missile_damage = 1.0;
+            fight.game.place(START + Vec3::Z * 1000.0, 0.0, 190.0);
+            fight.lock_on();
+            for _ in 0..=round % 4 {
+                fight.game.tap(KeyL);
+                fight.game.fly(1.55);
+            }
+            assert_eq!(fight.rack().left, 3 - round % 4, "round {round}");
+            assert!(!fight.missiles().is_empty(), "round {round}");
+            match round % 3 {
+                0 => {}
+                1 => fight.game.tap(Escape),
+                _ => {
+                    fight.game.crash();
+                    assert!(fight.missiles().is_empty(), "round {round}");
+                }
+            }
+            // Pressed together with the restart, nothing may slip into the new flight.
+            fight.game.hold(&[KeyL, KeyR]);
+            fight.game.frames(2);
+            fight.game.release(&[KeyL, KeyR, KeyW, KeyA, ShiftLeft]);
+            assert_eq!(fight.game.state(), GameState::Flying);
+            assert!(fight.missiles().is_empty(), "round {round}");
+            assert_eq!(fight.rack(), Rack::new(4), "round {round}");
+            assert_eq!(fight.game.entities(), entities, "round {round}");
+            let enemy = fight.enemy();
+            assert_eq!(fight.health(enemy), Some(100.0), "round {round}");
+            fight.game.fly(0.5);
+            assert!(fight.missiles().is_empty(), "round {round}");
+        }
+    }
+
+    #[test]
+    fn enemies_carry_none_but_one_of_theirs_would_find_the_player() {
+        // At 8 FPS the drawn aircraft is up to 24 m behind, three times the radius for a hit.
+        for fps in [8.0, 60.0, 240.0] {
+            let mut fight = missile_range();
+            fight.game.fps = fps;
+            let enemy = fight.enemy();
+            let rack = *fight.game.app.world().get::<Rack>(enemy).unwrap();
+            assert_eq!(rack.readiness(true), Readiness::Empty);
+            fight.game.fly(3.0);
+            assert!(fight.flown().launches.is_empty());
+
+            fight.game.place(START, 0.0, 190.0);
+            let from = START + Vec3::new(700.0, 100.0, -100.0);
+            fight.throw(Missile::test(
+                Team::Enemy,
+                fight.player,
+                from,
+                Vec3::X * -400.0,
+            ));
+            fight.game.fly(2.0);
+            assert_eq!(fight.health_after_each_hit(), [60.0], "{fps} FPS");
+            assert_eq!(fight.health(fight.player), Some(60.0), "{fps} FPS");
+            // It came as close as it has to, and not to where the aircraft was drawn.
+            let gap = fight.flown().impacts[0].distance(fight.log().hits[0].position);
+            assert!((gap - 20.0).abs() < 0.1, "{fps} FPS: {gap} m");
+        }
+    }
+}

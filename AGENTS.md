@@ -47,6 +47,7 @@ is not part of the repository.
 | `src/combat.rs` | teams, health, damage, destruction, reset; order of the fight within a tick |
 | `src/cannon.rs` | rate of fire, shots, hits |
 | `src/target.rs` | choosing a target and the lock; `Targeting::locked` for guided weapons |
+| `src/missile.rs` | missiles left on an aircraft (`Rack`), launch, flight, hits |
 | `src/camera.rs`, `src/hud.rs`, `src/effects.rs` | what is seen; they only read the simulation |
 | `src/aircraft.rs` | the F-14 and F-16 models and their moving parts |
 | `src/terrain.rs`, `src/environment.rs`, `src/landmarks.rs` | the world |

@@ -2,7 +2,8 @@
 
 Status: **04.1 done** (teams, health, damage) and **04.2 done** (cannon). Daniel flew 04.2 on 2026-12-24 and accepted it for now
 ("das passt erstmal"). There was no separate word on 04.1, which 04.2 builds on. **04.3 done** (choosing a target and locking on),
-flown by Daniel on 2026-12-24 and accepted ("danke das passt").
+flown by Daniel on 2026-12-24 and accepted ("danke das passt"). **04.4 done** (guided missiles), flown
+by Daniel on 2026-12-24 and accepted ("danke das passt").
 
 ## 04.1 Combat foundation, teams and damage
 
@@ -392,3 +393,158 @@ Repeat in the running game:
 3. The bracket has a fixed size. Closer than about 300 m the target is larger than it. The final look belongs to 04.7.
 4. In two flights by hand the target was left with 4 health after 12 hits, and nothing in the picture says so. The display comes with 04.7, the
    balancing with 04.9.
+
+## 04.4 Arcade guided missiles
+
+Start: `main` at `1fa3db1`, working tree clean, 129 tests passing.
+
+The player can launch four missiles per flight at a locked target. They fly there in a curve, with a glowing trail, and take 40 health per hit.
+Enemies carry none. They are a game rule and no model of real ones.
+
+### Try it by hand
+
+    cargo run --release -- --script tools/target_practice.txt
+
+**K** chooses a target, keep it in front of you until the bracket turns orange, then **L** or **V**, on the gamepad **D-pad right**.
+
+### What was added
+
+| File | Change |
+|---|---|
+| `src/missile.rs` | New: `Rack`, `Missile`, `Impact`, `launch`, `fly`, 20 tests |
+| `src/combat.rs` | `combatant` includes the `Rack`: `missiles` for the player, none for enemies. Missiles fly between the shots and the damage. Crash and restart remove shots and missiles with one function, `clear_air` |
+| `src/cannon.rs` | What stops a shot (ground, sea, solid buildings) is now `Scenery::contact`, and `entry` is public. Missiles use both, so there is no second calculation. The cannon behaves as before |
+| `src/effects.rs` | Body, flame and trail of a missile, a flash where it ends, 2 tests. Uses the ribbons of the existing trails |
+| `src/hud.rs` | Second line in the plate at the bottom, one line in the help panel, 1 test |
+| `src/input.rs`, `src/flight.rs` | `Actions::launch` for L, V and D-pad right |
+| `src/config.rs`, `assets/config/tuning.ron` | Nine values in the section `combat`, with limits |
+| `src/capture.rs`, `tools/tour.txt` | Script: `launch`; `state` prints missiles left and in the air; launches, impacts and the end of a missile print a line |
+| `src/main.rs`, `src/target.rs`, `src/tests.rs` | Wiring, test helpers made public. The test that locking changes neither flight nor picture now also launches |
+| `tools/missiles.txt`, `tools/target_practice.txt` | New scripted check (29 s); comment for practice by hand |
+
+No new dependency, no new asset. Flight, camera, cannon, lock and damage rules are unchanged.
+
+### Controls
+
+| Input | Why this one |
+|---|---|
+| L | beside K and J, for those who fly with W A S D |
+| V | below F and G, for those who fly with the arrow keys |
+| D-pad right | was free and is not pressed by accident. The left thumb leaves the stick for a moment, the aircraft then flies straight on |
+
+A on the gamepad stays free of it: it confirms in the pause and after a crash. T lies beside R, which restarts the flight.
+
+### Values
+
+In the section `combat` of `assets/config/tuning.ron`, applied by a restart, the same for both jets.
+
+| Value | Setting | Allowed | Reason |
+|---|---|---|---|
+| `missiles` | 4 | 0 to 99 | from the package |
+| `missile_damage` | 40 | 0.1 to 100,000 | from the package |
+| `missile_cooldown` | 1.5 s | 0 to 60 | from the package |
+| `missile_speed` | 700 m/s | 100 to 5000 | **own estimate.** Clearly faster than both jets (up to 470 m/s), slow enough to watch |
+| `missile_acceleration` | 350 m/s² | 1 to 100,000 | **own estimate.** It leaves at the speed of the aircraft, so it is seen moving away |
+| `missile_turn_rate` | 120 degrees/s | 1 to 720 | **own estimate**, chosen together with the next one, see below |
+| `missile_reach` | 12 m | 0 to 500 | **own estimate.** Added to `hit_radius`: it need not touch its target |
+| `missile_lifetime` | 8 s | 0.1 to 30 | **own estimate.** Reaches a target at the full lock range of 3000 m after about 5 s |
+| `missile_linger` | 0.5 s | 0 to 5 | **own estimate.** The remaining time after the target is lost |
+
+The first setting, 75 degrees/s without `missile_reach`, missed targets that only flew straight on. Measured in the game with the present values: one missile
+from 1200 m, 17 degrees off, target flying in 24 different directions.
+
+| Target | Hits |
+|---|---|
+| 190 m/s, straight | 24 of 24 |
+| 285 m/s, straight | 20 of 24 |
+| 285 m/s, turning 52 degrees/s | 15 of 24 |
+
+So a fast, hard turn helps, but is no guarantee. How enemies really fly comes with 04.5, the balancing with 04.9.
+
+### Rules
+
+- **A launch** needs the flight to be running, a missile, an elapsed cooldown and `Targeting::locked()`. Then exactly one is taken. Otherwise nothing changes, and the
+  press is not kept for later.
+- **One press, one missile.** Holding the button does nothing more. The cooldown counts in simulation ticks and stands still in a pause.
+- **It steers** towards the place where its target is now, never faster than `missile_turn_rate`. It does not calculate ahead.
+- **It can only hit its own target.** Friends, other enemies and its owner may be in the way, it flies past them. The damage goes through `DamageRequest`.
+- **Target lost** means destroyed, removed, or already behind the missile. It then flies straight on, is removed after at most `missile_linger` and never takes another one.
+- **Choosing another target** changes nothing for missiles in the air. Launch and change in the same frame: the missile goes to the old target.
+- **Ground, sea and solid buildings** stop it. The islands and mountains are ground.
+- **Crash and being shot down** remove all missiles, their trails fade away. **A restart** also removes trails and flashes and brings back four missiles
+  without a cooldown.
+
+| Status line | Meaning |
+|---|---|
+| `MISSILES 4  READY`, orange | the button launches one now. Launch and display ask the same function |
+| `NO LOCK` | no locked target |
+| `RELOADING` | cooldown |
+| `EMPTY` | none left until the restart |
+
+### Interfaces for the next packages
+
+| Name | Use |
+|---|---|
+| `missile::Rack`, `left()`, `readiness(locked)` | on every aircraft in the fight. For instruments (04.7) and for enemies, if they ever get missiles |
+| `missile::Impact { position }` | message where a missile hit something, also the ground. For effects and sound (04.7). A real hit is a `Hit` |
+| `cannon::Scenery::contact(from, way)` | the share of a way at which something solid is in it |
+| `effects::draw_missiles`, `effects::flash`, `hud::count_missiles` | placeholders, final look in 04.7 |
+
+- **Order in a tick:** `cannon::fire`, `cannon::fly_shots`, `missile::fly`, `apply_damage`, `remove_destroyed`, `target::track`. `launch` runs in `Update` directly before
+  `target::switch`.
+- **Enemies that move (04.5):** a missile finds them by `combat::position`, that is their `Transform` unless they have a `FlightState`. Move them in `FixedUpdate` before
+  `cannon::fire`.
+- **Enemy missiles stay disabled.** `launch` is for the player only, because `Targeting` is the choice of the player. `fly` already treats both sides alike: a test throws
+  one at the player. Whoever enables them must give a warning first, see the fairness rule of 04.6.
+- **Inputs still free:** T, Tab, Ctrl and the mouse among others; D-pad left, the left stick pressed, Select.
+
+### Deviations
+
+- **`missile_reach` was not asked for.** Without it the simple steering misses too often at the end of its curve. Aiming ahead would hit almost always, but would be close to a real
+  guidance method, which the package rules out. Side effect: a target whose centre is less than 20 m behind
+  a wall can be hit through it (cannon: 8 m).
+- **A target that is behind the missile counts as lost.** Otherwise it would circle around it until its lifetime ends.
+- **The trail glows orange at its beginning.** White alone disappeared in front of haze and mountains after one second.
+- The controls in `docs/release/README-player.md` are still those of `v0.0.3`. They are updated with the mini-release 04.10.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --all-targets --locked -- -D warnings` | PASS |
+| `cargo test --locked` | PASS, 152 passed, 1 ignored (prints measurements); before 129 |
+| `cargo build --release --locked` | PASS |
+| Do the tests notice faults? 26 rules broken one at a time in a copy | PASS after a correction. Five were missed at first: four tests were too weak and are stricter now, and one condition was not needed and was removed |
+| `tools/missiles.txt`, hidden KWin window, 1280x720, log read and pictures viewed | PASS with the F-14 on Radeon 890M and the F-16 on RTX 5070: every state as noted in the script, health 100, 60, 20, destroyed. The number of entities is the same as at the start once missile and trail are gone, and after the restart. No errors in the log |
+| `tools/target_lock.txt`, `tools/cannon.txt`, `tools/combat_damage.txt` | PASS, as before |
+| Real key events in the running game, X11, RTX 5070 | PASS: L without a lock (nothing), L held for 2.8 s (one), V (one), V in the cooldown (nothing), L in the pause (nothing), R (four again) |
+| Frame rate, 1920x1080, VSync off, Radeon 890M, over the sea, power-saving profile | 115.0 and 115.5 FPS without missiles, 114.8 and 113.4 FPS with three in the air |
+| Flown by Daniel, target practice, F-14, RTX 5070, 2026-12-24 | About 75 s: four launches, four hits. The first target went from 100 to 60, 20 and destroyed, the next one was chosen at once, then changed by hand and hit once. No errors. Accepted, no remarks on single values. Changing the target while a missile is in the air and a restart did not occur in this flight |
+| Physical gamepad | **NOT RUN**, none tried. D-pad right is covered by a test with simulated gamepad events |
+| Radeon 780M, Windows | **NOT RUN**, not available |
+
+Repeat in the running game:
+
+    cargo run --release -- --size 1280x720 --script tools/missiles.txt --out screenshots/missiles
+
+### Acceptance of 04.4
+
+| Point | Result |
+|---|---|
+| A valid launch makes exactly one missile and takes one | PASS, tests at 8 to 240 FPS, script, key events |
+| Without a lock, in the cooldown, empty and in a pause nothing is lost | PASS, the same; also while locking, after losing the lock and after a crash |
+| Tracking is bounded and independent of the frame rate | PASS, turn and speed checked in every tick; the way is identical in every tick at 8, 30, 60, 144 and 240 FPS |
+| The target is damaged exactly once by a hit | PASS, at five frame rates |
+| Own side and owner cannot be hit | PASS, tests with friends in the way and as target |
+| Losing the target or a restart leaves no missiles or references | PASS, tests for removed, shot down and flown past; entities counted over 12 restarts from flight, pause and crash |
+| Changing the target does not redirect a missile | PASS, on the way and in the same frame |
+| By hand: visibility, lock, four launches, ammunition and hit display | PASS with the keyboard, Daniel's flight. Gamepad: **NOT RUN** with a device |
+
+### Open points
+
+1. Speed, turning and reach are estimates. Daniel had no objection after one short flight at motionless targets. Moving enemies come with 04.5.
+2. Whether D-pad right is comfortable can only be said with a real gamepad in the hand.
+3. A hit shows a flash, but not how much health is left. That display comes with 04.7.
+4. The trail starts below the aircraft and passes under the camera for about a second, also behind the instruments. Final effects belong to 04.7.
+5. There is no sound yet (04.7).

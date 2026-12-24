@@ -19,6 +19,7 @@ use crate::{
     effects,
     flight::FlightState,
     input::{self, Actions, Controls},
+    missile::{Impact, Missile, Rack},
     target::{self, Lock, Targeting},
 };
 
@@ -134,7 +135,27 @@ pub fn plugin(app: &mut App, options: Options) {
             .after(input::read_input)
             .run_if(not(in_state(GameState::Loading))),
     )
-    .add_systems(Update, (print_hits, print_lock.after(target::switch)));
+    .add_systems(
+        Update,
+        (print_hits, print_lock.after(target::switch), print_missiles),
+    );
+}
+
+fn print_missiles(
+    launched: Query<(), Added<Missile>>,
+    mut gone: RemovedComponents<Missile>,
+    mut impacts: MessageReader<Impact>,
+    rack: Single<&Rack, With<FlightState>>,
+) {
+    for _ in &launched {
+        println!("         missile launched, {} left", rack.left());
+    }
+    for impact in impacts.read() {
+        println!("         missile impact at {:.0}", impact.position);
+    }
+    for _ in gone.read() {
+        println!("         missile gone");
+    }
 }
 
 /// One line whenever the lock reaches another stage or another target.
@@ -187,7 +208,12 @@ fn run_script(
     mode: Res<camera::CameraMode>,
     kind: Res<Aircraft>,
     state: Res<State<GameState>>,
-    counts: (Query<()>, Query<(), With<Shot>>),
+    counts: (
+        Query<()>,
+        Query<(), With<Shot>>,
+        Query<(), With<Missile>>,
+        Single<&Rack, With<FlightState>>,
+    ),
     combatants: Query<(Entity, &Team, &Health, &HitRadius)>,
     mut targets: (ResMut<TestTargets>, Res<Targeting>, Query<&Transform>),
     mut focus: ResMut<Messages<WindowFocused>>,
@@ -266,6 +292,7 @@ fn run_script(
             }
             "camera" => actions.camera = true,
             "next_target" => actions.next_target = true,
+            "launch" => actions.launch = true,
             "pause" => actions.pause = true,
             "restart" => actions.restart = true,
             "fps" => actions.toggle_fps = true,
@@ -281,7 +308,7 @@ fn run_script(
             }
             // state LABEL: print where the aircraft is
             "state" => println!(
-                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {} {}{}",
+                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {} missiles {} + {} {}{}",
                 kind.id(),
                 words.get(1).map_or("", String::as_str),
                 aircraft.position,
@@ -294,6 +321,8 @@ fn run_script(
                 state.get(),
                 counts.0.iter().count(),
                 counts.1.iter().count(),
+                counts.3.left(),
+                counts.2.iter().count(),
                 lock_line(&targets.1, &targets.2),
                 combatants
                     .iter()

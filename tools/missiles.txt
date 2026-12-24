@@ -1,0 +1,76 @@
+# Sprint 04.4: guided missiles in the running game (29 s).
+#   cargo run --release -- --size 1280x720 --script tools/missiles.txt --out screenshots/missiles
+# Commands are explained in tools/tour.txt. Launches, impacts and hits print a line. `missiles 3 + 1` means three left, one in the air.
+
+0     help
+0     input 0 0 0 0
+0     target -1385 300 3700 90         # A, straight ahead
+0     target -1000 380 3300 90         # B, to the right and higher
+0     target -1385 300 5000 90 friend  # in the way, never hit
+0     pose  -1385 300 5700 0 190
+0.8   state start                      # 4 + 0
+0.8   shot  1_no_lock
+
+# Without a lock nothing leaves, and nothing is lost
+0.9   launch
+1     next_target
+1.3   launch
+1.5   state refused                    # 4 + 0
+2.2   state locked
+2.2   shot  2_ready
+
+# One launch, then the cooldown
+2.3   launch
+2.5   shot  3_launched
+2.6   launch
+2.7   state launched                   # 3 + 1
+2.8   pause
+2.9   launch
+4     state paused                     # 3 + 1
+4     shot  4_paused
+4.2   pause
+4.3   next_target                      # B, the missile still flies to A
+4.7   shot  5_tracking
+6.45  shot  5_impact
+7     state hit                        # A 60, B 100, 3 + 0
+
+# Curves: from the side, up and to the right
+7.1   pose  -1385 200 5700 0 190
+7.2   next_target
+7.3   next_target                      # B
+8.3   launch
+8.8   shot  6_curve
+9.6   shot  7_curve
+14.6  state hit_b                      # B 60, the trail is gone again
+
+# All four, one after the other. The third hit destroys A, the fourth finds nothing and disappears
+14.7  pose  -1385 300 6400 0 190
+14.8  next_target
+15.8  launch
+17.4  launch
+19    launch
+20.5  state three                      # 1 left
+20.6  launch
+20.8  state empty                      # 0 left
+20.9  shot  8_empty
+22.2  launch
+23.5  state after                      # A gone, none in the air
+
+# Crash and restart
+23.6  pose  -1385 90 5700 0 285
+23.7  next_target
+24.6  launch
+24.7  input 0 -1 0 0
+26    state sea                        # Crashed, none in the air
+26.2  input 0 0 0 0
+26.2  restart
+26.4  state restarted                  # 4 + 0
+
+# The view from above
+26.5  camera
+26.5  pose  -1385 300 4400 0 190
+26.6  next_target
+27.6  launch
+27.75 shot  9_overview
+28    camera
+28.8  quit

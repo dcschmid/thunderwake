@@ -31,6 +31,8 @@ pub struct Actions {
     pub camera: bool,
     /// Chooses a target, or the next one, see `target::switch`.
     pub next_target: bool,
+    /// Launches one missile, see `missile::launch`.
+    pub launch: bool,
     pub pause: bool,
     pub restart: bool,
     pub confirm: bool,
@@ -113,6 +115,8 @@ pub fn read_input(
         camera: keys.just_pressed(KeyCode::KeyC),
         // Each beside a trigger: K next to J, G next to F.
         next_target: keys.any_just_pressed([KeyCode::KeyK, KeyCode::KeyG]),
+        // And the next key again: L next to K, V below F and G.
+        launch: keys.any_just_pressed([KeyCode::KeyL, KeyCode::KeyV]),
         pause: keys.just_pressed(KeyCode::Escape),
         restart: keys.just_pressed(KeyCode::KeyR),
         confirm: keys.just_pressed(KeyCode::Enter),
@@ -139,6 +143,7 @@ pub fn read_input(
         c.fire |= tapped(GamepadButton::East);
         a.camera |= pad.just_pressed(GamepadButton::North);
         a.next_target |= pad.just_pressed(GamepadButton::RightThumb);
+        a.launch |= pad.just_pressed(GamepadButton::DPadRight);
         a.pause |= pad.just_pressed(GamepadButton::Start);
         a.restart |= pad.just_pressed(GamepadButton::West);
         a.confirm |= pad.just_pressed(GamepadButton::South);
@@ -413,6 +418,10 @@ mod tests {
             next_target: true,
             ..default()
         };
+        let launch = Actions {
+            launch: true,
+            ..default()
+        };
         let pause = Actions {
             pause: true,
             ..default()
@@ -427,6 +436,9 @@ mod tests {
             ("R", key(KeyCode::KeyR), restart),
             ("K", key(KeyCode::KeyK), next_target),
             ("G", key(KeyCode::KeyG), next_target),
+            ("L", key(KeyCode::KeyL), launch),
+            ("V", key(KeyCode::KeyV), launch),
+            ("D-pad right", button(GamepadButton::DPadRight), launch),
             ("Y", button(GamepadButton::North), camera),
             (
                 "right stick",

@@ -5,19 +5,20 @@
 //! happens once per aircraft, and `remove_destroyed` acts on it in the same tick. Effects, sounds and
 //! instruments only read `Hit`, they never change health.
 //!
-//! Order within a tick: `flight::fly`, `cannon::fire`, `cannon::fly_shots`, `apply_damage`,
-//! `remove_destroyed`, `target::track`. So a shot sees where everybody is now and counts in the tick
-//! in which it hits, and nobody aims at a target that is gone.
+//! Order within a tick: `flight::fly`, `cannon::fire`, `cannon::fly_shots`, `missile::fly`,
+//! `apply_damage`, `remove_destroyed`, `target::track`. So a shot sees where everybody is now and
+//! counts in the tick in which it hits, and nobody aims at a target that is gone.
 
 use bevy::prelude::*;
 
 use crate::{
     GameState,
     aircraft::Aircraft,
-    cannon::{self, Cannon},
+    cannon::{self, Cannon, Shot},
     config::{CombatTuning, Tuning},
     flight::{self, Crashed, FlightState},
     hud,
+    missile::{self, Impact, Missile, Rack},
     target::{self, Targeting},
 };
 
@@ -55,16 +56,18 @@ impl Health {
 pub struct HitRadius(pub f32);
 
 /// What makes an aircraft part of the fight, as new.
-pub fn combatant(team: Team, t: &CombatTuning) -> (Team, Health, HitRadius, Cannon) {
-    let health = match team {
-        Team::Player => t.player_health,
-        Team::Enemy => t.enemy_health,
+pub fn combatant(team: Team, t: &CombatTuning) -> (Team, Health, HitRadius, Cannon, Rack) {
+    let (health, missiles) = match team {
+        Team::Player => (t.player_health, t.missiles),
+        // Enemies carry none before the player is warned of them, see package 04.6 and 04.7.
+        Team::Enemy => (t.enemy_health, 0),
     };
     (
         team,
         Health(health),
         HitRadius(t.hit_radius),
         Cannon::default(),
+        Rack::new(missiles),
     )
 }
 
@@ -110,6 +113,7 @@ pub struct TestTargets(pub Vec<(Team, Transform)>);
 pub fn plugin(app: &mut App) {
     app.add_message::<DamageRequest>()
         .add_message::<Hit>()
+        .add_message::<Impact>()
         .init_resource::<TestTargets>()
         .init_resource::<Targeting>()
         .add_systems(
@@ -117,6 +121,7 @@ pub fn plugin(app: &mut App) {
             (
                 cannon::fire,
                 cannon::fly_shots,
+                missile::fly,
                 apply_damage,
                 remove_destroyed,
                 target::track,
@@ -127,12 +132,14 @@ pub fn plugin(app: &mut App) {
         )
         .add_systems(
             Update,
-            target::switch
+            // Pressed together, the missile still goes to the target that was locked.
+            (missile::launch, target::switch)
+                .chain()
                 .after(crate::change_state)
                 .before(hud::mark_target)
                 .run_if(in_state(GameState::Flying)),
         )
-        .add_systems(OnEnter(GameState::Crashed), cannon::clear);
+        .add_systems(OnEnter(GameState::Crashed), clear_air);
 }
 
 fn apply_damage(
@@ -197,6 +204,13 @@ fn remove_destroyed(
     }
 }
 
+/// Removes everything that was fired, at the end of a flight and before a new one.
+fn clear_air(mut commands: Commands, fired: Query<Entity, Or<(With<Shot>, With<Missile>)>>) {
+    for entity in &fired {
+        commands.entity(entity).despawn();
+    }
+}
+
 /// Everybody as new, and nothing left on its way from the flight before.
 pub fn reset(
     mut commands: Commands,
@@ -206,13 +220,15 @@ pub fn reset(
     mut targeting: ResMut<Targeting>,
     mut requests: ResMut<Messages<DamageRequest>>,
     mut hits: ResMut<Messages<Hit>>,
+    mut impacts: ResMut<Messages<Impact>>,
     player: Single<Entity, With<FlightState>>,
     others: Query<Entity, (With<Team>, Without<FlightState>)>,
 ) {
     requests.clear();
     hits.clear();
+    impacts.clear();
     *targeting = default();
-    commands.run_system_cached(cannon::clear);
+    commands.run_system_cached(clear_air);
     commands
         .entity(*player)
         .insert(combatant(Team::Player, &tuning.combat));

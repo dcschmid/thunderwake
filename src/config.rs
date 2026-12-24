@@ -91,6 +91,15 @@ pub struct CombatTuning {
     pub lock_angle: f32,
     pub lock_time: f32,
     pub lock_grace: f32,
+    pub missiles: u32,
+    pub missile_damage: f32,
+    pub missile_cooldown: f32,
+    pub missile_speed: f32,
+    pub missile_acceleration: f32,
+    pub missile_turn_rate: f32,
+    pub missile_reach: f32,
+    pub missile_lifetime: f32,
+    pub missile_linger: f32,
 }
 
 /// Response of gamepad sticks and triggers, in shares of their travel.
@@ -230,6 +239,19 @@ impl CombatTuning {
             ("lock_angle", self.lock_angle, 1.0..=90.0),
             ("lock_time", self.lock_time, 0.01..=10.0),
             ("lock_grace", self.lock_grace, 0.0..=5.0),
+            ("missiles", self.missiles as f32, 0.0..=99.0),
+            ("missile_damage", self.missile_damage, 0.1..=100_000.0),
+            ("missile_cooldown", self.missile_cooldown, 0.0..=60.0),
+            ("missile_speed", self.missile_speed, 100.0..=5000.0),
+            (
+                "missile_acceleration",
+                self.missile_acceleration,
+                1.0..=100_000.0,
+            ),
+            ("missile_turn_rate", self.missile_turn_rate, 1.0..=720.0),
+            ("missile_reach", self.missile_reach, 0.0..=500.0),
+            ("missile_lifetime", self.missile_lifetime, 0.1..=30.0),
+            ("missile_linger", self.missile_linger, 0.0..=5.0),
         ]
     }
 }
@@ -352,6 +374,15 @@ pub mod tests {
             ("lock_angle", "0.0"),
             ("lock_time", "0.0"),
             ("lock_grace", "-1.0"),
+            ("missiles", "1000"),
+            ("missile_damage", "0.0"),
+            ("missile_cooldown", "NaN"),
+            ("missile_speed", "0.0"),
+            ("missile_acceleration", "0.0"),
+            ("missile_turn_rate", "-90.0"),
+            ("missile_reach", "-1.0"),
+            ("missile_lifetime", "inf"),
+            ("missile_linger", "-0.5"),
         ] {
             let error = with(Aircraft::F14, name, value).expect_err(name);
             assert!(error.contains(name) || name == "min_speed", "{error}");

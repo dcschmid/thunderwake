@@ -1,6 +1,6 @@
 //! Everything on and around the aircraft that trails, glows or explodes.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, f32::consts::FRAC_PI_2};
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -19,6 +19,7 @@ use crate::{
     config::Tuning,
     environment::{PuffMaterial, PuffSettings, puff_mesh},
     flight::{Crashed, FlightState, SPEED_OF_SOUND, Shown},
+    missile::{Impact, Missile},
     terrain::noise,
     textures::NoiseTexture,
 };
@@ -60,6 +61,8 @@ pub struct EffectAssets {
     ribbon: Handle<StandardMaterial>,
     tracer: Handle<Mesh>,
     tracer_material: Handle<StandardMaterial>,
+    missile: Handle<Mesh>,
+    missile_material: Handle<StandardMaterial>,
     wings: Handle<PuffMaterial>,
     cone: Handle<PuffMaterial>,
     /// 1 right after passing Mach 1, fades out.
@@ -151,6 +154,18 @@ pub fn setup(
             // Deep orange: anything paler is lost against the bright sea and sky.
             base_color: Color::linear_rgb(5.0, 1.1, 0.08),
             unlit: true,
+            ..default()
+        }),
+        // Its nose points along -Z, like that of the aircraft.
+        missile: meshes.add(
+            Capsule3d::new(0.25, MISSILE_LENGTH - 0.5)
+                .mesh()
+                .build()
+                .rotated_by(Quat::from_rotation_x(FRAC_PI_2)),
+        ),
+        missile_material: materials.add(StandardMaterial {
+            base_color: Color::linear_rgb(0.75, 0.77, 0.80),
+            perceptual_roughness: 0.6,
             ..default()
         }),
         wings: puffs.add(vapour(0.0)),
@@ -247,20 +262,7 @@ pub fn fit_to_model(
             NotShadowCaster,
         )
     };
-    // Trails are ribbons in world space, rewritten every frame.
-    let mut trail = |anchor: Entity, kind: TrailKind| {
-        (
-            Trail {
-                kind,
-                anchor,
-                points: VecDeque::new(),
-            },
-            Mesh3d(meshes.add(empty_ribbon(TRAIL_POINTS))),
-            MeshMaterial3d(effects.ribbon.clone()),
-            NotShadowCaster,
-            NoFrustumCulling,
-        )
-    };
+    let mut trail = |anchor, kind| trail(anchor, kind, &effects, &mut meshes);
     let mut nozzles = Vec::new();
     for entity in children.iter_descendants(ready.entity) {
         let Ok((name, place)) = nodes.get(entity) else {
@@ -447,6 +449,7 @@ const STREAKS: usize = 46;
 enum TrailKind {
     WingTip,
     Engine,
+    Missile,
 }
 
 struct TrailPoint {
@@ -458,9 +461,29 @@ struct TrailPoint {
 #[derive(Component)]
 pub struct Trail {
     kind: TrailKind,
-    /// The node of the model it comes from.
+    /// The node of the model it comes from, or the missile.
     anchor: Entity,
     points: VecDeque<TrailPoint>,
+}
+
+/// Trails are ribbons in world space, rewritten every frame.
+fn trail(
+    anchor: Entity,
+    kind: TrailKind,
+    effects: &EffectAssets,
+    meshes: &mut Assets<Mesh>,
+) -> impl Bundle + use<> {
+    (
+        Trail {
+            kind,
+            anchor,
+            points: VecDeque::new(),
+        },
+        Mesh3d(meshes.add(empty_ribbon(TRAIL_POINTS))),
+        MeshMaterial3d(effects.ribbon.clone()),
+        NotShadowCaster,
+        NoFrustumCulling,
+    )
 }
 
 /// Three vertices across (transparent, opaque, transparent), so edges are soft without a texture.
@@ -494,6 +517,10 @@ fn empty_ribbon(sections: usize) -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
+const VAPOUR: Vec3 = Vec3::new(0.93, 0.95, 1.0);
+/// The newest part behind a missile. White alone is lost in front of haze and mountains.
+const EMBERS: Vec3 = Vec3::new(5.0, 1.3, 0.15);
+
 #[derive(Default)]
 struct RibbonWriter {
     positions: Vec<[f32; 3]>,
@@ -501,10 +528,10 @@ struct RibbonWriter {
 }
 
 impl RibbonWriter {
-    fn section(&mut self, centre: Vec3, side: Vec3, alpha: f32) {
+    fn section(&mut self, centre: Vec3, side: Vec3, color: Vec3, alpha: f32) {
         for (offset, a) in [(-1.0, 0.0), (0.0, alpha), (1.0, 0.0)] {
             self.positions.push((centre + side * offset).to_array());
-            self.colors.push([0.93, 0.95, 1.0, a]);
+            self.colors.push(color.extend(a).to_array());
         }
     }
 
@@ -519,38 +546,48 @@ impl RibbonWriter {
 }
 
 pub fn update_trails(
+    mut commands: Commands,
     time: Res<Time>,
     state: Single<&Shown>,
     places: TransformHelper,
     camera: Single<&Transform, With<Rig>>,
     crashed: Option<Single<(), With<Blast>>>,
-    mut trails: Query<(&mut Trail, &Mesh3d)>,
+    mut trails: Query<(Entity, &mut Trail, &Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let dt = time.delta_secs();
     let burner = state.afterburner;
     let high = ((state.position.y - 1300.0) / 500.0).clamp(0.0, 1.0);
-    for (mut trail, mesh) in &mut trails {
+    for (entity, mut trail, mesh) in &mut trails {
         // Not the stored global transform, which is one frame old.
-        let Ok(anchor) = places.compute_global_transform(trail.anchor) else {
-            continue;
-        };
-        let (source, strength, life, width) = match trail.kind {
-            TrailKind::WingTip => {
+        let anchor = places.compute_global_transform(trail.anchor).ok();
+        let (source, strength, life, width, speed) = match (trail.kind, anchor) {
+            // It hangs in the air for a moment longer than the missile.
+            (TrailKind::Missile, anchor) => (
+                anchor.map(|anchor| anchor.transform_point(Vec3::Z * MISSILE_LENGTH / 2.0)),
+                0.85,
+                2.2,
+                (0.45, 2.6),
+                700.0,
+            ),
+            (_, None) => continue,
+            (TrailKind::WingTip, Some(anchor)) => {
                 let load = ((state.load() - 0.45) / 0.4).clamp(0.0, 1.0);
                 let climb = (state.climb_velocity.abs() * 1.4 - 0.5).clamp(0.0, 1.0);
                 (
-                    anchor.translation(),
+                    Some(anchor.translation()),
                     0.62 * load.max(climb) + 0.10 * burner,
                     1.5,
                     (0.13, 0.55),
+                    state.speed,
                 )
             }
-            TrailKind::Engine => (
-                anchor.transform_point(Vec3::Z * (1.0 + 7.0 * burner)),
+            (TrailKind::Engine, Some(anchor)) => (
+                Some(anchor.transform_point(Vec3::Z * (1.0 + 7.0 * burner))),
                 0.5 * high + 0.10 * burner,
                 1.3 + 4.5 * high,
                 (0.5, 3.2),
+                state.speed,
             ),
         };
         for point in &mut trail.points {
@@ -561,9 +598,15 @@ pub fn update_trails(
         {
             trail.points.pop_back();
         }
-        if crashed.is_none() {
+        if source.is_none() && trail.points.is_empty() {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        if let Some(source) = source
+            && crashed.is_none()
+        {
             // Fixed spacing keeps the ribbon smooth at any frame rate; the newest point sticks to the jet.
-            let spacing = (state.speed * life / (TRAIL_POINTS as f32 - 12.0)).max(1.5);
+            let spacing = (speed * life / (TRAIL_POINTS as f32 - 12.0)).max(1.5);
             let point = TrailPoint {
                 position: source,
                 strength,
@@ -586,13 +629,21 @@ pub fn update_trails(
             let newer = &trail.points[i.saturating_sub(1)];
             let older = &trail.points[(i + 1).min(trail.points.len() - 1)];
             let along = newer.position - older.position;
-            let side = along
-                .cross(camera.translation - p.position)
-                .normalize_or_zero();
+            let to_eye = camera.translation - p.position;
+            let side = along.cross(to_eye).normalize_or_zero();
+            // The way of a missile must stay readable up to its target.
+            let (least, color) = match trail.kind {
+                TrailKind::Missile => (
+                    to_eye.length() * 0.003,
+                    EMBERS.lerp(VAPOUR, (p.age * 5.0).min(1.0)),
+                ),
+                _ => (0.0, VAPOUR),
+            };
             let fade = (1.0 - p.age).powi(2) * (p.age * 30.0 + 0.25).min(1.0);
             ribbon.section(
                 p.position,
-                side * width.0.lerp(width.1, p.age),
+                side * width.0.lerp(width.1, p.age).max(least),
+                color,
                 p.strength * fade,
             );
         }
@@ -641,8 +692,8 @@ pub fn update_streaks(
             * 0.10;
         let alpha = fast * fast * 0.32 * (edge * 3.0).min(1.0);
         // Transparent joints between separate streaks.
-        ribbon.section(*place - trail, side, 0.0);
-        ribbon.section(*place, side, alpha);
+        ribbon.section(*place - trail, side, VAPOUR, 0.0);
+        ribbon.section(*place, side, VAPOUR, alpha);
     }
     // Break the strip: every second segment connects two streaks and must stay invisible.
     ribbon.finish_separate(&mut mesh);
@@ -715,6 +766,82 @@ fn tracer(shot: &Shot, late: f32, eye: Vec3) -> Transform {
     Transform::from_translation(centre)
         .looking_to(direction, Vec3::Y)
         .with_scale(Vec3::new(width, width, length))
+}
+
+// ------------------------------------------------------------------------------------------------
+// Missiles
+
+const MISSILE_LENGTH: f32 = 4.5;
+/// Seconds a flash lasts, and its largest radius in metres.
+const FLASH: (f32, f32) = (0.4, 13.0);
+
+/// Shows where a missile has hit.
+#[derive(Component, Default)]
+pub struct Flash {
+    age: f32,
+}
+
+/// Gives new missiles a body, a flame and a trail, and moves them evenly like `draw_shots`.
+pub fn draw_missiles(
+    mut commands: Commands,
+    time: Res<Time<Fixed>>,
+    effects: Res<EffectAssets>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    camera: Single<&Transform, (With<Rig>, Without<Missile>)>,
+    mut missiles: Query<(Entity, &Missile, &mut Transform, Has<Mesh3d>)>,
+) {
+    let late = time.timestep().as_secs_f32() * (1.0 - time.overstep_fraction());
+    for (entity, missile, mut transform, drawn) in &mut missiles {
+        if !drawn {
+            commands
+                .entity(entity)
+                .insert((
+                    Mesh3d(effects.missile.clone()),
+                    MeshMaterial3d(effects.missile_material.clone()),
+                    NotShadowCaster,
+                ))
+                .with_child((
+                    Mesh3d(effects.tracer.clone()),
+                    MeshMaterial3d(effects.tracer_material.clone()),
+                    Transform::from_xyz(0.0, 0.0, MISSILE_LENGTH / 2.0 + 1.2)
+                        .with_scale(Vec3::new(0.7, 0.7, 3.6)),
+                    NotShadowCaster,
+                ));
+            commands.spawn(trail(entity, TrailKind::Missile, &effects, &mut meshes));
+        }
+        let position = missile.position - missile.direction * missile.speed * late;
+        // Far away it is drawn larger: like a tracer never thinner than a few pixels.
+        let size = (position.distance(camera.translation) / 110.0).max(1.0);
+        *transform = Transform::from_translation(position)
+            .looking_to(missile.direction, Vec3::Y)
+            .with_scale(Vec3::splat(size));
+    }
+}
+
+pub fn flash(
+    mut commands: Commands,
+    time: Res<Time>,
+    effects: Res<EffectAssets>,
+    mut impacts: MessageReader<Impact>,
+    mut flashes: Query<(Entity, &mut Flash, &mut Transform)>,
+) {
+    for (entity, mut flash, mut transform) in &mut flashes {
+        flash.age += time.delta_secs() / FLASH.0;
+        if flash.age >= 1.0 {
+            commands.entity(entity).despawn();
+        }
+        // Opens at once and closes slowly.
+        transform.scale = Vec3::splat(2.0 * FLASH.1 * (1.0 - flash.age).max(0.01));
+    }
+    for impact in impacts.read() {
+        commands.spawn((
+            Flash::default(),
+            Mesh3d(effects.tracer.clone()),
+            MeshMaterial3d(effects.tracer_material.clone()),
+            Transform::from_translation(impact.position).with_scale(Vec3::splat(2.0 * FLASH.1)),
+            NotShadowCaster,
+        ));
+    }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -880,8 +1007,8 @@ pub fn update_explosions(
 /// Clears the impact and old trails for a fresh start.
 pub fn reset(
     mut commands: Commands,
-    blasts: Query<Entity, With<Blast>>,
-    mut trails: Query<&mut Trail>,
+    blasts: Query<Entity, Or<(With<Blast>, With<Flash>)>>,
+    mut trails: Query<(Entity, &mut Trail)>,
     mut effects: ResMut<EffectAssets>,
     kind: Res<Aircraft>,
     aircraft: Single<(&FlightState, &mut Visibility, &mut Pose)>,
@@ -894,8 +1021,11 @@ pub fn reset(
     for blast in &blasts {
         commands.entity(blast).despawn();
     }
-    for mut trail in &mut trails {
-        trail.points.clear();
+    for (entity, mut trail) in &mut trails {
+        match trail.kind {
+            TrailKind::Missile => commands.entity(entity).despawn(),
+            _ => trail.points.clear(),
+        }
     }
     *visibility = Visibility::Inherited;
 }
@@ -935,6 +1065,67 @@ mod tests {
         }
     }
 
+    /// A world with an aircraft and a camera, and one missile in it.
+    fn sky() -> (World, Entity) {
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        world.init_resource::<Time<Fixed>>();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<EffectAssets>();
+        world.init_resource::<Messages<Impact>>();
+        world.spawn(Shown::new(&FlightState::start(&Tuning::default().flight)));
+        world.spawn((Rig::default(), Transform::from_xyz(0.0, 500.0, 60.0)));
+        let velocity = Vec3::NEG_Z * 600.0;
+        let missile = Missile::test(Team::Player, Entity::PLACEHOLDER, Vec3::Y * 500.0, velocity);
+        let missile = world.spawn((missile, Transform::default())).id();
+        (world, missile)
+    }
+
+    fn pass(world: &mut World, seconds: f32) {
+        let step = std::time::Duration::from_secs_f32(seconds);
+        world.resource_mut::<Time>().advance_by(step);
+        world.run_system_once(draw_missiles).unwrap();
+        world.run_system_once(update_trails).unwrap();
+        world.run_system_once(flash).unwrap();
+    }
+
+    #[test]
+    fn the_trail_of_a_missile_outlives_it_for_a_moment_only() {
+        let (mut world, missile) = sky();
+        let trails = |world: &mut World| world.query::<&Trail>().iter(world).count();
+        for step in 0..60 {
+            pass(&mut world, 0.02);
+            world.get_mut::<Missile>(missile).unwrap().position += Vec3::NEG_Z * 12.0;
+            assert_eq!(trails(&mut world), 1, "one trail, step {step}");
+        }
+        assert!(world.get::<Mesh3d>(missile).is_some());
+        world.entity_mut(missile).despawn();
+        for _ in 0..25 {
+            pass(&mut world, 0.02);
+        }
+        assert_eq!(trails(&mut world), 1, "still fading");
+        for _ in 0..120 {
+            pass(&mut world, 0.02);
+        }
+        assert_eq!(trails(&mut world), 0);
+    }
+
+    #[test]
+    fn an_impact_flashes_once() {
+        let (mut world, _) = sky();
+        let flashes = |world: &mut World| world.query::<&Flash>().iter(world).count();
+        world.write_message(Impact {
+            position: Vec3::ONE,
+        });
+        pass(&mut world, 0.02);
+        assert_eq!(flashes(&mut world), 1);
+        world.resource_mut::<Messages<Impact>>().clear();
+        for _ in 0..30 {
+            pass(&mut world, 0.02);
+        }
+        assert_eq!(flashes(&mut world), 0);
+    }
+
     #[test]
     fn restart_leaves_nothing_of_the_old_flight_on_the_model() {
         let mut world = World::new();
@@ -968,6 +1159,14 @@ mod tests {
             scale: (1.0, 1.0),
             puff: None,
         });
+        // The missile itself is already gone.
+        let smoke = world.spawn(Trail {
+            kind: TrailKind::Missile,
+            anchor: Entity::PLACEHOLDER,
+            points: default(),
+        });
+        let smoke = smoke.id();
+        world.spawn(Flash::default());
         world.run_system_once(reset).unwrap();
 
         let effects = world.resource::<EffectAssets>();
@@ -976,5 +1175,7 @@ mod tests {
         assert_eq!(world.get::<Pose>(jet), Some(&neutral));
         assert!(world.get::<Trail>(trail).unwrap().points.is_empty());
         assert_eq!(world.query::<&Blast>().iter(&world).count(), 0);
+        assert_eq!(world.query::<&Flash>().iter(&world).count(), 0);
+        assert!(world.get_entity(smoke).is_err());
     }
 }

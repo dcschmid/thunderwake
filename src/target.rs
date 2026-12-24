@@ -52,8 +52,6 @@ impl Targeting {
 
     /// The one question a guided weapon has to ask before it leaves: a living enemy with a complete
     /// lock, or nobody.
-    // For the missiles of package 04.4. Until then only tests ask.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn locked(&self) -> Option<Entity> {
         self.target.filter(|_| self.lock == Lock::Locked)
     }
@@ -197,7 +195,7 @@ pub fn track(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::{
         GameState,
@@ -211,11 +209,11 @@ mod tests {
     const FRAME_RATES: [f64; 5] = [8.0, 30.0, 60.0, 144.0, 240.0];
 
     /// Where the player is after `range` or a restart, heading north.
-    const START: Vec3 = Vec3::new(PLACE.x, PLACE.y, PLACE.z + 1200.0);
+    pub const START: Vec3 = Vec3::new(PLACE.x, PLACE.y, PLACE.z + 1200.0);
 
     /// The game with its test target 1200 m straight ahead. In every tick it is checked that nobody can
     /// lock on anything but a living enemy.
-    fn range() -> Fight {
+    pub fn range() -> Fight {
         let mut fight = Fight::new();
         fight.game.app.add_systems(
             FixedUpdate,
@@ -232,7 +230,7 @@ mod tests {
     }
 
     impl Fight {
-        fn targeting(&self) -> &Targeting {
+        pub fn targeting(&self) -> &Targeting {
             self.game.app.world().resource::<Targeting>()
         }
 
@@ -246,7 +244,7 @@ mod tests {
             self.targeting().state().map(|(target, _)| target)
         }
 
-        fn lock_on(&mut self) -> Entity {
+        pub fn lock_on(&mut self) -> Entity {
             let target = self.press().expect("somebody to choose");
             self.game.fly(1.0);
             assert_eq!(self.targeting().locked(), Some(target));

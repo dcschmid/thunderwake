@@ -13,6 +13,7 @@ mod hud;
 mod input;
 mod landmarks;
 mod loading;
+mod missile;
 mod target;
 mod terrain;
 #[cfg(test)]
@@ -120,13 +121,16 @@ fn main() {
             aircraft::replace_broken_model,
             aircraft::animate,
             effects::animate,
+            effects::draw_missiles,
             effects::update_trails,
             effects::update_streaks,
             effects::draw_shots,
+            effects::flash,
             effects::update_explosions,
             hud::fit_window,
             hud::update,
             hud::mark_target,
+            hud::count_missiles,
         )
             .chain()
             .after(change_state),

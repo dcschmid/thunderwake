@@ -5,7 +5,7 @@
 //! `combat::plugin`. A shot never changes health itself, it writes a `DamageRequest`. What it looks
 //! like is up to `effects::draw_shots`.
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
     combat::{self, DamageRequest, Health, HitRadius, Team},
@@ -98,8 +98,7 @@ pub fn fly_shots(
     mut commands: Commands,
     time: Res<Time>,
     tuning: Res<Tuning>,
-    terrain: Res<Terrain>,
-    obstacles: Query<(&GlobalTransform, &Obstacle)>,
+    scenery: Scenery,
     targets: Query<(
         Entity,
         &Team,
@@ -112,10 +111,6 @@ pub fn fly_shots(
     mut requests: MessageWriter<DamageRequest>,
 ) {
     let dt = time.delta_secs();
-    let solid = |p: Vec3| {
-        p.y < terrain.height(p.x, p.z).max(0.0)
-            || obstacles.iter().any(|(place, o)| o.contains(place, p))
-    };
     for (entity, mut shot) in &mut shots {
         let (from, way) = (shot.position, shot.velocity * dt);
         shot.position += way;
@@ -131,8 +126,7 @@ pub fn fly_shots(
             })
             // At the same distance always the same one.
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let wall =
-            first_contact(from, shot.position, solid).map(|p| from.distance(p) / way.length());
+        let wall = scenery.contact(from, way);
         if let Some((share, target)) = hit
             && wall.is_none_or(|wall| share <= wall)
         {
@@ -149,8 +143,26 @@ pub fn fly_shots(
     }
 }
 
+/// What stops every weapon: the ground, the sea and solid buildings.
+#[derive(SystemParam)]
+pub struct Scenery<'w, 's> {
+    terrain: Res<'w, Terrain>,
+    obstacles: Query<'w, 's, (&'static GlobalTransform, &'static Obstacle)>,
+}
+
+impl Scenery<'_, '_> {
+    /// The share of the way, 0 to 1, at which it meets something solid.
+    pub fn contact(&self, from: Vec3, way: Vec3) -> Option<f32> {
+        let solid = |p: Vec3| {
+            p.y < self.terrain.height(p.x, p.z).max(0.0)
+                || self.obstacles.iter().any(|(place, o)| o.contains(place, p))
+        };
+        first_contact(from, from + way, solid).map(|p| from.distance(p) / way.length())
+    }
+}
+
 /// The share of the way, 0 to 1, at which it enters the sphere. 0 if it begins inside.
-fn entry(from: Vec3, way: Vec3, centre: Vec3, radius: f32) -> Option<f32> {
+pub fn entry(from: Vec3, way: Vec3, centre: Vec3, radius: f32) -> Option<f32> {
     let to_centre = centre - from;
     let outside = to_centre.length_squared() - radius * radius;
     if outside <= 0.0 {
@@ -164,13 +176,6 @@ fn entry(from: Vec3, way: Vec3, centre: Vec3, radius: f32) -> Option<f32> {
     }
     let share = (b - root.sqrt()) / a;
     (share <= 1.0).then_some(share)
-}
-
-/// Removes every shot, at the end of a flight and before a new one.
-pub fn clear(mut commands: Commands, shots: Query<Entity, With<Shot>>) {
-    for shot in &shots {
-        commands.entity(shot).despawn();
-    }
 }
 
 #[cfg(test)]

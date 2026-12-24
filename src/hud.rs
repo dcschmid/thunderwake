@@ -13,6 +13,7 @@ use crate::{
     config::Tuning,
     flight::{FEET, FlightState, KNOTS, SPEED_OF_SOUND, Shown, wrap_angle},
     input::Actions,
+    missile::{Rack, Readiness},
     target::{Lock, Targeting},
     terrain::Terrain,
 };
@@ -54,6 +55,9 @@ pub struct ThrottleBar;
 /// The line that says whether there is a target and how far the lock is.
 #[derive(Component)]
 pub struct TargetStatus;
+/// How many missiles are left, and whether one can leave now.
+#[derive(Component)]
+pub struct MissileStatus;
 /// Follows the target through the picture.
 #[derive(Component)]
 pub struct Bracket;
@@ -255,13 +259,18 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
             bottom
                 .spawn((
                     Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
                         padding: UiRect::axes(px(12), px(4)),
                         border_radius: BorderRadius::all(px(3)),
                         ..default()
                     },
                     BackgroundColor(PLATE),
                 ))
-                .with_child((TargetStatus, text("", 15.0, true, FAINT)));
+                .with_children(|plate| {
+                    plate.spawn((TargetStatus, text("", 15.0, true, FAINT)));
+                    plate.spawn((MissileStatus, text("", 15.0, true, FAINT)));
+                });
             bottom.spawn((
                 Node {
                     max_width: px(620),
@@ -355,6 +364,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
              SPACE + A D   roll       LB + stick\n\
              J F    cannon            B\n\
              K G    next target       RS press\n\
+             L V    missile           D-PAD right\n\
              C      camera            Y\n\
              R      restart           X\n\
              ESC    pause             START\n\
@@ -629,6 +639,26 @@ pub fn mark_target(
     }
 }
 
+/// The line under the target. `READY` means that the button launches one now.
+pub fn count_missiles(
+    targeting: Res<Targeting>,
+    rack: Single<&Rack, With<FlightState>>,
+    status: Single<(&mut Text, &mut TextColor), With<MissileStatus>>,
+) {
+    let (mut text, mut color) = status.into_inner();
+    let (word, tint) = match rack.readiness(targeting.locked().is_some()) {
+        Readiness::Empty => ("EMPTY", FAINT),
+        Readiness::Reloading => ("RELOADING", FAINT),
+        Readiness::NoLock => ("NO LOCK", FAINT),
+        Readiness::Ready => ("READY", AMBER),
+    };
+    let line = format!("MISSILES {}  {word}", rack.left());
+    if text.0 != line {
+        text.0 = line;
+    }
+    color.set_if_neq(TextColor(tint));
+}
+
 /// Where this point is in the picture, as shares of its width and height from the top left corner.
 /// `None` beside the picture and behind the camera.
 fn on_screen(view: &Transform, lens: &Projection, size: Vec2, point: Vec3) -> Option<Vec2> {
@@ -778,6 +808,12 @@ mod tests {
             texts.single(world).unwrap().0.clone()
         }
 
+        fn missile_status(&mut self) -> String {
+            let world = self.game.app.world_mut();
+            let mut texts = world.query_filtered::<&Text, With<MissileStatus>>();
+            texts.single(world).unwrap().0.clone()
+        }
+
         /// Place of the bracket as shares of the picture, and its size. `None` if it is hidden.
         fn bracket(&mut self) -> Option<(Vec2, f32)> {
             let world = self.game.app.world_mut();
@@ -799,6 +835,38 @@ mod tests {
             let mut frames = world.query_filtered::<&Visibility, With<BracketFrame>>();
             *frames.single(world).unwrap() != Visibility::Hidden
         }
+    }
+
+    #[test]
+    fn missiles_are_counted_and_ready_means_ready() {
+        let mut fight = Fight::new();
+        assert_eq!(fight.missile_status(), "MISSILES 4  NO LOCK");
+        fight.tuning().combat.missile_damage = 1.0;
+        fight.game.place(PLACE + Vec3::Z * 2900.0, 0.0, 190.0);
+        fight.game.tap(KeyCode::KeyK);
+        fight.game.fly(0.5);
+        assert_eq!(fight.missile_status(), "MISSILES 4  NO LOCK");
+        // Pressed in every second frame, one leaves exactly when it was announced.
+        let mut announced = Vec::new();
+        for _ in 0..60 * 5 {
+            let before = fight.missile_status();
+            fight.game.tap(KeyCode::KeyL);
+            let after = fight.missile_status();
+            if before.ends_with("READY") {
+                let empty = before.starts_with("MISSILES 1");
+                assert!(after.ends_with(if empty { "EMPTY" } else { "RELOADING" }));
+                announced.push(before);
+            } else if after[..10] != before[..10] {
+                panic!("{before} -> {after}");
+            }
+            fight.game.frames(1);
+        }
+        let expected = [4, 3, 2, 1].map(|left| format!("MISSILES {left}  READY"));
+        assert_eq!(announced, expected);
+        assert_eq!(fight.missile_status(), "MISSILES 0  EMPTY");
+        fight.game.tap(KeyCode::KeyR);
+        fight.game.frames(1);
+        assert_eq!(fight.missile_status(), "MISSILES 4  NO LOCK");
     }
 
     #[test]

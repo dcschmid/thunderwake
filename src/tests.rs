@@ -25,6 +25,7 @@ use crate::{
     flight::{FEET, KNOTS, Shown},
     hud::Readout,
     input::Controls,
+    missile::Rack,
     target::Targeting,
     terrain::Terrain,
 };
@@ -81,6 +82,7 @@ impl Session {
                     camera::follow,
                     hud::update,
                     hud::mark_target,
+                    hud::count_missiles,
                 )
                     .chain()
                     .after(change_state),
@@ -696,7 +698,7 @@ fn firing_changes_neither_the_flight_nor_the_picture() {
 }
 
 #[test]
-fn choosing_and_locking_a_target_changes_neither_the_flight_nor_the_picture() {
+fn locking_and_launching_change_neither_the_flight_nor_the_picture() {
     let mut quiet = Session::new();
     let mut locking = Session::new();
     for s in [&mut quiet, &mut locking] {
@@ -723,6 +725,7 @@ fn choosing_and_locking_a_target_changes_neither_the_flight_nor_the_picture() {
         } else {
             locking.key(KeyCode::KeyK, false);
         }
+        locking.key(KeyCode::KeyL, frame % 80 == 70);
         quiet.frames(1);
         locking.frames(1);
         assert_eq!(quiet.flight(), locking.flight());
@@ -731,6 +734,10 @@ fn choosing_and_locking_a_target_changes_neither_the_flight_nor_the_picture() {
         locked += targeting.locked().is_some() as usize;
     }
     assert!(locked > 20, "there was a lock");
+    let world = locking.app.world_mut();
+    let rack = world.query_filtered::<&Rack, With<FlightState>>();
+    let left = { rack }.single(world).unwrap().left();
+    assert!(left < 4, "there was a launch");
 }
 
 #[test]

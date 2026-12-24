@@ -1448,6 +1448,7 @@ mod tests {
     const PAUSE: Actions = Actions {
         camera: false,
         next_target: false,
+        launch: false,
         pause: true,
         restart: false,
         confirm: false,
