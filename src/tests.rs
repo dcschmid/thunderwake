@@ -83,6 +83,7 @@ impl Session {
                     hud::update,
                     hud::mark_target,
                     hud::count_missiles,
+                    hud::warn_of_attack,
                 )
                     .chain()
                     .after(change_state),

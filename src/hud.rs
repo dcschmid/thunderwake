@@ -11,6 +11,7 @@ use crate::{
     aircraft::ModelProblem,
     camera::{CameraMode, Rig},
     config::Tuning,
+    enemy::{Attack, Pilot},
     flight::{FEET, FlightState, KNOTS, Player, SPEED_OF_SOUND, Shown, wrap_angle},
     input::Actions,
     missile::{Rack, Readiness},
@@ -55,6 +56,9 @@ pub struct ThrottleBar;
 /// The line that says whether there is a target and how far the lock is.
 #[derive(Component)]
 pub struct TargetStatus;
+/// Says that an enemy aims or fires, and from where.
+#[derive(Component)]
+pub struct AttackWarning;
 /// How many missiles are left, and whether one can leave now.
 #[derive(Component)]
 pub struct MissileStatus;
@@ -169,8 +173,21 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
             ))
             .with_child((Readout::Heading, text("000", 20.0, true, INK)));
             top.spawn((
+                AttackWarning,
                 Node {
-                    margin: UiRect::top(px(26)),
+                    // As high as possible: an enemy that attacks from the front is right below.
+                    margin: UiRect::top(px(8)),
+                    padding: UiRect::axes(px(12), px(3)),
+                    border_radius: BorderRadius::all(px(3)),
+                    ..default()
+                },
+                BackgroundColor(PLATE),
+                text("", 22.0, true, AMBER),
+                Visibility::Hidden,
+            ));
+            top.spawn((
+                Node {
+                    margin: UiRect::top(px(6)),
                     ..default()
                 },
                 Readout::Warning,
@@ -637,6 +654,39 @@ pub fn mark_target(
     for mut line in &mut lines {
         line.set_if_neq(BorderColor::all(tint));
     }
+}
+
+/// The warning of an attack comes before the first shot and names the side, because most attacks come from
+/// outside the picture. Whoever fires counts more than somebody who aims, then the nearest.
+pub fn warn_of_attack(
+    aircraft: Single<&Shown, With<Player>>,
+    enemies: Query<(&Pilot, &Transform)>,
+    line: Single<(&mut Text, &mut TextColor, &mut Visibility), With<AttackWarning>>,
+) {
+    let (mut text, mut color, mut visibility) = line.into_inner();
+    let threat = enemies
+        .iter()
+        .filter(|(pilot, _)| pilot.attack().threat())
+        .map(|(pilot, place)| {
+            let aims = matches!(pilot.attack(), Attack::Aim(_));
+            (aims, place.translation - aircraft.position)
+        })
+        .min_by(|a, b| a.0.cmp(&b.0).then(a.1.length().total_cmp(&b.1.length())));
+    let Some((aims, way)) = threat else {
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    let (word, tint) = if aims {
+        ("ENEMY AIMING", AMBER)
+    } else {
+        ("UNDER FIRE", RED)
+    };
+    let line = format!("{word}  {}", side(way, aircraft.heading));
+    if text.0 != line {
+        text.0 = line;
+    }
+    color.set_if_neq(TextColor(tint));
+    visibility.set_if_neq(Visibility::Inherited);
 }
 
 /// The line under the target. `READY` means that the button launches one now.

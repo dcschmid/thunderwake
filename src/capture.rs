@@ -18,7 +18,7 @@ use crate::{
     combat::{self, DamageRequest, Health, Hit, HitRadius, Team, TestTargets},
     config::Tuning,
     effects,
-    enemy::{Phase, Pilot, Squadron},
+    enemy::{Attack, Phase, Pilot, Squadron},
     flight::{FlightState, Player},
     input::{self, Actions, Controls},
     missile::{Impact, Missile, Rack},
@@ -148,18 +148,23 @@ pub fn plugin(app: &mut App, options: Options) {
     );
 }
 
-/// One line whenever an enemy begins with something else, and when it is gone.
+/// One line whenever an enemy begins with something else, with its flight or its attack, and when it is gone.
 fn print_enemies(
     player: Single<&FlightState, With<Player>>,
     enemies: Query<(Entity, &Pilot, &FlightState), Without<Player>>,
     mut gone: RemovedComponents<Pilot>,
-    mut last: Local<EntityHashMap<Phase>>,
+    mut last: Local<EntityHashMap<(Phase, &'static str)>>,
 ) {
     for (entity, pilot, flight) in &enemies {
         let phase = pilot.phase();
-        if last.insert(entity, phase) != Some(phase) {
+        let attack = match pilot.attack() {
+            Attack::Rest(_) | Attack::Watch(_) => "",
+            Attack::Aim(_) => ", aims",
+            Attack::Fire(_) => ", fires",
+        };
+        if last.insert(entity, (phase, attack)) != Some((phase, attack)) {
             println!(
-                "         enemy {} {phase:?} at {:.0}, {:.0} m away, {:.0} m/s",
+                "         enemy {} {phase:?}{attack} at {:.0}, {:.0} m away, {:.0} m/s",
                 pilot.number(),
                 flight.position,
                 flight.position.distance(player.position),

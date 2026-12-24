@@ -60,7 +60,7 @@ pub struct HitRadius(pub f32);
 pub fn combatant(team: Team, t: &CombatTuning) -> (Team, Health, HitRadius, Cannon, Rack) {
     let (health, missiles) = match team {
         Team::Player => (t.player_health, t.missiles),
-        // Enemies carry none before the player is warned of them, see package 04.6 and 04.7.
+        // Enemies attack with the cannon only. Missiles need a warning of their own first (04.7).
         Team::Enemy => (t.enemy_health, 0),
     };
     (

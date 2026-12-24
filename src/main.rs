@@ -126,12 +126,17 @@ fn main() {
             effects::update_trails,
             effects::update_streaks,
             effects::draw_shots,
+            effects::draw_aim_lights,
             effects::flash,
             effects::update_explosions,
-            hud::fit_window,
-            hud::update,
-            hud::mark_target,
-            hud::count_missiles,
+            (
+                hud::fit_window,
+                hud::update,
+                hud::mark_target,
+                hud::count_missiles,
+                hud::warn_of_attack,
+            )
+                .chain(),
         )
             .chain()
             .after(change_state),

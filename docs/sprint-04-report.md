@@ -4,7 +4,8 @@ Status: **04.1 done** (teams, health, damage) and **04.2 done** (cannon). Daniel
 ("das passt erstmal"). There was no separate word on 04.1, which 04.2 builds on. **04.3 done** (choosing a target and locking on),
 flown by Daniel on 2026-12-24 and accepted ("danke das passt"). **04.4 done** (guided missiles), flown
 by Daniel on 2026-12-24 and accepted ("danke das passt"). **04.5 done** (enemies that fly), flown
-by Daniel on 2026-12-24 against one enemy and accepted ("fühlt sich gut an").
+by Daniel on 2026-12-24 against one enemy and accepted ("fühlt sich gut an"). **04.6 done** (enemies that attack), checked by tests and in the
+running game, **not flown by a person yet**.
 
 ## 04.1 Combat foundation, teams and damage
 
@@ -691,3 +692,175 @@ Repeat in the running game:
 1. All values are estimates. Daniel had no objection after one flight against one enemy. The balancing comes with 04.9.
 2. At more than about 600 m an enemy is only a few pixels wide. Trails or lights (04.7) would help.
 3. A player who flies away with the afterburner cannot be caught by an F-16, only by turning back.
+
+## 04.6 Enemy attacks and difficulty
+
+Start: `main` at `7b266e4`, working tree clean, 167 tests passing.
+
+Enemies attack now, with the cannon of the player and always after a warning. An attack is short, a pause follows, and only one enemy attacks at a time. A
+normal flight still has no enemies, test scripts add them.
+
+### Try it by hand
+
+    cargo run --release -- --script tools/enemy.txt      # one, attacks in its first approach
+    cargo run --release -- --script tools/enemies.txt    # three
+
+All controls as before, there are no new ones. The terminal prints every phase, every `aims` and `fires`, and every hit.
+
+### What was added
+
+| File | Change |
+|---|---|
+| `src/enemy.rs` | New: `Attack`, the warning, who may begin (`think`), aiming ahead with an error, `AimLight`. Changed movement, see below. 12 new tests and 1 more to run by hand |
+| `src/cannon.rs` | `fire` works for every aircraft: the player with the real `Controls`, enemies with their `Stick`. Rate of fire, shots, sides and damage are **the same code** |
+| `src/config.rs`, `assets/config/tuning.ron` | 10 values for attacks in the section `enemy`, with limits and refused cases |
+| `src/hud.rs` | New line `ENEMY AIMING` / `UNDER FIRE` with the side (`warn_of_attack`). `PULL UP` keeps its own line, 20 px lower than before |
+| `src/effects.rs` | Light at the nose of an enemy that attacks. Shots of enemies are pink, those of the player stay orange |
+| `src/capture.rs` | Prints `aims` and `fires` |
+| `src/combat.rs` | Only a comment |
+| `src/main.rs`, `src/tests.rs` | The two new systems for the picture |
+| `tools/enemy.txt`, `tools/enemy_attack.txt`, `README.md`, `AGENTS.md` | The enemy begins 1.5 km farther away, so that its first approach is an attack; new scripted check with pictures (27 s); documents |
+
+No new dependency, no new asset.
+
+### How an enemy attacks
+
+| `Attack` | What happens | Next |
+|---|---|---|
+| `Rest` | nothing, for some seconds | `Watch` |
+| `Watch` | waits for a chance and has to see it for `reaction_time` | `Aim`, if its turn has come |
+| `Aim` | the warning: line at the top, growing light at its nose, no shot | `Fire`, not before `warning_time` and only with its nose within 4 degrees of its aim; or `Rest` if that does not succeed |
+| `Fire` | holds the trigger for `burst_time`, at most 6 shots | `Rest` for `attack_pause` |
+
+- **A chance** is: phase `Engage`, player nearer than `attack_range`, not more than `attack_angle` off its nose, no mountain in between, and enough time for warning and shots
+  before the two are too close. If the chance is lost, the attack ends at once.
+- **One rule for all:** at most `attackers` in `Aim` or `Fire`. Of those who are ready, the one that has waited longest begins. Whenever one begins or ends, all others wait at
+  least `attack_gap`. So attacks cannot begin together or follow each other without a break.
+- **It misses:** it aims at where the player will be if he flies on, with an error that wanders all the time, and shots go exactly where the aircraft flies. Whoever turns is not there
+  any more. Nothing is ever hit without a shot that really flew there.
+- **Destroyed enemies** are gone with their pilot. **Without a living player** nobody attacks. **Pause** holds everything. **Restart** begins with `attack_grace` again.
+- **Enemy missiles do not exist yet.** Enemies have an empty `Rack`. The prompt allows them only after the warnings of 04.7 and the playtest of 04.9.
+
+### Changed movement
+
+The flight of 04.5 was accepted by Daniel, but almost never pointed the nose of an enemy at the player. So the pilot, not the aircraft, changed:
+
+- While it hopes for an attack it flies at the player, not past.
+- With the player behind it on the same course it brakes and lets the player come by, instead of flying ahead for ever. A very slow player cannot be let by.
+- It starts `Engage` only when it faces the player, and leaves `Reposition` earlier when it may attack soon.
+- For an attack it goes down to half of `clearance`, but never below 60 m above the ground.
+
+"In front" and "in reach" as in 04.5, 90 s over the real map, now / 04.5:
+
+| Player | One: in front | One: in reach | Three: in front | Three: in reach |
+|---|---|---|---|---|
+| hunts the nearest one | 54 / 93 % | 45 / 64 % | 30 / 23 % | 17 / 12 % |
+| flies straight on | 16 / 11 % | 6 / 4 % | 17 / 15 % | 6 / 6 % |
+| weaves | 6 / 15 % | 1 / 1 % | 8 / 12 % | 2 / 2 % |
+| circles | 8 / 11 % | 4 / 6 % | 8 / 3 % | 3 / 1 % |
+
+A single enemy is harder to keep in front than before. Three enemies come closer to each other: 52 m behind a player who flies straight on (before 99 m), 43 m at the
+least with all simulated players.
+
+### Values: the difficulty "Normal"
+
+In the section `enemy` of `assets/config/tuning.ron`, applied by a restart. All of them are **own estimates**, found by simulation.
+
+| Value | Setting | Allowed | Easier |
+|---|---|---|---|
+| `attackers` | 1 at once | 0 to 99 | 0 = nobody attacks |
+| `attack_grace` | 6 s after the start | 0 to 600 | higher |
+| `attack_range` | 1400 m | 100 to 10,000 | lower |
+| `attack_angle` | 60 degrees off its nose | 5 to 90 | lower |
+| `reaction_time` | 0.3 s | 0 to 10 | higher |
+| `warning_time` | 1.0 s | 0.5 to 10, never without | higher |
+| `burst_time` | 0.8 s | 0.1 to 5 | lower |
+| `attack_pause` | 7 s, 6 to 8 s depending on its number | 1 to 600, never without | higher |
+| `attack_gap` | 2.5 s | 0 to 60 | higher |
+| `aim_error` | 10 m to each side | 0 to 500 | higher |
+
+Damage, rate of fire and speed of the shots are those of the player, in the section `combat`. There are no presets for Easy and Hard: the file has one set of values, and choosing between several would
+need a selection in the program or a menu. Whoever wants it easier or harder changes these values.
+
+Simulated over the sea, six fights of 120 s for each line, the average per minute. A hit takes 8 of 100 health. All players see the warning 0.4 s late.
+
+| Player | Enemies | Warnings | Attacks with shots | Hits | Shot down in 120 s |
+|---|---|---|---|---|---|
+| flies straight on | 1 / 2 / 3 | 2.2 / 3.8 / 4.2 | 2.1 / 3.6 / 3.8 | 4.2 / 5.9 / 5.8 | 0 / 3 / 4 of 6 |
+| turns away | 1 / 2 / 3 | 3.0 / 4.6 / 5.5 | 2.3 / 3.2 / 4.8 | 0.2 / 0.7 / 0.3 | never |
+| weaves all the time | 1 / 2 / 3 | 4.3 / 6.3 / 7.3 | 3.2 / 4.8 / 5.2 | 0.7 / 1.0 / 0.8 | never |
+| circles | 1 / 2 / 3 | 4.3 / 6.5 / 8.4 | 3.8 / 5.3 / 6.9 | 2.0 / 4.0 / 3.0 | 0 / 1 / 0 of 6 |
+| hunts the nearest one | 1 / 2 / 3 | 1.9 / 5.5 / 5.5 | 1.2 / 3.8 / 4.2 | 1.0 / 2.2 / 0.8 | never |
+| flies on, 60 m above the sea | 1 / 2 / 3 | 2.5 / 4.2 / 5.0 | 2.1 / 3.5 / 3.3 | 6.1 / 7.5 / 6.7 | 2 / 4 / 3 of 6 |
+| flies away with the afterburner | 1 / 2 / 3 | 1.4 / 1.7 / 1.7 | 1.4 / 1.6 / 1.6 | 0.2 / 0.2 / 0.2 | never |
+
+The most damage within 5 seconds was 48 of 100, one attack in which every shot hits.
+
+"Turns away" flies straight on and pulls into a hard turn when the warning appears.
+
+### Interfaces for 04.7 and 04.8
+
+| Name | Use |
+|---|---|
+| `Pilot::attack()` | `Attack::Aim` and `Attack::Fire`; `threat()` is true for both, `warning()` goes from 0 to 1. For sounds and better effects |
+| `hud::warn_of_attack` | the line at the top. A warning of missiles can go the same way |
+| `Hit` with `team == Team::Player` | the player was hit, `health_left` is what the health display needs |
+| `Shot::team` | whose shot it is, for its look |
+| `enemy::Squadron` | start places for the encounter. `attack_grace` counts from the moment an enemy appears |
+| Health of 0 | ends the flight through `flight::crash`, as after a collision. **Nothing says yet that a fight is won.** All enemies gone means no entity with `Pilot`; the flow belongs to 04.8 |
+
+### Deviations
+
+- **The movement of 04.5 changed**, see above.
+- **The health of the player is not shown.** 04.7 has the display. Until then the terminal prints it.
+- **No sound**, as before (04.7). The warning can only be seen.
+- **Buildings do not block the view of an enemy**, only mountains do. Its shots do hit buildings.
+- **The warning is a line and a light.** Final effects belong to 04.7.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --all-targets --locked -- -D warnings` | PASS |
+| `cargo test --locked` | PASS, 179 passed, 4 ignored (three print measurements, one is the long search); before 167 and 3 |
+| `cargo build --release --locked` | PASS |
+| Two tests of 04.5 changed | An enemy with the player behind it no longer begins `Engage`. The swing in front of the player has to reach 50 m to each side instead of 60, because it comes back earlier |
+| Search for losses, as in 04.5, 8 hours of enemy flight low over mountains | PASS, none lost. `cargo test nobody_ever -- --ignored` |
+| Do the tests notice faults? 24 rules broken one at a time in a copy | PASS after a correction. One was missed at first (firing wherever the nose points), there is a check for it now |
+| `tools/enemy_attack.txt`, hidden KWin window, 1280x720, log read and pictures viewed | PASS with the F-14 on Radeon 890M and the F-16 on RTX 5070: warning and shots from the front and from behind, one hit (health 92), pause with the same number of shots before and after, restart with health 100 and the same number of entities. No errors in the log |
+| A fault found in these pictures | The new line covered the enemy that attacked from the front. It is higher now |
+| Three enemies, view from above, same way | PASS: four attacks one after the other, never two at once; line and pink shots are easy to see |
+| `tools/enemy_flight.txt`, `tools/missiles.txt`, `tools/target_lock.txt`, `tools/cannon.txt`, `tools/combat_damage.txt` | PASS, no errors in the log |
+| Real key events during an attack, X11, RTX 5070 | PASS: Esc in the middle of the shots and on again, D, C twice, R |
+| Frame rate, 1920x1080, VSync off, Radeon 890M, over the sea | 100 FPS alone, 103 FPS with three enemies that attack, so no measurable difference |
+| Fairness, flown by a person | **NOT RUN** |
+| Physical gamepad, Radeon 780M, Windows | **NOT RUN** |
+
+Repeat in the running game:
+
+    cargo run --release -- --size 1280x720 --script tools/enemy_attack.txt --out screenshots/attack
+
+By hand: start `tools/enemy.txt`, fly straight on at the first warning and see the hits in the terminal; press R, turn hard at the first warning and see the shots miss; pause during `UNDER FIRE`;
+then the same with `tools/enemies.txt`.
+
+Repeat the measurements: `cargo test look_at_the_attacks -- --ignored --nocapture`.
+
+### Acceptance of 04.6
+
+| Point | Result |
+|---|---|
+| An enemy shows plausible phases of attack and recovery and can really hit the player; damage as in 04.1 | PASS, tests, script and log: 8 of 100 per hit, through the same `DamageRequest` |
+| Fire is neither permanent nor synchronized; time without attacks at the start, pauses and limits are tested | PASS. Checked in every tick of simulated fights against one to three enemies |
+| Room to evade with two or three enemies, no unreadable crossfire | PASS in the simulation: never more than one attack at once, 2.5 s between two, and turning away avoids about nine of ten hits. Whether a person sees it that way: **open** |
+| Tests for a player who is destroyed or gone, destroyed enemies, pauses between attacks, protection of the own side, pause and restart | PASS |
+| Conditions for winning and losing | PASS: the player can be shot down (`AIRCRAFT LOST`), enemies never hit each other, nobody who is destroyed fires. The flow of an encounter is 04.8 |
+| Fairness judged by hand and written down | **open**, nobody has flown against enemies that shoot yet |
+
+### Open points
+
+1. All values are estimates from simulated players. Whether "Normal" is fair and fun can only be decided by flying, and is decided in 04.9.
+2. Whoever ignores all warnings takes four to seven hits a minute, and thirteen end the flight. With no health display that comes as a surprise.
+3. A player who always stays behind a single enemy is attacked only about once a minute.
+4. An enemy that attacks from far away is only a few pixels wide. The light helps, but against bright snow or clouds it is hard to see.
+5. An attack from behind is only announced by the line at the top. A sound (04.7) would help.

@@ -10,7 +10,8 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use crate::{
     combat::{self, DamageRequest, Health, HitRadius, Team},
     config::Tuning,
-    flight::{FlightState, Player, first_contact},
+    enemy::Stick,
+    flight::{FlightState, first_contact},
     input::Controls,
     landmarks::Obstacle,
     terrain::Terrain,
@@ -44,7 +45,7 @@ impl Cannon {
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub struct Shot {
     owner: Entity,
-    team: Team,
+    pub team: Team,
     pub position: Vec3,
     pub velocity: Vec3,
     /// Seconds since it was fired.
@@ -65,18 +66,28 @@ impl Shot {
 }
 
 /// Fires along the flight path. Neither the drawn lean of the aircraft nor the camera has any part
-/// in it. A wreck does not fire.
+/// in it. A wreck does not fire. The same for everybody: an enemy has its trigger on its `Stick`, the
+/// player on the real `Controls`.
 pub fn fire(
     mut commands: Commands,
     time: Res<Time>,
     controls: Res<Controls>,
     tuning: Res<Tuning>,
-    player: Single<(Entity, &FlightState, &Team, &Health, &mut Cannon), With<Player>>,
+    mut aircraft: Query<(
+        Entity,
+        &FlightState,
+        &Team,
+        &Health,
+        &mut Cannon,
+        Option<&Stick>,
+    )>,
 ) {
-    let (owner, flight, &team, health, mut cannon) = player.into_inner();
     let t = &tuning.combat;
-    let trigger = controls.fire && health.alive();
-    if cannon.shoots(trigger, t.fire_rate, time.delta_secs()) {
+    for (owner, flight, &team, health, mut cannon, stick) in &mut aircraft {
+        let trigger = stick.map_or(controls.fire, |stick| stick.0.fire) && health.alive();
+        if !cannon.shoots(trigger, t.fire_rate, time.delta_secs()) {
+            continue;
+        }
         let position = flight.position + flight.forward() * MUZZLE;
         commands.spawn((
             Shot {
@@ -184,6 +195,7 @@ mod tests {
     use crate::{
         GameState, Random,
         combat::tests::{Fight, PLACE},
+        flight::Player,
     };
 
     const TICK: f32 = 1.0 / 120.0;

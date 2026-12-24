@@ -123,7 +123,8 @@
         missile_lifetime: 8.0,      // seconds until it disappears, whatever it does
         missile_linger: 0.5,        // the same after it has lost its target
     ),
-    enemy: (                        // how enemies fly; they have the flight values of the F-16 above
+    enemy: (                        // how enemies fly and attack; they have the flight values of the F-16 above
+        // --- Movement ---
         agility: 0.8,               // share of the full stick in turns; 1.0 = as hard as the aircraft can
         cruise_speed: 200.0,        // at the start, and when there is nobody to fly to
         engage_range: 1500.0,       // begins to fly at the player from this distance
@@ -136,6 +137,18 @@
         level: 40.0,                // the first flies as high as the player, the second this much higher, the third lower
         clearance: 120.0,           // above ground and sea, higher than every building
         separation: 160.0,          // closer than this to anybody it turns away
+
+        // --- Attack with the cannon of the section `combat`: these values are the difficulty ---
+        attackers: 1,               // so many at once at most, 0 = nobody ever fires
+        attack_grace: 6.0,          // seconds after the start without any attack
+        attack_range: 1400.0,       // from this distance on
+        attack_angle: 60.0,         // begins if the player is this close to its nose, degrees
+        reaction_time: 0.3,         // seconds it needs to see its chance
+        warning_time: 1.0,          // then it aims visibly for this long before the first shot
+        burst_time: 0.8,            // and fires for this long, at the fire_rate of everybody
+        attack_pause: 7.0,          // seconds until the same one may attack again
+        attack_gap: 2.5,            // seconds without a new attack of anybody, after each beginning and end
+        aim_error: 10.0,            // metres its aim wanders to each side of the player; higher = more misses
     ),
     input: (                        // gamepad sticks and triggers, share of their travel
         deadzone: 0.15,             // raise it if the aircraft drifts with the stick released

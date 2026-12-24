@@ -16,7 +16,9 @@ use crate::{
     aircraft::{Aircraft, Pose},
     camera::Rig,
     cannon::Shot,
+    combat::Team,
     config::Tuning,
+    enemy::{AimLight, Pilot},
     environment::{PuffMaterial, PuffSettings, puff_mesh},
     flight::{Crashed, FlightState, Player, SPEED_OF_SOUND, Shown},
     missile::{Impact, Missile},
@@ -61,6 +63,8 @@ pub struct EffectAssets {
     ribbon: Handle<StandardMaterial>,
     tracer: Handle<Mesh>,
     tracer_material: Handle<StandardMaterial>,
+    /// Shots of enemies, and the light that announces them.
+    hostile_material: Handle<StandardMaterial>,
     missile: Handle<Mesh>,
     missile_material: Handle<StandardMaterial>,
     wings: Handle<PuffMaterial>,
@@ -153,6 +157,12 @@ pub fn setup(
         tracer_material: materials.add(StandardMaterial {
             // Deep orange: anything paler is lost against the bright sea and sky.
             base_color: Color::linear_rgb(5.0, 1.1, 0.08),
+            unlit: true,
+            ..default()
+        }),
+        hostile_material: materials.add(StandardMaterial {
+            // Must not be mistaken for the own ones.
+            base_color: Color::linear_rgb(5.0, 0.05, 1.6),
             unlit: true,
             ..default()
         }),
@@ -745,9 +755,13 @@ pub fn draw_shots(
     let late = time.timestep().as_secs_f32() * (1.0 - time.overstep_fraction());
     for (entity, shot, mut transform, drawn) in &mut shots {
         if !drawn {
+            let material = match shot.team {
+                Team::Player => &effects.tracer_material,
+                Team::Enemy => &effects.hostile_material,
+            };
             commands.entity(entity).insert((
                 Mesh3d(effects.tracer.clone()),
-                MeshMaterial3d(effects.tracer_material.clone()),
+                MeshMaterial3d(material.clone()),
                 NotShadowCaster,
             ));
         }
@@ -766,6 +780,48 @@ fn tracer(shot: &Shot, late: f32, eye: Vec3) -> Transform {
     Transform::from_translation(centre)
         .looking_to(direction, Vec3::Y)
         .with_scale(Vec3::new(width, width, length))
+}
+
+/// The warning that belongs to an enemy in the picture: a light at its nose that grows while it aims and
+/// stays as long as it fires.
+pub fn draw_aim_lights(
+    mut commands: Commands,
+    tuning: Res<Tuning>,
+    effects: Res<EffectAssets>,
+    camera: Single<&Transform, (With<Rig>, Without<AimLight>)>,
+    enemies: Query<(&Pilot, &Transform), Without<AimLight>>,
+    mut lights: Query<
+        (
+            Entity,
+            &ChildOf,
+            &mut Transform,
+            &mut Visibility,
+            Has<Mesh3d>,
+        ),
+        With<AimLight>,
+    >,
+) {
+    for (entity, jet, mut transform, mut visibility, drawn) in &mut lights {
+        if !drawn {
+            commands.entity(entity).insert((
+                Mesh3d(effects.tracer.clone()),
+                MeshMaterial3d(effects.hostile_material.clone()),
+                NotShadowCaster,
+            ));
+        }
+        let Ok((pilot, place)) = enemies.get(jet.parent()) else {
+            continue;
+        };
+        let share = pilot.attack().warning(&tuning.enemy);
+        visibility.set_if_neq(if share > 0.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        // About nine pixels at 1080 lines in the end, however far away it is.
+        let distance = place.translation.distance(camera.translation);
+        transform.scale = Vec3::splat((0.3 + 0.7 * share) * (0.0095 * distance).max(1.0));
+    }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1035,7 +1091,6 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
-    use crate::combat::Team;
 
     #[test]
     fn a_tracer_grows_out_of_the_nose_and_stays_visible_far_away() {

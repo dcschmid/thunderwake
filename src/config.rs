@@ -106,7 +106,8 @@ pub struct CombatTuning {
     pub missile_linger: f32,
 }
 
-/// How enemies fly. They have the flight values of their aircraft, this is what they do with them.
+/// How enemies fly and attack. They have the flight values of their aircraft and the cannon of everybody,
+/// this is what they do with them.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct EnemyTuning {
@@ -122,6 +123,16 @@ pub struct EnemyTuning {
     pub level: f32,
     pub clearance: f32,
     pub separation: f32,
+    pub attackers: u32,
+    pub attack_grace: f32,
+    pub attack_range: f32,
+    pub attack_angle: f32,
+    pub reaction_time: f32,
+    pub warning_time: f32,
+    pub burst_time: f32,
+    pub attack_pause: f32,
+    pub attack_gap: f32,
+    pub aim_error: f32,
 }
 
 /// Response of gamepad sticks and triggers, in shares of their travel.
@@ -297,6 +308,17 @@ impl EnemyTuning {
             ("level", self.level, 0.0..=500.0),
             ("clearance", self.clearance, 60.0..=1000.0),
             ("separation", self.separation, 20.0..=1000.0),
+            ("attackers", self.attackers as f32, 0.0..=99.0),
+            ("attack_grace", self.attack_grace, 0.0..=600.0),
+            ("attack_range", self.attack_range, 100.0..=10_000.0),
+            ("attack_angle", self.attack_angle, 5.0..=90.0),
+            ("reaction_time", self.reaction_time, 0.0..=10.0),
+            // Never without a warning, never without a pause.
+            ("warning_time", self.warning_time, 0.5..=10.0),
+            ("burst_time", self.burst_time, 0.1..=5.0),
+            ("attack_pause", self.attack_pause, 1.0..=600.0),
+            ("attack_gap", self.attack_gap, 0.0..=60.0),
+            ("aim_error", self.aim_error, 0.0..=500.0),
         ]
     }
 }
@@ -442,6 +464,17 @@ pub mod tests {
             // Lower than the buildings.
             ("clearance", "30.0"),
             ("separation", "0.0"),
+            ("attackers", "1000"),
+            ("attack_grace", "-1.0"),
+            ("attack_range", "inf"),
+            ("attack_angle", "0.0"),
+            ("reaction_time", "NaN"),
+            // Fire without a warning, without an end and without a pause.
+            ("warning_time", "0.0"),
+            ("burst_time", "60.0"),
+            ("attack_pause", "0.0"),
+            ("attack_gap", "-1.0"),
+            ("aim_error", "-1.0"),
         ] {
             let error = with(Aircraft::F14, name, value).expect_err(name);
             assert!(error.contains(name) || name == "min_speed", "{error}");

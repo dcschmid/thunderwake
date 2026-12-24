@@ -2,8 +2,11 @@
 //! `step`, the same limits and the same end at a mountain. Only the stick is moved by a `Pilot`.
 //!
 //! `think` looks at the last tick and writes the `Stick` of every enemy, `fly` then moves them all. Both
-//! run in every tick between `flight::fly` and the weapons. A pilot only ever moves its stick. It does
-//! not fire: that decision comes with package 04.6, see `Pilot::phase`.
+//! run in every tick between `flight::fly` and the weapons. A pilot only ever moves its stick, and the
+//! trigger is a part of it: shots, hits and damage are those of `cannon`, the same as for the player.
+//!
+//! An attack is always the same short sequence, see `Attack`: it is announced first, and when it is over
+//! there is a pause for everybody.
 
 use bevy::{prelude::*, world_serialization::WorldInstanceReady};
 
@@ -11,7 +14,7 @@ use crate::{
     aircraft::{self, Aircraft, Model, Pose},
     combat::{Health, Team, combatant},
     config::{EnemyTuning, FlightTuning, Tuning},
-    flight::{self, FlightState, Player, Shown, wrap_angle},
+    flight::{self, FlightState, Player, Shown, max_turn_rate, wrap_angle},
     input::Controls,
     landmarks::Obstacle,
     terrain::Terrain,
@@ -19,6 +22,8 @@ use crate::{
 
 /// What all enemies fly.
 pub const AIRCRAFT: Aircraft = Aircraft::F16;
+/// Metres from its centre to the tip of its nose.
+const NOSE: f32 = 8.0;
 /// Laid over the grey of the model: a dark desert brown, darker than the aircraft of the player.
 const PAINT: Color = Color::linear_rgb(0.42, 0.25, 0.13);
 
@@ -41,7 +46,20 @@ pub enum Phase {
     Recover,
 }
 
-/// Decides where an enemy flies.
+/// How far an attack has come. Only in `Phase::Engage` it gets further than `Watch`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Attack {
+    /// None for this many seconds.
+    Rest(f32),
+    /// Waits for a chance, and has had one for this many seconds.
+    Watch(f32),
+    /// The warning: it aims, everybody can see that, and no shot has left yet.
+    Aim(f32),
+    /// Holds the trigger.
+    Fire(f32),
+}
+
+/// Decides where an enemy flies and when it fires.
 #[derive(Component, Clone, PartialEq, Debug)]
 pub struct Pilot {
     /// Its number among the enemies. It gives each its own altitude, side and rhythm.
@@ -54,7 +72,14 @@ pub struct Pilot {
     /// Shortest distance in this approach, and the seconds since it last got shorter.
     closest: f32,
     stuck: f32,
+    attack: Attack,
+    /// Seconds since the start. Its hand is never quite steady, and this moves it.
+    clock: f32,
 }
+
+/// A light at the nose of an enemy, for `effects::draw_aim_lights`.
+#[derive(Component)]
+pub struct AimLight;
 
 /// The controls of an aircraft without a person. (`Controls` itself is a resource, and Bevy allows only
 /// one of those.)
@@ -75,14 +100,49 @@ const SHORTEST: f32 = 1.5;
 /// Steepness of the way over the ground ahead, in radians, from which on it is a danger and below which
 /// it is over.
 const DANGER: (f32, f32) = (0.45, 0.15);
+/// Metres above the ground that are higher than every building.
+const BUILDINGS: f32 = 60.0;
+/// Metres behind the player from which it attacks after it has let the player come by.
+const BEHIND: f32 = 200.0;
+/// Seconds it takes to turn round for an attack.
+const TURNING: f32 = 4.0;
+/// The first shot waits until its nose is this close to the aim, in degrees.
+const ALIGNED: f32 = 4.0;
+/// How hard it turns towards its aim, share of the stick per radian.
+const AIMING: f32 = 6.0;
 
 /// The first flies as high as the player, the second above and the third below.
 fn level(number: u32) -> f32 {
     [0.0, 1.0, -1.0][number as usize % 3]
 }
 
+impl Attack {
+    /// The player has to know about it.
+    pub fn threat(self) -> bool {
+        matches!(self, Self::Aim(_) | Self::Fire(_))
+    }
+
+    /// How far the warning is, from 0 (none) to 1, when the first shot may leave.
+    pub fn warning(self, t: &EnemyTuning) -> f32 {
+        match self {
+            Self::Rest(_) | Self::Watch(_) => 0.0,
+            Self::Aim(time) => (time / t.warning_time).clamp(0.01, 1.0),
+            Self::Fire(_) => 1.0,
+        }
+    }
+
+    /// Nothing new for at least this long. What goes on already is not touched.
+    fn hold_back(&mut self, seconds: f32) {
+        match self {
+            Self::Rest(left) => *left = left.max(seconds),
+            Self::Watch(_) => *self = Self::Rest(seconds),
+            Self::Aim(_) | Self::Fire(_) => {}
+        }
+    }
+}
+
 impl Pilot {
-    pub fn new(number: u32) -> Self {
+    pub fn new(number: u32, t: &EnemyTuning) -> Self {
         Self {
             number,
             phase: Phase::Approach,
@@ -90,6 +150,8 @@ impl Pilot {
             side: if number.is_multiple_of(2) { 1.0 } else { -1.0 },
             closest: f32::MAX,
             stuck: 0.0,
+            attack: Attack::Rest(t.attack_grace),
+            clock: 0.0,
         }
     }
 
@@ -99,6 +161,15 @@ impl Pilot {
 
     pub fn phase(&self) -> Phase {
         self.phase
+    }
+
+    pub fn attack(&self) -> Attack {
+        self.attack
+    }
+
+    /// Everyone has a rhythm of its own, so that several do not move and fire as one.
+    fn rhythm(&self) -> f32 {
+        0.85 + 0.15 * (self.number % 3) as f32
     }
 
     fn enter(&mut self, phase: Phase) {
@@ -115,17 +186,22 @@ impl Pilot {
         player: Option<Contact>,
         others: &[Contact],
         ground: impl Fn(Vec3) -> f32,
-        f: &FlightTuning,
-        t: &EnemyTuning,
+        tuning: &Tuning,
         dt: f32,
     ) -> Controls {
-        let (slope, way_out) = rising_ground(me, t.clearance, ground);
+        let (f, t) = (&tuning.enemy_flight, &tuning.enemy);
+        let shot_speed = tuning.combat.shot_speed;
+        let (clearance, seconds) = self.caution(t);
+        let (slope, way_out) = rising_ground(me, clearance, seconds, &ground);
         self.time += dt;
-        self.change_phase(me, player, slope, t, dt);
+        self.clock += dt;
+        self.change_phase(me, player, slope, f, t, dt);
+        self.change_attack(me, player, ground, tuning, dt);
 
-        let (goal, speed) = self.goal(me, player, f, t);
+        let (goal, speed) = self.goal(me, player, shot_speed, f, t);
         let way = goal - me.position;
-        let mut turn = wrap_angle(way.x.atan2(-way.z) - me.heading) * 1.8;
+        let eager = if self.attack.threat() { AIMING } else { 1.8 };
+        let mut turn = wrap_angle(way.x.atan2(-way.z) - me.heading) * eager;
         let mut angle = way.y.atan2(way.xz().length().max(300.0));
 
         // Away from everybody who is too close or will be in a moment.
@@ -166,7 +242,18 @@ impl Pilot {
             climb: (angle / steepest.to_radians()).clamp(-1.0, 1.0),
             throttle: ((lever.clamp(0.0, 1.0) - me.throttle) * 8.0).clamp(-1.0, 1.0),
             afterburner: speed > f.max_speed,
+            fire: matches!(self.attack, Attack::Fire(_)),
             ..default()
+        }
+    }
+
+    /// Metres it keeps above the ground, and how many seconds it looks ahead for that. For an attack it
+    /// goes lower, or whoever flies low could never be reached.
+    fn caution(&self, t: &EnemyTuning) -> (f32, f32) {
+        if self.phase == Phase::Engage && !matches!(self.attack, Attack::Rest(_)) {
+            ((0.5 * t.clearance).max(BUILDINGS), 2.5)
+        } else {
+            (t.clearance, 5.0)
         }
     }
 
@@ -175,6 +262,7 @@ impl Pilot {
         me: &FlightState,
         player: Option<Contact>,
         slope: f32,
+        f: &FlightTuning,
         t: &EnemyTuning,
         dt: f32,
     ) {
@@ -199,17 +287,19 @@ impl Pilot {
         if self.time < SHORTEST {
             return;
         }
-        // Everyone has a rhythm of its own, so that several do not move as one.
-        let rhythm = 0.85 + 0.15 * (self.number % 3) as f32;
+        let rhythm = self.rhythm();
         match self.phase {
             Phase::Approach => {
-                if distance < self.closest - 20.0 {
+                let falls_back = self.falls_back(me, player, f, t);
+                if distance < self.closest - 20.0 || falls_back {
                     self.closest = distance;
                     self.stuck = 0.0;
                 } else {
                     self.stuck += dt;
                 }
-                if distance < t.engage_range {
+                // Its nose has to point roughly there, or it would only fly past.
+                let facing = me.forward().dot(way) > 0.5 * distance;
+                if distance < t.engage_range && facing && !falls_back {
                     self.enter(Phase::Engage);
                 } else if self.stuck > t.patience {
                     // Circling, or the player is faster: something else instead of more of the same.
@@ -223,7 +313,13 @@ impl Pilot {
                 }
             }
             Phase::Reposition => {
-                if self.time > t.reposition_time * rhythm {
+                // Far enough away for a run at the player, and ready to attack when it has turned.
+                let ready = match self.attack {
+                    Attack::Rest(left) => left < TURNING,
+                    _ => true,
+                };
+                let run = ready && (0.8..2.0).contains(&(distance / t.engage_range));
+                if run || self.time > t.reposition_time * rhythm {
                     self.side = -self.side;
                     self.enter(Phase::Approach);
                 }
@@ -232,11 +328,111 @@ impl Pilot {
         }
     }
 
+    /// The next moment of an attack, or of the wait for one. Who may begin to aim is not decided here but
+    /// in `think`, because that depends on the others.
+    fn change_attack(
+        &mut self,
+        me: &FlightState,
+        player: Option<Contact>,
+        ground: impl Fn(Vec3) -> f32,
+        tuning: &Tuning,
+        dt: f32,
+    ) {
+        let (t, shot_speed) = (&tuning.enemy, tuning.combat.shot_speed);
+        let chance = player.is_some_and(|player| self.chance(me, player, ground, tuning));
+        let aligned = player.is_some_and(|player| {
+            me.forward().angle_between(lead(me, player, shot_speed)) < ALIGNED.to_radians()
+        });
+        let rest = Attack::Rest(t.attack_pause * self.rhythm());
+        self.attack = match self.attack {
+            Attack::Rest(left) if left > dt => Attack::Rest(left - dt),
+            Attack::Rest(_) => Attack::Watch(0.0),
+            Attack::Watch(time) => Attack::Watch(if chance { time + dt } else { 0.0 }),
+            // The player has got away.
+            _ if !chance => rest,
+            Attack::Aim(time) if time + dt < t.warning_time => Attack::Aim(time + dt),
+            Attack::Aim(_) if aligned => Attack::Fire(0.0),
+            // Still turning in, but not for ever.
+            Attack::Aim(time) if time < t.warning_time + 1.5 => Attack::Aim(time + dt),
+            Attack::Fire(time) if time + dt < t.burst_time => Attack::Fire(time + dt),
+            Attack::Aim(_) | Attack::Fire(_) => rest,
+        };
+    }
+
+    /// Whether an attack makes sense now: near, not far off the nose, in sight, and enough time for it
+    /// before the two are too close.
+    fn chance(
+        &self,
+        me: &FlightState,
+        player: Contact,
+        ground: impl Fn(Vec3) -> f32,
+        tuning: &Tuning,
+    ) -> bool {
+        let t = &tuning.enemy;
+        let way = player.position - me.position;
+        let closing = way.normalize_or_zero().dot(me.velocity() - player.velocity);
+        let off = me
+            .forward()
+            .angle_between(lead(me, player, tuning.combat.shot_speed));
+        let begun = self.attack.threat();
+        // Once begun it does not end because of a small movement.
+        let (angle, seconds) = if begun {
+            (1.5 * t.attack_angle, 0.8)
+        } else {
+            // Half as long again, because the player moves on in the meantime.
+            let turn = 1.5 * off / (t.agility * max_turn_rate(me.speed, &tuning.enemy_flight));
+            (
+                t.attack_angle,
+                turn.max(t.warning_time) + 0.5 * t.burst_time,
+            )
+        };
+        let steps = (way.length() / 20.0).ceil();
+        self.phase == Phase::Engage
+            && (begun || self.time + seconds < t.engage_time * self.rhythm())
+            && way.length() < t.attack_range
+            && way.length() - closing * seconds > t.separation
+            && off < angle.to_radians()
+            && (1..steps as u32).all(|i| {
+                let point = me.position + way * (i as f32 / steps);
+                point.y > ground(point)
+            })
+    }
+
+    /// In front of the player and on the same course it could only turn round and be past in a moment. So
+    /// it brakes, lets the player come by and is behind then. A very slow player cannot be let by.
+    fn falls_back(
+        &self,
+        me: &FlightState,
+        player: Contact,
+        f: &FlightTuning,
+        t: &EnemyTuning,
+    ) -> bool {
+        let way = me.position - player.position;
+        let course = player.velocity.normalize_or_zero();
+        self.time < t.patience
+            && way.length() < t.engage_range
+            && way.dot(course) > -BEHIND
+            && me.forward().dot(course) > 0.5
+            && player.velocity.length() > f.min_speed + 40.0
+    }
+
+    /// The point it aims at: where the player will be, missed by a little that changes all the time.
+    fn aim(&self, me: &FlightState, player: Contact, shot_speed: f32, t: &EnemyTuning) -> Vec3 {
+        // The aircraft follows the stick a little late, most of all up and down.
+        let late = (player.velocity - me.velocity()) * Vec3::new(0.1, 0.4, 0.1);
+        let way = lead(me, player, shot_speed) + late;
+        let right = Vec3::new(-way.z, 0.0, way.x).normalize_or_zero();
+        let (time, own) = (self.clock, self.number as f32);
+        let error = right * (1.9 * time + 2.1 * own).sin() + Vec3::Y * (2.6 * time + own).sin();
+        me.position + way + error * t.aim_error
+    }
+
     /// The point it flies to, and how fast.
     fn goal(
         &self,
         me: &FlightState,
         player: Option<Contact>,
+        shot_speed: f32,
         f: &FlightTuning,
         t: &EnemyTuning,
     ) -> (Vec3, f32) {
@@ -251,24 +447,55 @@ impl Pilot {
         let across = Vec3::new(-ahead.z, 0.0, ahead.x) * self.side;
         let lead = player.velocity * (way.length() / 500.0).min(3.0);
         match self.phase {
-            Phase::Approach | Phase::Recover => {
-                let hurry = way.length() > 1.5 * t.engage_range;
-                let speed = if hurry {
-                    f.afterburner_speed
-                } else {
-                    f.max_speed
-                };
+            Phase::Approach if self.falls_back(me, player, f, t) => {
+                let course = flat(player.velocity);
+                let beside = Vec3::new(-course.z, 0.0, course.x) * self.side * t.passing * 2.0;
+                let along = course * (course.dot(-way) + 600.0);
                 (
-                    player.position + lead + across * t.passing * 2.0 + level,
-                    speed,
+                    player.position + beside + along + level,
+                    player.velocity.length() - 130.0,
                 )
+            }
+            Phase::Approach | Phase::Recover => {
+                let speed = if way.length() > 1.5 * t.engage_range {
+                    f.afterburner_speed
+                } else if me.forward().dot(way) > 0.5 * way.length() {
+                    f.max_speed
+                } else {
+                    // Slower it turns tighter.
+                    f.min_speed + 40.0
+                };
+                let place = if way.length() < t.engage_range {
+                    // Straight at the player: whoever has the nose there first can attack.
+                    player.position + lead * 0.3 + level
+                } else {
+                    player.position + lead + across * t.passing * 2.0 + level
+                };
+                (place, speed)
             }
             Phase::Engage => {
                 let swing = (self.time * 1.3).sin() * 0.1 * way.length();
-                let place = player.position + lead + across * (t.passing + swing) + level;
-                // From behind it has to be faster than the player to come past at all.
+                let beside = player.position + lead + across * (t.passing + swing) + level;
+                let closing = way.normalize_or_zero().dot(me.velocity() - player.velocity);
+                // As long as it hopes for an attack it flies at the player, otherwise past.
+                let hopes = !matches!(self.attack, Attack::Rest(_));
+                let aims = hopes && way.length() - 0.8 * closing > 1.5 * t.separation;
+                let place = if aims {
+                    self.aim(me, player, shot_speed, t)
+                } else {
+                    beside
+                };
+                // From behind it has to be faster than the player to come past at all, but does not hurry
+                // while it aims.
                 let speed = if me.forward().dot(player.velocity) > 0.0 {
-                    player.velocity.length() + t.overtaking
+                    let faster = if self.attack.threat() {
+                        0.0
+                    } else if aims {
+                        0.4 * t.overtaking
+                    } else {
+                        t.overtaking
+                    };
+                    player.velocity.length() + faster
                 } else {
                     0.8 * f.max_speed
                 };
@@ -290,9 +517,22 @@ impl Pilot {
     }
 }
 
+/// The way a shot has to take to meet the player, as long as nobody changes course.
+fn lead(me: &FlightState, player: Contact, shot_speed: f32) -> Vec3 {
+    let now = player.position - me.position;
+    let after = |way: Vec3| now + player.velocity * (way.length() / (shot_speed + me.speed));
+    after(after(after(now)))
+}
+
 /// How steeply it has to climb to pass `clearance` metres above everything ahead, in radians, and to
-/// which side the ground is lower. Looks in several directions, because it may turn.
-fn rising_ground(me: &FlightState, clearance: f32, ground: impl Fn(Vec3) -> f32) -> (f32, f32) {
+/// which side the ground is lower. Looks this many seconds ahead, less to the sides, and in several
+/// directions, because it may turn.
+fn rising_ground(
+    me: &FlightState,
+    clearance: f32,
+    seconds: f32,
+    ground: impl Fn(Vec3) -> f32,
+) -> (f32, f32) {
     let steepest = |offset: f32, reach: f32| {
         let (sin, cos) = (me.heading + offset).sin_cos();
         (0..=14).fold(f32::MIN, |angle, i| {
@@ -301,8 +541,7 @@ fn rising_ground(me: &FlightState, clearance: f32, ground: impl Fn(Vec3) -> f32)
             angle.max((ground(below) + clearance - me.position.y).atan2(run.max(60.0)))
         })
     };
-    // About five seconds ahead, less to the sides.
-    let reach = 5.0 * me.speed;
+    let reach = seconds * me.speed;
     let left = steepest(-0.9, 0.5 * reach).max(steepest(-0.4, 0.8 * reach));
     let right = steepest(0.9, 0.5 * reach).max(steepest(0.4, 0.8 * reach));
     let slope = steepest(0.0, reach).max(left).max(right);
@@ -324,7 +563,7 @@ pub fn spawn(
         *model = assets.load(GltfAssetLabel::Scene(0).from_asset(AIRCRAFT.model()));
         commands
             .spawn((
-                Pilot::new(number as u32),
+                Pilot::new(number as u32, &tuning.enemy),
                 Stick::default(),
                 Shown::new(&state),
                 Pose::neutral(AIRCRAFT, state.speed),
@@ -337,6 +576,11 @@ pub fn spawn(
                 jet.spawn((Model, WorldAssetRoot(model.clone())))
                     .observe(aircraft::rig)
                     .observe(paint);
+                jet.spawn((
+                    AimLight,
+                    Transform::from_xyz(0.0, 0.0, -NOSE),
+                    Visibility::Hidden,
+                ));
             });
     }
 }
@@ -384,11 +628,36 @@ pub fn think(
         .map(|(flight, pilot, _)| contact(Some(pilot.number), flight))
         .collect();
     let ground = |p: Vec3| terrain.height(p.x, p.z).max(0.0);
+    let mut active = 0;
+    let mut change = false;
     for (flight, mut pilot, mut stick) in &mut enemies {
         let mut others = all.clone();
         others.retain(|other| other.number != Some(pilot.number));
-        let (f, t) = (&tuning.enemy_flight, &tuning.enemy);
-        stick.0 = pilot.decide(flight, player, &others, ground, f, t, time.delta_secs());
+        let before = pilot.attack.threat();
+        stick.0 = pilot.decide(flight, player, &others, ground, &tuning, time.delta_secs());
+        active += pilot.attack.threat() as u32;
+        change |= before && !pilot.attack.threat();
+    }
+
+    // Only a few may attack at once. Of those who are ready, the one that has waited longest begins.
+    let t = &tuning.enemy;
+    let ready = enemies
+        .iter()
+        .filter_map(|(_, pilot, _)| match pilot.attack {
+            Attack::Watch(time) if time >= t.reaction_time => Some((time, pilot.number)),
+            _ => None,
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
+        .filter(|_| active < t.attackers);
+    // Whenever one begins or ends, the others hold back for a while.
+    if change || ready.is_some() {
+        for (_, mut pilot, _) in &mut enemies {
+            if ready.is_some_and(|(_, number)| number == pilot.number) {
+                pilot.attack = Attack::Aim(0.0);
+            } else {
+                pilot.attack.hold_back(t.attack_gap);
+            }
+        }
     }
 }
 
@@ -417,12 +686,15 @@ pub fn fly(
 mod tests {
     use std::time::Duration;
 
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
     use crate::{
         GameState,
-        combat::{TestTargets, tests::Fight},
-        config,
-        flight::max_turn_rate,
+        cannon::{self, Shot},
+        combat::{DamageRequest, TestTargets, tests::Fight},
+        config, effects,
+        hud::AttackWarning,
     };
 
     const TICK: f32 = 1.0 / 120.0;
@@ -443,8 +715,10 @@ mod tests {
             world.init_resource::<Time>();
             world.insert_resource(terrain);
             world.insert_resource(Tuning::built_in(Aircraft::F14));
+            world.init_resource::<Controls>();
+            world.init_resource::<Messages<DamageRequest>>();
             let mut ticks = Schedule::default();
-            ticks.add_systems((think, fly).chain());
+            ticks.add_systems((think, fly, cannon::fire, cannon::fly_shots).chain());
             let mut air = Self {
                 world,
                 ticks,
@@ -459,19 +733,24 @@ mod tests {
         }
 
         fn start(&mut self, player: Vec3, places: &[(Vec3, f32)]) {
-            let mut before = self.world.query_filtered::<Entity, With<FlightState>>();
+            let mut before = self
+                .world
+                .query_filtered::<Entity, Or<(With<FlightState>, With<Shot>)>>();
             for entity in before.iter(&self.world).collect::<Vec<_>>() {
                 self.world.despawn(entity);
             }
             let tuning = self.world.resource::<Tuning>().clone();
             let state = FlightState::at(player, 0.0, 200.0, &tuning.flight);
             let combat = combatant(Team::Player, &tuning.combat);
-            self.player = self.world.spawn((Player, state, combat)).id();
+            let place = Transform::default();
+            self.player = self.world.spawn((Player, state, combat, place)).id();
             for (number, &(position, heading)) in places.iter().enumerate() {
                 self.world.spawn((
-                    Pilot::new(number as u32),
+                    Pilot::new(number as u32, &tuning.enemy),
                     Stick::default(),
                     FlightState::at(position, heading, 200.0, &tuning.enemy_flight),
+                    combatant(Team::Enemy, &tuning.combat),
+                    Transform::default(),
                 ));
             }
         }
@@ -648,7 +927,8 @@ mod tests {
         }
         assert!(phases.len() >= 9, "three rounds: {phases:?}");
         assert!(left < -0.4 && right > 0.4, "{left} {right}");
-        assert!(widest > 60.0, "{widest} m to both sides");
+        // It comes back for an attack before it has swung as far as it could.
+        assert!(widest > 50.0, "{widest} m to both sides");
         assert!((40.0..300.0).contains(&closest), "{closest} m");
     }
 
@@ -669,8 +949,7 @@ mod tests {
                     0.0
                 }
             };
-            let (f, t) = (&tuning.enemy_flight, &tuning.enemy);
-            pilot.decide(me, player, &[], ground, f, t, TICK);
+            pilot.decide(me, player, &[], ground, &tuning, TICK);
         }
     }
 
@@ -681,7 +960,7 @@ mod tests {
         let me = FlightState::at(START, 0.0, 200.0, &f);
         // Always three kilometres away.
         let far = Some(START + Vec3::X * 3000.0);
-        let mut pilot = Pilot::new(0);
+        let mut pilot = Pilot::new(0, &t);
         sit(&mut pilot, &me, far, 0.0, t.patience);
         assert_eq!(pilot.phase(), Phase::Approach);
         sit(&mut pilot, &me, far, 0.0, SHORTEST + 0.1);
@@ -692,7 +971,7 @@ mod tests {
 
         // Never past the player.
         let near = Some(START - Vec3::Z * 500.0);
-        let mut pilot = Pilot::new(0);
+        let mut pilot = Pilot::new(0, &t);
         sit(&mut pilot, &me, near, 0.0, SHORTEST + 0.1);
         assert_eq!(pilot.phase(), Phase::Engage);
         sit(&mut pilot, &me, near, 0.0, t.engage_time);
@@ -700,9 +979,14 @@ mod tests {
 
         // The player is behind it now: at once, and not only when the time is over.
         let behind = Some(START + Vec3::Z * 500.0);
-        let mut pilot = Pilot::new(0);
-        sit(&mut pilot, &me, behind, 0.0, 2.0 * SHORTEST + 0.1);
+        let mut pilot = Pilot::new(0, &t);
+        sit(&mut pilot, &me, near, 0.0, SHORTEST + 0.1);
+        sit(&mut pilot, &me, behind, 0.0, SHORTEST + 0.1);
         assert_eq!(pilot.phase(), Phase::Reposition);
+        // With the player behind it, it does not even begin.
+        let mut pilot = Pilot::new(0, &t);
+        sit(&mut pilot, &me, behind, 0.0, 2.0 * SHORTEST + 0.1);
+        assert_eq!(pilot.phase(), Phase::Approach);
     }
 
     #[test]
@@ -729,10 +1013,11 @@ mod tests {
 
     #[test]
     fn a_mountain_ahead_comes_before_everything_else() {
-        let f = Tuning::default().enemy_flight;
-        let me = FlightState::at(START, 0.0, 200.0, &f);
+        let tuning = Tuning::default();
+        let (f, t) = (&tuning.enemy_flight, &tuning.enemy);
+        let me = FlightState::at(START, 0.0, 200.0, f);
         let near = Some(START - Vec3::Z * 500.0);
-        let mut pilot = Pilot::new(0);
+        let mut pilot = Pilot::new(0, t);
         // In the very first tick, not only after the shortest time of a phase.
         sit(&mut pilot, &me, near, 1200.0, TICK);
         assert_eq!(pilot.phase(), Phase::Recover);
@@ -743,9 +1028,8 @@ mod tests {
 
         // A cliff on the right: away from it, and up.
         let cliff = |p: Vec3| if p.x > START.x + 100.0 { 900.0 } else { 0.0 };
-        let t = Tuning::default().enemy;
-        let mut pilot = Pilot::new(0);
-        let stick = pilot.decide(&me, None, &[], cliff, &f, &t, TICK);
+        let mut pilot = Pilot::new(0, t);
+        let stick = pilot.decide(&me, None, &[], cliff, &tuning, TICK);
         assert_eq!((stick.turn, stick.climb), (-1.0, 1.0));
     }
 
@@ -1046,42 +1330,8 @@ mod tests {
     #[test]
     #[ignore = "prints how the enemies fly, for tuning"]
     fn look_at_the_flight() {
-        type Hands = fn(f32, &FlightState, Option<Vec3>) -> Controls;
-        let hands: [(&str, Hands); 5] = [
-            ("hunting", |_, me, target| {
-                let way = target.unwrap_or(START) - me.position;
-                let off = wrap_angle(way.x.atan2(-way.z) - me.heading);
-                let up = way.y.atan2(way.xz().length().max(200.0));
-                Controls {
-                    turn: (off * 2.0).clamp(-1.0, 1.0),
-                    climb: (up * 1.5).clamp(-1.0, 1.0),
-                    // Slower in a hard turn, as a person would.
-                    throttle: if off.abs() > 0.6 && me.speed > 170.0 {
-                        -1.0
-                    } else {
-                        1.0
-                    },
-                    ..default()
-                }
-            }),
-            ("straight", |_, _, _| default()),
-            ("weaving", |s, _, _| Controls {
-                turn: (s * 0.5).sin(),
-                climb: 0.4 * (s * 0.23).sin(),
-                ..default()
-            }),
-            ("circling", |_, _, _| Controls {
-                turn: 0.6,
-                ..default()
-            }),
-            ("fast", |s, _, _| Controls {
-                turn: 0.5 * (s * 0.2).sin(),
-                afterburner: true,
-                ..default()
-            }),
-        ];
         for count in [1, 3] {
-            for (name, hands) in hands {
+            for (name, hands) in HANDS {
                 let places: Vec<_> = (0..count)
                     .map(|i| (START + Vec3::new(i as f32 * 400.0, 50.0, -3500.0), 3.1))
                     .collect();
@@ -1098,7 +1348,8 @@ mod tests {
                     let mut all = air.enemies();
                     all.sort_by(|a, b| near(&a.1).total_cmp(&near(&b.1)));
                     let target = all.first().map(|(_, state)| state.position);
-                    air.tick(hands(tick as f32 * TICK, &me, target));
+                    let threat = all.iter().any(|(pilot, _)| pilot.attack.threat());
+                    air.tick(hands(tick as f32 * TICK, &me, target, threat));
                     let me = air.player().clone();
                     let all = air.enemies();
                     for (i, (pilot, state)) in all.iter().enumerate() {
@@ -1140,5 +1391,707 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What a person does while enemies attack. Gets the time, the own state, the nearest enemy and whether
+    /// somebody aims or fires.
+    type Hands = fn(f32, &FlightState, Option<Vec3>, bool) -> Controls;
+
+    const HANDS: [(&str, Hands); 9] = [
+        ("straight", |_, _, _, _| default()),
+        ("gentle", |s, _, _, _| Controls {
+            turn: 0.25 * (s * 0.5).sin(),
+            ..default()
+        }),
+        ("weaving", |s, _, _, _| Controls {
+            turn: (s * 0.5).sin(),
+            climb: 0.4 * (s * 0.23).sin(),
+            ..default()
+        }),
+        ("circling", |_, _, _, _| Controls {
+            turn: 0.6,
+            ..default()
+        }),
+        ("fast", |s, _, _, _| Controls {
+            turn: 0.5 * (s * 0.2).sin(),
+            afterburner: true,
+            ..default()
+        }),
+        ("hunting", hunt),
+        ("dodging", |s, me, target, threat| {
+            if threat {
+                Controls {
+                    turn: 1.0,
+                    climb: 0.5,
+                    ..default()
+                }
+            } else {
+                hunt(s, me, target, threat)
+            }
+        }),
+        ("evading", evade),
+        ("low", |s, me, _, _| Controls {
+            turn: 0.25 * (s * 0.5).sin(),
+            climb: ((60.0 - me.position.y) / 100.0).clamp(-1.0, 1.0),
+            ..default()
+        }),
+    ];
+
+    /// Flies straight on, and turns hard as soon as it is warned.
+    fn evade(_: f32, _: &FlightState, _: Option<Vec3>, threat: bool) -> Controls {
+        Controls {
+            turn: if threat { 1.0 } else { 0.0 },
+            climb: if threat { 0.5 } else { 0.0 },
+            ..default()
+        }
+    }
+
+    fn hunt(_: f32, me: &FlightState, target: Option<Vec3>, _: bool) -> Controls {
+        let way = target.unwrap_or(START) - me.position;
+        let off = wrap_angle(way.x.atan2(-way.z) - me.heading);
+        let up = way.y.atan2(way.xz().length().max(200.0));
+        Controls {
+            turn: (off * 1.5).clamp(-1.0, 1.0),
+            climb: (up * 1.5).clamp(-1.0, 1.0),
+            // Slower in a hard turn, as a person would.
+            throttle: if off.abs() > 1.0 && me.speed > 190.0 {
+                -1.0
+            } else {
+                1.0
+            },
+            ..default()
+        }
+    }
+
+    /// Eyes and head of a person: sees everything a little late, and does not know at once where somebody
+    /// is who has left the picture.
+    #[derive(Default)]
+    struct Eyes {
+        seen: std::collections::VecDeque<(Option<Vec3>, bool)>,
+        hidden: f32,
+    }
+
+    impl Eyes {
+        fn look(&mut self, me: &FlightState, now: (Option<Vec3>, bool)) -> (Option<Vec3>, bool) {
+            self.seen.push_back(now);
+            if self.seen.len() > 48 {
+                self.seen.pop_front();
+            }
+            let (target, threat) = self.seen[0];
+            let off = |target: Vec3| me.forward().angle_between(target - me.position);
+            let visible = target.is_none_or(|target| off(target) < 0.8);
+            self.hidden = if visible { 0.0 } else { self.hidden + TICK };
+            if !visible && self.hidden < 1.2 {
+                return (Some(me.position + me.forward() * 1000.0), threat);
+            }
+            (target, threat)
+        }
+    }
+
+    /// One attack as it was seen, in seconds since the start of its run.
+    #[derive(Clone, Copy, Debug)]
+    struct Seen {
+        run: u64,
+        number: u32,
+        /// The warning begins.
+        from: f32,
+        /// It begins to fire, and from how far away.
+        fires: Option<(f32, f32)>,
+        shots: usize,
+        to: f32,
+    }
+
+    /// Everything that happened in some fights over the sea.
+    #[derive(Default)]
+    struct Record {
+        attacks: Vec<Seen>,
+        /// Run and second of every hit.
+        hits: Vec<(u64, f32)>,
+        /// Share of the time in which an enemy is in front of the player, and in reach of its cannon.
+        ahead: f32,
+        reach: f32,
+    }
+
+    /// Several fights against these enemies, each from other places. The player cannot be shot down.
+    fn duel(tuning: &Tuning, count: usize, hands: Hands, runs: u64, seconds: u32) -> Record {
+        let mut air = Air::over_the_sea(&[]);
+        air.world.insert_resource(tuning.clone());
+        let mut record = Record::default();
+        let share = 1.0 / (runs as f32 * seconds as f32 * 120.0 * count as f32);
+        for run in 0..runs {
+            let mut random = crate::Random::new(run);
+            let places: Vec<_> = (0..count)
+                .map(|i| {
+                    let aside = i as f32 * 900.0 + random.range(-600.0..600.0);
+                    let ahead = random.range(-3800.0..-3000.0);
+                    (START + Vec3::new(aside, 50.0, ahead), 3.1)
+                })
+                .collect();
+            air.start(START, &places);
+            let mut eyes = Eyes::default();
+            let mut open: Vec<Seen> = Vec::new();
+            for tick in 0..seconds * 120 {
+                let s = tick as f32 * TICK;
+                let me = air.player().clone();
+                let all = air.enemies();
+                let nearest = all.iter().map(|(_, state)| state.position).min_by(|a, b| {
+                    let far = |p: &Vec3| p.distance(me.position);
+                    far(a).total_cmp(&far(b))
+                });
+                for (_, state) in &all {
+                    let way = state.position - me.position;
+                    let off = me.forward().angle_between(way).to_degrees();
+                    record.ahead += share * (off < 35.0 && way.length() < 3000.0) as u32 as f32;
+                    record.reach += share * (off < 20.0 && way.length() < 1200.0) as u32 as f32;
+                }
+                let threat = all.iter().any(|(pilot, _)| pilot.attack.threat());
+                let (nearest, threat) = eyes.look(&me, (nearest, threat));
+                let before = air.shots();
+                air.tick(hands(s, &me, nearest, threat));
+                let mut fresh = air.shots();
+                fresh.retain(|shot| !before.contains(shot));
+
+                let mut firing = 0;
+                for (pilot, state) in air.enemies() {
+                    let running = open.iter().position(|seen| seen.number == pilot.number);
+                    if pilot.attack.threat() {
+                        assert_eq!(pilot.phase, Phase::Engage);
+                        if running.is_none() {
+                            assert_eq!(pilot.attack, Attack::Aim(0.0), "always a warning first");
+                            let mut last = all.iter().filter(|(p, _)| p.number == pilot.number);
+                            let Some((
+                                Pilot {
+                                    attack: Attack::Watch(time),
+                                    ..
+                                },
+                                _,
+                            )) = last.next()
+                            else {
+                                panic!("out of a pause: {pilot:?}");
+                            };
+                            assert!(time + 1.5 * TICK > tuning.enemy.reaction_time, "{time}");
+                            open.push(Seen {
+                                run,
+                                number: pilot.number,
+                                from: s,
+                                fires: None,
+                                shots: 0,
+                                to: s,
+                            });
+                        }
+                    } else if let Some(i) = running {
+                        record.attacks.push(Seen {
+                            to: s,
+                            ..open.remove(i)
+                        });
+                    }
+                    if let (Attack::Fire(_), Some(i)) = (pilot.attack, running) {
+                        firing += 1;
+                        let distance = state.position.distance(me.position);
+                        if open[i].fires.is_none() {
+                            open[i].fires = Some((s, distance));
+                            let player = Contact {
+                                number: None,
+                                position: me.position,
+                                velocity: me.velocity(),
+                            };
+                            let aim = lead(&state, player, tuning.combat.shot_speed);
+                            let off = state.forward().angle_between(aim).to_degrees();
+                            // One degree for the tick in between.
+                            assert!(off < ALIGNED + 1.0, "fires {off} degrees beside: {pilot:?}");
+                        }
+                        open[i].shots += fresh.len();
+                    }
+                }
+                assert!(fresh.len() <= firing, "somebody fires without the trigger");
+                assert!(open.len() <= tuning.enemy.attackers as usize, "{open:?}");
+                let mut requests = air.world.resource_mut::<Messages<DamageRequest>>();
+                record.hits.extend(requests.drain().map(|_| (run, s)));
+            }
+        }
+        record
+    }
+
+    /// The rules of a fair fight, for everything that was seen.
+    fn assert_fair(seen: &[Seen], tuning: &Tuning, how: &str) {
+        let (c, t) = (&tuning.combat, &tuning.enemy);
+        // Less than two ticks.
+        let nearly = 0.015;
+        for a in seen {
+            assert!(a.from > t.attack_grace - nearly, "{how}: {a:?}");
+            if let Some((fires, _)) = a.fires {
+                assert!(fires - a.from > t.warning_time - nearly, "{how}: {a:?}");
+                assert!(a.to - fires < t.burst_time + nearly, "{how}: {a:?}");
+                let most = (t.burst_time * c.fire_rate).ceil() as usize * t.attackers as usize;
+                assert!((1..=most).contains(&a.shots), "{how}: {a:?}");
+            } else {
+                assert_eq!(a.shots, 0, "{how}: {a:?}");
+            }
+            for b in seen {
+                if a.run != b.run || b.from <= a.from {
+                    continue;
+                }
+                assert!(
+                    b.from - a.from > t.attack_gap - nearly,
+                    "{how}: {a:?} {b:?}"
+                );
+                let since = b.from - a.to;
+                if a.number == b.number {
+                    assert!(since > 0.85 * t.attack_pause - nearly, "{how}: {a:?} {b:?}");
+                } else if since > 0.0 {
+                    assert!(since > t.attack_gap - nearly, "{how}: {a:?} {b:?}");
+                }
+            }
+        }
+    }
+
+    fn hands(wanted: &str) -> Hands {
+        HANDS.iter().find(|(name, _)| *name == wanted).unwrap().1
+    }
+
+    #[test]
+    fn every_attack_is_announced_and_short_and_a_pause_follows() {
+        let tuning = Tuning::default();
+        let fights = [
+            (1, "straight"),
+            (1, "circling"),
+            (1, "hunting"),
+            (2, "evading"),
+            (3, "straight"),
+            (3, "weaving"),
+            (3, "hunting"),
+        ];
+        std::thread::scope(|scope| {
+            for (count, name) in fights {
+                let tuning = &tuning;
+                scope.spawn(move || {
+                    let how = format!("{count} against {name}");
+                    let record = duel(tuning, count, hands(name), 2, 60);
+                    assert_fair(&record.attacks, tuning, &how);
+                    // And there are some, but not all the time.
+                    let bursts = record.attacks.iter().filter(|a| a.fires.is_some());
+                    assert!((1..=18).contains(&bursts.count()), "{how}");
+                    let mut who: Vec<_> = record.attacks.iter().map(|a| a.number).collect();
+                    who.sort();
+                    who.dedup();
+                    assert_eq!(who.len(), count, "{how}: everybody gets a turn");
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn never_more_than_allowed_attack_at_once() {
+        // Eager enemies, so that they would like to attack together.
+        let mut tuning = Tuning::default();
+        tuning.enemy.attackers = 2;
+        tuning.enemy.attack_grace = 0.0;
+        tuning.enemy.attack_pause = 1.0;
+        tuning.enemy.attack_gap = 0.4;
+        let record = duel(&tuning, 3, hands("straight"), 3, 60);
+        assert_fair(&record.attacks, &tuning, "two of three");
+        let together = record.attacks.iter().any(|a| {
+            let mut others = record.attacks.iter();
+            others.any(|b| a.run == b.run && a.from < b.from && b.from < a.to)
+        });
+        assert!(together, "the rule was never needed");
+
+        tuning.enemy.attackers = 0;
+        let record = duel(&tuning, 3, hands("straight"), 1, 40);
+        assert!(record.attacks.is_empty() && record.hits.is_empty());
+    }
+
+    #[test]
+    fn who_ignores_the_warning_is_hit_and_who_turns_away_is_not() {
+        let tuning = Tuning::default();
+        let count = |name| {
+            let record = duel(&tuning, 1, hands(name), 3, 70);
+            let shots: usize = record.attacks.iter().map(|a| a.shots).sum();
+            (shots, record.hits.len())
+        };
+        let ((shots, straight), (_, evading)) = std::thread::scope(|scope| {
+            let straight = scope.spawn(|| count("straight"));
+            let evading = count("evading");
+            (straight.join().unwrap(), evading)
+        });
+        println!("{straight} hits of {shots} flying straight on, {evading} turning away");
+        assert!(straight >= 6, "{straight}");
+        assert!(evading * 4 <= straight, "{evading} of {straight}");
+        // Nobody aims perfectly, not even at somebody who does nothing.
+        assert!(straight * 10 <= shots * 7, "{straight} of {shots}");
+    }
+
+    #[test]
+    fn it_only_attacks_what_it_can_see_and_reach_in_time() {
+        let tuning = Tuning::default();
+        let me = FlightState::at(START, 0.0, 200.0, &tuning.enemy_flight);
+        let mut pilot = Pilot::new(0, &tuning.enemy);
+        pilot.enter(Phase::Engage);
+        pilot.attack = Attack::Watch(0.0);
+        let chance = |pilot: &Pilot, way: Vec3, speed: f32, wall: f32| {
+            let player = Contact {
+                number: None,
+                position: START + way,
+                velocity: Vec3::NEG_Z * speed,
+            };
+            // A narrow ridge between the two.
+            let ground = |p: Vec3| {
+                if (300.0..340.0).contains(&(START.z - p.z)) {
+                    wall
+                } else {
+                    0.0
+                }
+            };
+            pilot.chance(&me, player, ground, &tuning)
+        };
+        let ahead = Vec3::NEG_Z * 800.0;
+        assert!(chance(&pilot, ahead, 200.0, 0.0));
+        assert!(chance(&pilot, ahead, 200.0, START.y - 20.0), "above it");
+        assert!(!chance(&pilot, ahead, 200.0, START.y + 20.0), "no view");
+        assert!(!chance(&pilot, -ahead, 200.0, 0.0), "behind it");
+        assert!(!chance(&pilot, Vec3::X * 800.0, 200.0, 0.0), "beside it");
+        assert!(!chance(&pilot, 2.0 * ahead, 200.0, 0.0), "too far");
+        assert!(!chance(&pilot, 0.15 * ahead, 200.0, 0.0), "too close");
+        // They meet before the warning is over.
+        assert!(!chance(&pilot, ahead, -300.0, 0.0), "no time");
+        for phase in [Phase::Approach, Phase::Reposition, Phase::Recover] {
+            pilot.enter(phase);
+            assert!(!chance(&pilot, ahead, 200.0, 0.0), "{phase:?}");
+        }
+    }
+
+    #[test]
+    fn it_goes_lower_for_an_attack_but_never_as_low_as_the_buildings() {
+        let mut t = Tuning::default().enemy;
+        let mut pilot = Pilot::new(0, &t);
+        pilot.enter(Phase::Engage);
+        assert_eq!(pilot.caution(&t).0, t.clearance);
+        pilot.attack = Attack::Watch(0.0);
+        assert_eq!(pilot.caution(&t).0, 0.5 * t.clearance);
+        t.clearance = 60.0;
+        assert_eq!(pilot.caution(&t).0, BUILDINGS);
+        pilot.enter(Phase::Recover);
+        assert_eq!(pilot.caution(&t).0, t.clearance);
+    }
+
+    impl Air {
+        fn shots(&mut self) -> Vec<Entity> {
+            let mut all = self.world.query_filtered::<Entity, With<Shot>>();
+            all.iter(&self.world).collect()
+        }
+
+        /// Until the only enemy has begun to fire at a player who flies straight on.
+        fn until_it_fires(&mut self) {
+            for _ in 0..60 * 120 {
+                self.tick(default());
+                if !self.shots().is_empty() {
+                    return;
+                }
+            }
+            panic!("no attack within a minute");
+        }
+    }
+
+    #[test]
+    fn nobody_fires_at_a_player_who_is_gone() {
+        // Destroyed, or not even there any more.
+        for despawned in [false, true] {
+            let mut air = Air::over_the_sea(&[(START - Vec3::Z * 3500.0, 3.1)]);
+            air.until_it_fires();
+            let player = air.player;
+            if despawned {
+                air.world.despawn(player);
+            } else {
+                air.world.get_mut::<Health>(player).unwrap().destroy();
+            }
+            let before = air.shots();
+            for _ in 0..20 * 120 {
+                air.tick(default());
+                assert!(!air.enemies()[0].0.attack.threat());
+                let shots = air.shots();
+                assert!(shots.iter().all(|shot| before.contains(shot)));
+            }
+            assert!(air.shots().is_empty(), "the last ones do not stay");
+        }
+    }
+
+    #[test]
+    fn enemies_never_hit_each_other() {
+        // One right behind the other, and the player in front of both.
+        let places = [
+            (START + Vec3::Z * 600.0, 0.0),
+            (START + Vec3::Z * 300.0, 0.0),
+        ];
+        let mut air = Air::over_the_sea(&places);
+        let mut sticks = air.world.query::<(Entity, &Pilot, &mut Stick)>();
+        let mut last = None;
+        for (entity, pilot, mut stick) in sticks.iter_mut(&mut air.world) {
+            if pilot.number == 0 {
+                stick.0.fire = true;
+                last = Some(entity);
+            }
+        }
+        let mut weapons = Schedule::default();
+        weapons.add_systems((cannon::fire, cannon::fly_shots).chain());
+        for _ in 0..120 {
+            let mut time = air.world.resource_mut::<Time>();
+            time.advance_by(Duration::from_secs_f32(TICK));
+            weapons.run(&mut air.world);
+        }
+        let player = air.player;
+        let mut requests = air.world.resource_mut::<Messages<DamageRequest>>();
+        let requests: Vec<_> = requests.drain().collect();
+        assert!(requests.len() >= 2, "{requests:?}");
+        for request in requests {
+            assert_eq!(request.target, player, "through the friend, not into it");
+            assert_eq!(Some(request.attacker), last);
+            assert_eq!(request.team, Team::Enemy);
+            assert_eq!(request.amount, Tuning::default().combat.shot_damage);
+        }
+    }
+
+    /// One that comes from the front and attacks in its first approach.
+    fn head_on() -> [(Vec3, f32); 1] {
+        [(Vec3::new(START.x, 450.0, 700.0), 3.1)]
+    }
+
+    impl Fight {
+        fn flying(&mut self) -> Vec<Entity> {
+            let world = self.game.app.world_mut();
+            let mut all = world.query_filtered::<Entity, With<Shot>>();
+            all.iter(world).collect()
+        }
+
+        /// The warning in the instruments, if there is one.
+        fn warning(&mut self) -> Option<String> {
+            let world = self.game.app.world_mut();
+            let mut line = world.query_filtered::<(&Text, &Visibility), With<AttackWarning>>();
+            let (text, visibility) = line.single(world).unwrap();
+            (*visibility != Visibility::Hidden).then(|| text.0.clone())
+        }
+
+        /// Whether the light at the nose of the only enemy is lit, and how large it is.
+        fn light(&mut self) -> Option<f32> {
+            let world = self.game.app.world_mut();
+            world.run_system_once(effects::draw_aim_lights).unwrap();
+            let mut light = world.query_filtered::<(&Transform, &Visibility), With<AimLight>>();
+            let (place, visibility) = light.single(world).unwrap();
+            (*visibility != Visibility::Hidden).then_some(place.scale.x)
+        }
+
+        fn until(&mut self, wanted: fn(Attack) -> bool) {
+            for _ in 0..60 * 60 {
+                if self.pilots().iter().any(|(pilot, ..)| wanted(pilot.attack)) {
+                    return;
+                }
+                self.game.frames(1);
+            }
+            panic!("no attack within a minute");
+        }
+    }
+
+    #[test]
+    fn everybody_can_see_and_read_who_attacks() {
+        let mut fight = scramble(&head_on());
+        let (mut seconds, mut sides) = (0.0, std::collections::BTreeSet::new());
+        let mut light = 0.0;
+        let mut attacks = 0;
+        for _ in 0..70 * 60 {
+            let shots = fight.flying();
+            fight.game.frames(1);
+            let (pilot, state, _) = fight.pilots().remove(0);
+            let (warning, lit) = (fight.warning(), fight.light());
+            let me = fight.game.flight();
+            match pilot.attack {
+                Attack::Rest(_) | Attack::Watch(_) => {
+                    assert_eq!((warning, lit), (None, None));
+                    seconds = 0.0;
+                }
+                Attack::Aim(_) => {
+                    assert!(warning.unwrap().starts_with("ENEMY AIMING"));
+                    assert!(lit.is_some());
+                    if seconds == 0.0 {
+                        light = lit.unwrap() / state.position.distance(me.position);
+                    }
+                    seconds += 1.0 / 60.0;
+                }
+                Attack::Fire(_) => {
+                    let warning = warning.unwrap();
+                    assert!(warning.starts_with("UNDER FIRE"));
+                    let full = lit.unwrap() / state.position.distance(me.position);
+                    assert!(full > 2.0 * light, "it has grown: {light} {full}");
+                    let way = state.position - me.position;
+                    if me.forward().dot(way) < -0.9 * way.length() {
+                        assert!(warning.ends_with("BEHIND"), "{warning}");
+                    } else if me.forward().dot(way) > 0.9 * way.length() {
+                        assert!(warning.ends_with("AHEAD"), "{warning}");
+                    }
+                    sides.insert(warning);
+                    if fight.flying().iter().any(|shot| !shots.contains(shot)) {
+                        attacks += 1;
+                        // It was on the screen for long enough.
+                        assert!(seconds > Tuning::default().enemy.warning_time - 0.04);
+                    }
+                }
+            }
+        }
+        assert!(attacks > 0 && !sides.is_empty(), "{sides:?}");
+    }
+
+    #[test]
+    fn a_player_who_flies_on_is_shot_down_and_a_restart_begins_anew() {
+        let mut fight = scramble(&three());
+        // Better shots than usual, or it would take minutes.
+        fight.tuning().enemy.aim_error = 0.0;
+        let (start, entities) = (fight.pilots(), fight.game.entities());
+        let enemies = fight.enemies();
+        for _ in 0..180 {
+            fight.game.fly(1.0);
+            if fight.game.state() != GameState::Flying {
+                break;
+            }
+        }
+        assert_eq!(fight.game.state(), GameState::Crashed);
+        assert_eq!(fight.game.screen(), Some("AIRCRAFT LOST".into()));
+        assert_eq!(fight.enemies(), enemies, "nobody else was hurt");
+        let step = Tuning::default().combat.shot_damage;
+        let mut left = 100.0;
+        for hit in &fight.log().hits {
+            left = f32::max(left - step, 0.0);
+            assert_eq!((hit.target, hit.team), (fight.player, Team::Player));
+            assert_eq!(hit.health_left, left);
+            assert!(enemies.contains(&hit.attacker));
+        }
+        assert_eq!(left, 0.0);
+        assert_eq!(fight.log().crashes, 1);
+
+        // Nobody fires at the wreck.
+        for _ in 0..5 * 60 {
+            fight.game.frames(1);
+            assert!(fight.flying().is_empty());
+            assert!(fight.warning().is_none());
+        }
+        // The next flight: healthy, and as long without an attack as the first.
+        fight.game.tap(KeyCode::KeyR);
+        assert_eq!(fight.pilots(), start);
+        assert_eq!(fight.game.entities(), entities);
+        assert_eq!(fight.health(fight.player), Some(100.0));
+        for _ in 0..(Tuning::default().enemy.attack_grace * 60.0) as u32 - 1 {
+            fight.game.frames(1);
+            assert!(!fight.pilots().iter().any(|(p, ..)| p.attack.threat()));
+        }
+    }
+
+    #[test]
+    fn a_destroyed_enemy_and_a_restart_end_an_attack_at_once() {
+        for restart in [false, true] {
+            let mut fight = scramble(&head_on());
+            fight.until(|attack| matches!(attack, Attack::Fire(_)));
+            fight.game.frames(1);
+            let before = fight.flying();
+            assert!(!before.is_empty());
+            if restart {
+                fight.game.tap(KeyCode::KeyR);
+                assert!(fight.flying().is_empty());
+            } else {
+                let enemy = fight.enemy();
+                fight.request(fight.player, Team::Player, enemy, 500.0);
+                fight.game.frames(1);
+                assert!(fight.pilots().is_empty());
+            }
+            assert_eq!(fight.warning(), None);
+            for _ in 0..3 * 60 {
+                fight.game.frames(1);
+                let shots = fight.flying();
+                assert!(shots.iter().all(|shot| before.contains(shot)));
+            }
+            assert!(fight.flying().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_pause_holds_an_attack() {
+        let mut fight = scramble(&head_on());
+        for wanted in [
+            |attack| matches!(attack, Attack::Aim(_)),
+            |attack| matches!(attack, Attack::Fire(_)),
+        ] {
+            fight.until(wanted);
+            fight.game.frames(1);
+            fight.game.tap(KeyCode::Escape);
+            fight.game.frames(1);
+            let (pilots, shots) = (fight.pilots(), fight.flying());
+            fight.game.fly(4.0);
+            assert_eq!((fight.pilots(), fight.flying()), (pilots.clone(), shots));
+            fight.game.tap(KeyCode::Escape);
+            fight.game.frames(2);
+            assert_ne!(fight.pilots(), pilots);
+        }
+    }
+
+    #[test]
+    fn the_frame_rate_does_not_change_an_attack() {
+        let result = |fps: f64| {
+            let mut fight = scramble(&head_on());
+            fight.tuning().enemy.aim_error = 0.0;
+            fight.game.fps = fps;
+            let mut seen = std::collections::HashSet::new();
+            for _ in 0..(40.0 * fps) as u32 {
+                fight.game.frames(1);
+                seen.extend(fight.flying());
+            }
+            let health = fight.health(fight.player).unwrap();
+            (seen.len(), health)
+        };
+        let expected = result(120.0);
+        assert!(expected.0 >= 6 && expected.1 < 100.0, "{expected:?}");
+        for fps in [30.0, 60.0, 240.0] {
+            assert_eq!(result(fps), expected, "{fps} FPS");
+        }
+    }
+
+    #[test]
+    #[ignore = "prints how often enemies attack and hit, for tuning"]
+    fn look_at_the_attacks() {
+        const RUNS: u64 = 6;
+        const SECONDS: u32 = 120;
+        let measure = |count: usize, name: &str, hands: Hands| -> String {
+            let record = duel(&Tuning::default(), count, hands, RUNS, SECONDS);
+            let bursts = record.attacks.iter().filter_map(|a| a.fires);
+            let mut distances: Vec<_> = bursts.map(|(_, distance)| distance).collect();
+            distances.sort_by(f32::total_cmp);
+            let of = |run: u64| record.hits.iter().filter(move |hit| hit.0 == run);
+            // The thirteenth hit is the last one: 13 * 8 > 100.
+            let down: Vec<_> = (0..RUNS).filter_map(|run| of(run).nth(12)).collect();
+            let within =
+                |run: u64, s: f32| of(run).filter(move |hit| (s..s + 5.0).contains(&hit.1));
+            let worst = record.hits.iter().map(|&(run, s)| within(run, s).count());
+            let minutes = (RUNS as u32 * SECONDS) as f32 / 60.0;
+            let each = |count: usize| count as f32 / minutes;
+            format!(
+                "{count} {name:9} per minute {:.1} warnings {:.1} bursts {:.0} shots {:.1} hits; from {:.0} m; down {} of {RUNS} after {:.0} s; most in 5 s {}; in front {:.0} % in reach {:.0} %",
+                each(record.attacks.len()),
+                each(distances.len()),
+                each(record.attacks.iter().map(|a| a.shots).sum()),
+                each(record.hits.len()),
+                distances.get(distances.len() / 2).unwrap_or(&0.0),
+                down.len(),
+                down.iter().map(|hit| hit.1).sum::<f32>() / down.len().max(1) as f32,
+                8 * worst.max().unwrap_or(0),
+                100.0 * record.ahead,
+                100.0 * record.reach,
+            )
+        };
+        std::thread::scope(|scope| {
+            let measure = &measure;
+            let threads: Vec<_> = [1, 2, 3]
+                .into_iter()
+                .flat_map(|count| HANDS.map(|(name, hands)| (count, name, hands)))
+                .map(|(count, name, hands)| scope.spawn(move || measure(count, name, hands)))
+                .collect();
+            for thread in threads {
+                println!("{}", thread.join().unwrap());
+            }
+        });
     }
 }
