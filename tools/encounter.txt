@@ -1,0 +1,75 @@
+# Sprint 04.8: the test encounter from its start to victory, defeat and restart, in the running game (24 s).
+#   cargo run --release -- --size 1280x720 --encounter a --script tools/encounter.txt --out screenshots/encounter_a
+#   cargo run --release -- --size 1280x720 --encounter b --script tools/encounter.txt --out screenshots/encounter_b
+# Commands are explained in tools/tour.txt. Every change of the stage prints a line. `damage player enemy` hits one of
+# the enemies that are left, so three of them are needed in encounter b. To play it by hand leave out `--script`.
+
+0     help
+0     input 0 0 0 0
+0.3   stats start
+0.5   state start                    # Ready, everybody 100
+0.5   shot  01_ready                 # name and goal in the corner
+1     next_target
+1.2   shot  02_target
+
+# Victory
+4     damage player enemy 8
+4.2   state hit                      # Active
+4.3   shot  03_active
+4.5   damage player enemy 500
+5     state one_down                 # a: Won, b: 2 of 3 left
+5     damage player enemy 500
+5.5   damage player enemy 500
+5.7   shot  04_won
+6     damage enemy player 500        # nobody there any more
+6.5   state won
+7     pause
+7.3   shot  05_won_and_paused
+7.5   state paused
+8     state still_paused             # the same
+8     pause
+8.5   state goes_on                  # Won, further on
+8.6   confirm
+8.8   state fresh_after_victory      # Ready, everybody 100, as many entities as at the start
+
+# Defeat
+9     damage enemy player 500
+9.2   state lost
+10    shot  06_lost
+12    state still_lost               # the enemies fly on, nothing changes
+12    restart
+12.2  state fresh_after_defeat
+
+# Out of a pause
+13    pause
+13.5  restart
+13.7  state fresh_after_pause
+
+# Five more in a row
+14    restart
+14.4  restart
+14.8  restart
+15.2  restart
+15.6  restart
+15.8  state fresh_after_five
+
+# A crash after the victory: the result stays
+16    damage player enemy 500
+16.2  damage player enemy 500
+16.4  damage player enemy 500
+17    state won_again
+17    input 0 -1 0 1
+20    state crashed
+20    shot  07_crashed_after_victory
+20.5  input 0 0 0 0
+20.5  restart
+
+# The other view
+21    camera
+22    shot  08_overview
+22.5  damage player enemy 500
+22.7  damage player enemy 500
+22.9  damage player enemy 500
+23.5  shot  09_overview_won
+23.8  stats all
+24    quit

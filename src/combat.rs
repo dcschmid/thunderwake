@@ -6,7 +6,7 @@
 //! instruments only read `Hit`, they never change health.
 //!
 //! Order within a tick: `flight::fly`, `enemy::think`, `enemy::fly`, `cannon::fire`, `cannon::fly_shots`, `missile::fly`,
-//! `apply_damage`, `remove_destroyed`, `target::track`. So a shot sees where everybody is now and
+//! `apply_damage`, `remove_destroyed`, `target::track`, `encounter::judge`. So a shot sees where everybody is now and
 //! counts in the tick in which it hits, and nobody aims at a target that is gone.
 
 use bevy::prelude::*;
@@ -16,6 +16,7 @@ use crate::{
     aircraft::Aircraft,
     cannon::{self, Cannon, Shot},
     config::{CombatTuning, Tuning},
+    encounter::{self, Encounter},
     enemy::{self, Squadron},
     flight::{self, Crashed, FlightState, Player},
     hud,
@@ -136,6 +137,7 @@ pub fn plugin(app: &mut App) {
                 apply_damage,
                 remove_destroyed,
                 target::track,
+                encounter::judge.run_if(resource_exists::<Encounter>),
             )
                 .chain()
                 .after(flight::fly)
@@ -157,10 +159,13 @@ fn apply_damage(
     mut requests: MessageReader<DamageRequest>,
     mut targets: Query<(&Team, &mut Health, &Transform, Option<&FlightState>)>,
     next_state: Res<NextState<GameState>>,
+    encounter: Option<Res<Encounter>>,
     mut hits: MessageWriter<Hit>,
 ) {
-    // A frame may hold several ticks. When the flight has ended in one, the fight is over as well.
-    if !matches!(*next_state, NextState::Unchanged) {
+    // A frame may hold several ticks. When the flight has ended in one, the fight is over as well. After a
+    // victory the last shots of the enemies are still in the air and must not turn it into a defeat.
+    let decided = encounter.is_some_and(|encounter| encounter.over());
+    if decided || !matches!(*next_state, NextState::Unchanged) {
         requests.clear();
         return;
     }
@@ -228,6 +233,10 @@ pub fn reset(
     tuning: Res<Tuning>,
     assets: Res<AssetServer>,
     targets: Res<TestTargets>,
+    squadron: Res<Squadron>,
+    encounter: Option<ResMut<Encounter>>,
+    // Kept when all targets are gone, otherwise the next restart would load it from the disk again.
+    mut model: Local<Handle<WorldAsset>>,
     mut targeting: ResMut<Targeting>,
     mut requests: ResMut<Messages<DamageRequest>>,
     mut hits: ResMut<Messages<Hit>>,
@@ -239,6 +248,9 @@ pub fn reset(
     hits.clear();
     impacts.clear();
     *targeting = default();
+    if let Some(mut encounter) = encounter {
+        encounter.restart(squadron.0.len());
+    }
     commands.run_system_cached(clear_air);
     commands
         .entity(*player)
@@ -247,12 +259,12 @@ pub fn reset(
         commands.entity(entity).despawn();
     }
     for &(team, place) in &targets.0 {
-        let scene = GltfAssetLabel::Scene(0).from_asset(Aircraft::F16.model());
+        *model = assets.load(GltfAssetLabel::Scene(0).from_asset(Aircraft::F16.model()));
         let mut target = commands.spawn((
             combatant(team, &tuning.combat),
             place,
             Visibility::default(),
-            WorldAssetRoot(assets.load(scene)),
+            WorldAssetRoot(model.clone()),
         ));
         if team == Team::Enemy {
             target.observe(enemy::paint);

@@ -6,6 +6,8 @@ flown by Daniel on 2026-12-24 and accepted ("danke das passt"). **04.4 done** (g
 by Daniel on 2026-12-24 and accepted ("danke das passt"). **04.5 done** (enemies that fly), flown
 by Daniel on 2026-12-24 against one enemy and accepted ("fühlt sich gut an"). **04.6 done** (enemies that attack) and **04.7 done**
 (health display, effects and sound), flown together by Daniel on 2026-12-24 against one enemy, with sound, and accepted ("passt alles").
+**04.8 done** (test encounters) together with the [loop without a button](#loops-by-pulling-instead-of-a-button), which Daniel asked for
+after 04.8. Flown by Daniel on 2026-12-24 in encounter A with the F-14 and accepted ("passt alles"). Encounter B is **not flown by a person yet**.
 
 ## 04.1 Combat foundation, teams and damage
 
@@ -989,6 +991,172 @@ sound, launch with L; pause during an explosion; press R during another one. The
 
 1. The sounds are simple placeholders and their loudness is set by calculation. Daniel accepted them after one flight; how they are after an hour is not known.
 2. Red edge, jolt and sparks are estimates too, accepted in the same flight.
-3. A restart after **all** enemies are destroyed stops the picture once for about 0.11 s. With an enemy left it does not. Probably the model of the enemy is loaded again. This is not new
-   and not changed here, but 04.8 lets enemies appear during a flight and should keep the model loaded.
+3. A restart after **all** enemies are destroyed stops the picture once for about 0.11 s. *Corrected in 04.8: this was only so with the motionless targets of `target`. Enemies that fly never had it.*
 4. Building the game on Linux needs one more system package. Without it the build stops with a message about `alsa`.
+
+## 04.8 Combat test encounter and restart
+
+Start: `main` at `dcfcaaf`, working tree clean, 193 tests passing.
+
+The fight now has a beginning and an end. Two small test encounters, always the same, go from the start to victory or defeat and back to the start. They are test fights, no level.
+
+### Start and restart, for 04.9
+
+    cargo run --release -- --encounter a                    # profile A: one enemy
+    cargo run --release -- --encounter b                    # profile B: three enemies
+    cargo run --release -- --encounter b --aircraft f16     # with the other aircraft
+    cargo run --release                                     # free flight as before, without any enemy
+
+1. Press K, G or the right stick: the bracket shows where the first enemy is. At the start it is 3.5 to 5 km away and too small to be seen.
+2. Destroy all enemies with the cannon (J, F, B) and missiles (L, V, D-pad right) to win. To lose, fly on through the attacks or into the sea.
+3. Begin anew:
+
+| From | Keys | What happens |
+|---|---|---|
+| Ready, active | R / X | a new start |
+| Pause | R / X | a new start, without going on first |
+| Pause | Esc, Start, Enter, A | the same fight goes on, also after a victory |
+| Victory | R / X, Enter / A | a new start. Esc pauses |
+| Defeat | R / X, Enter / A, Esc / Start | a new start, as after every crash |
+
+With `--script FILE` as well, the terminal prints every change of the stage, hits, launches and what the enemies do. An empty file is enough for that, and keyboard and gamepad stay in charge.
+
+### What was added
+
+| File | Change |
+|---|---|
+| `src/encounter.rs` | New: `Profile` (A and B with the places of the enemies), `Stage`, `Encounter`, `judge` (who has won), 17 tests |
+| `src/combat.rs` | `judge` is the last step of a tick; no hit counts after the result; `reset` also begins the encounter anew and keeps the model of the motionless targets |
+| `src/main.rs` | Starts the encounter if asked for; Enter and A begin anew after a victory |
+| `src/hud.rs` | Name, goal and count at the top right, `ENCOUNTER WON`, and the result on the crash screen (`show_encounter`, `update`) |
+| `src/capture.rs` | `--encounter a\|b`; the stage in the terminal and in `state`; script command `confirm` |
+| `src/tests.rs`, `src/enemy.rs` | Only for tests: the session runs the new instrument, some helpers can be used by other modules |
+| `tools/encounter.txt` | New: scripted check for both profiles (24 s) |
+| `README.md`, `AGENTS.md`, `tools/tour.txt` | Documents |
+
+No new library, asset, key or tuning value.
+
+### Rules
+
+| Stage | Begins | Seen |
+|---|---|---|
+| `Ready` | at the start | `DESTROY THE ENEMY` or `DESTROY 3 ENEMIES`, and the keys to choose a target |
+| `Active` | with the first hit on anybody, at the latest when the enemies may attack (`attack_grace`, 6 s) | `ENEMIES LEFT  2 OF 3` |
+| `Won` | when no enemy is left and the player lives | `ENCOUNTER WON`, and the flight goes on |
+| `Lost` | when the player is destroyed, shot down or flown into something | `ENCOUNTER LOST`, with the number of destroyed enemies |
+
+- **Everybody destroyed in the same tick is a defeat**, in whatever order the hits came. The same goes for a crash in the tick in which the last enemy would have been hit.
+- **One result.** The stage only goes forwards. Shots that are still in the air after a victory do no damage. Whoever flies into a mountain after a victory has lost the aircraft but not
+  the encounter, and the screen says so.
+- **An enemy that flies into something counts as destroyed.** Otherwise such an encounter could never be won. In 8 simulated hours it never happened (04.6).
+- **Nothing depends on the frame rate.** The result is found in the tick, not in the picture.
+- **The enemies are loaded behind the title.** Their first appearance no longer stops the picture.
+
+### Interfaces for 04.9
+
+| Name | Use |
+|---|---|
+| `encounter::Encounter` | `stage()`, `over()`, `left()`, `enemies()`, `profile`. The resource only exists with `--encounter` |
+| `encounter::Profile::enemies` | the places where the enemies begin |
+| `enemy` section of `tuning.ron` | difficulty, unchanged. Read again by every restart, so an encounter can be tuned while the game runs |
+| `combat::reset` with `effects::reset` and `camera::reset` | the one way to begin anew, used by every restart |
+
+### Deviations
+
+- **No new game state.** Victory is a stage of the encounter and the game stays in `GameState::Flying`. So flight, camera, pause and crash work as before, and the player does not stop in mid-air.
+- **No sound of its own for victory and defeat.** The last explosion is heard. Music and signals belong to a later sprint.
+- **No choice in the game.** The profile is chosen on the command line, because the menu is not to be changed.
+- `tools/enemy.txt` and `tools/enemies.txt` stay: the same enemies without an end.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --all-targets --locked -- -D warnings` | PASS |
+| `cargo test --locked` | PASS, 210 passed, 4 ignored; before 193 and 4 |
+| `cargo build --release --locked` | PASS |
+| Search for losses, 8 hours of enemy flight low over mountains | PASS, none lost. `cargo test nobody_ever -- --ignored` |
+| Do the tests notice faults? 18 rules broken one at a time in a copy | PASS, all 18 noticed |
+| Both profiles won and lost in the test session, without window | PASS: a simulated player who aims well wins A after 8 s and B after 25 s with cannon and missiles. One who flies straight on is shot down (with enemies that aim better than normal, to save time) |
+| `tools/encounter.txt`, hidden window, log read and pictures viewed | PASS: A with the F-14 at 1280x720 on Radeon 890M, B with the F-16 at 1920x1080 on RTX 5070. Hits were given by the script here. No errors in the log |
+| Entities in these runs | PASS: the same after each of the restarts looked at, 1689 in A and 1736 in B. Before the first restart it is two less |
+| Real key events, X11, RTX 5070, profile A | PASS: K, three missiles with L, `Won`; Esc, Enter goes on; Enter begins anew; Esc, R begins anew; dive into the sea, `Lost`; Enter begins anew; C |
+| Profile B against a player who only circles, normal enemies, Radeon 890M | PASS: shot down in the second minute by two of the three, `Lost` once, nothing changed afterwards |
+| Faults found in the pictures and corrected | `ENCOUNTER WON` with "ENTER fly again" was still seen behind the pause, where Enter goes on; nothing said how to find an enemy that is too far away to be seen |
+| Restart after all motionless targets are gone, Radeon 890M | PASS: longest frame 14 ms, before 0.11 s |
+| Free flight and older scripts: `baseline_states.txt`, `enemy_attack.txt`, `combat_damage.txt` | PASS: no enemy and no encounter without the option, no errors in the log |
+| Flown by a person, A | PASS: by Daniel on 2026-12-24 with the F-14, one restart, the enemy down to 20 of 100 health. Ended before a victory or a defeat |
+| Flown by a person, B | **NOT RUN** |
+| Physical gamepad, Radeon 780M, Windows, long measurement of the frame rate | **NOT RUN** |
+
+Repeat in the running game:
+
+    cargo run --release -- --size 1280x720 --encounter a --script tools/encounter.txt --out screenshots/encounter_a
+    cargo run --release -- --size 1280x720 --encounter b --script tools/encounter.txt --out screenshots/encounter_b
+
+### Acceptance of 04.8
+
+| Point | Result |
+|---|---|
+| Profile A can really be won and lost | PASS with simulated input: won with missiles by real key events, lost in the sea. Flown by Daniel, but not to its end: a victory or defeat by a person is **open** |
+| Profile B works with several targets at once | PASS: all three chosen and destroyed in the test session; two different enemies hit the player in the running game. By a person: **open** |
+| State tests without a window | PASS, 17 tests |
+| No second result; everybody destroyed at once is decided the same way every time | PASS at 8, 30, 60 and 240 FPS, in both orders of the hits |
+| At least five restarts without anything left or growing | PASS: 24 restarts per profile out of 8 situations in the tests, and five in a row in the running game. Shots, sounds, targets, missiles and enemies are new |
+| A pause stops the fight and allows a restart | PASS |
+| Free flight still there | PASS |
+
+### Open points
+
+1. Nobody has flown encounter B yet. Whether three enemies are fair is not known, the values are those that Daniel accepted against one.
+2. A player who aims perfectly wins A in the first approach, before the enemy has attacked once. If this also happens to people, 04.9 can let the enemy begin further away or turn off earlier.
+3. An enemy that flies into something disappears without an explosion. This is not new and has not been seen in the simulated hours.
+
+## Loops by pulling instead of a button
+
+Not a package. Daniel asked for it on 2026-12-24, after 04.8: no extra button for the loop, it should come from pulling back far enough with
+enough speed.
+
+### What changed
+
+- **A loop begins out of a climb** when four things come together: the stick is back all the way (95 % or more) for one second, the nose is as high
+  as a climb gets, the aircraft flies straight, and it is at least `loop_speed` fast. This is a new value, 257 m/s (500 knots) for both aircraft.
+  The flight starts at 190 m/s, so a full pull there climbs as before.
+- **No kink:** the climb fades out on the way round while the loop turns, and the turn rate at its start is the one the pull already had.
+- **It ends level and higher than where the pull began**, 5 to 30 % of its length higher. The old loop ended at its own altitude.
+- **One loop per pull.** Whoever holds on climbs on after it. To fly another one, let go and pull again.
+- **No loop without room.** Before it begins, the loop and two seconds of climbing out of it are flown in thought, with the same collision check
+  as the real flight. If the ground, a building or the ceiling is in the way, the aircraft climbs on instead. This replaces the old
+  estimate, which knew the ceiling only.
+- **Space and LB only roll.** Without a turn they do nothing.
+- **Enemies never loop**, as before: they use `FlightState::step`, the player `step_by_hand`.
+- **Camera:** a looping aircraft rises a little less in the picture (`LOOP_LIFT` 0.27, before 0.33), because the climb before it now lifts it too.
+  With 0.33 its nose was in the compass. The camera is otherwise the same, and so are all other flight values.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --all-targets --locked -- -D warnings` | PASS |
+| `cargo test --locked` | PASS, 213 passed, 4 ignored; before 210 and 4 |
+| `cargo build --release --locked` | PASS |
+| Path of the loop at four speeds, both aircraft | PASS: once around, always the same way, no jump in the turn rate, level at the end, never below the start of the pull |
+| 1500 pulls per aircraft, low over random places of the real terrain | PASS: no loop ended in a mountain |
+| Do the tests notice faults? 14 rules broken one at a time in a copy | PASS, all 14 noticed. Three only after their tests had been made stricter: a kink at the start, a loop against the autopilot, a roll that follows later |
+| `tools/baseline_stunts.txt`, hidden window, log read and pictures viewed | PASS: F-14 on RTX 5070, F-16 on Radeon 890M, both at 1280x720. No errors in the log |
+| `tools/cannon.txt`, firing during a loop | PASS |
+| Real key events, X11, RTX 5070, F-14 | PASS: S when slow climbs; E, then S held flies one loop and climbs on; Space alone does nothing; D and Space roll; Shift, S and D climb in a turn |
+| Flown by a person | PASS: by Daniel on 2026-12-24 with the F-14, accepted ("passt alles"). The F-16: **NOT RUN** |
+| Physical gamepad | **NOT RUN**. Whether a worn stick reaches 95 % when pulled straight back is not known |
+
+Repeat in the running game:
+
+    cargo run --release -- --size 1280x720 --script tools/baseline_stunts.txt --out screenshots/stunts
+
+### Open points
+
+1. 500 knots, one second and 95 % began as estimates. Daniel accepted them with the F-14 and the keyboard. The speed is in `tuning.ron`, the other two in `src/flight.rs`.
+2. In a fight a long, straight pull at high speed now ends in a loop, also when only a climb was wanted. A little less stick or a little turn avoids it.
+3. `docs/release/README-player.md` belongs to the archive of 0.0.3 and still names Space for the loop. It has to be updated with the next release.

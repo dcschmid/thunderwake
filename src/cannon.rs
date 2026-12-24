@@ -511,7 +511,7 @@ mod tests {
             ("climb", &[KeyS]),
             ("dive", &[KeyW]),
             ("climbing turn", &[KeyS, KeyD]),
-            ("loop", &[Space]),
+            ("loop", &[KeyS, ShiftLeft]),
             ("roll", &[KeyD, Space]),
         ];
         for (name, keys) in manoeuvres {

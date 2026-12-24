@@ -77,6 +77,7 @@ pub struct FlightTuning {
     pub ceiling: f32,
     pub roll_duration: f32,
     pub loop_duration: f32,
+    pub loop_speed: f32,
     pub crash_clearance: f32,
     pub play_radius: f32,
 }
@@ -397,6 +398,11 @@ impl FlightTuning {
             ("ceiling", f.ceiling, f.start_altitude..=20_000.0),
             ("roll_duration", f.roll_duration, 0.3..=10.0),
             ("loop_duration", f.loop_duration, 1.0..=20.0),
+            (
+                "loop_speed",
+                f.loop_speed,
+                f.min_speed..=f.afterburner_speed,
+            ),
             ("crash_clearance", f.crash_clearance, 0.0..=50.0),
             ("play_radius", f.play_radius, 1000.0..=100_000.0),
         ]
@@ -443,6 +449,8 @@ pub mod tests {
             ("start_altitude", "0.0"),
             ("pitch_response", "NaN"),
             ("max_climb_angle", "inf"),
+            // Slower than the aircraft can fly.
+            ("loop_speed", "50.0"),
             ("full_deflection", "0.1"),
             ("player_health", "0.0"),
             ("enemy_health", "NaN"),

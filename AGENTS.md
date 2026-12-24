@@ -23,7 +23,7 @@ split into small packages (04.1, 04.2, ...). Results, values and open points of 
 ```sh
 cargo run --release                                             # play
 cargo run --release -- --script tools/target_practice.txt       # play with something to shoot at
-cargo run --release -- --script tools/enemies.txt               # play with three enemies that fly and attack
+cargo run --release -- --encounter a                            # fight against one enemy, with victory and defeat; b is three
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked                                             # whole game without window and GPU, about 30 s
@@ -49,6 +49,7 @@ is not part of the repository.
 | `src/cannon.rs` | rate of fire, shots, hits |
 | `src/target.rs` | choosing a target and the lock; `Targeting::locked` for guided weapons |
 | `src/enemy.rs` | enemies: the pilot, its phases, its attacks and its `Stick`, their start places and colour |
+| `src/encounter.rs` | the test encounter: its two profiles, its stages, and who has won |
 | `src/missile.rs` | missiles left on an aircraft (`Rack`), launch, flight, hits |
 | `src/camera.rs`, `src/hud.rs`, `src/effects.rs` | what is seen; they only read the simulation |
 | `src/sound.rs`, `tools/build_sounds.py` | what is heard: outcomes become a `Cue`, a cue becomes a `Voice`; and where the files come from |
@@ -74,6 +75,8 @@ is not part of the repository.
 - **Every sound ends by itself.** A `Voice` counts its own time and there are at most four of a kind, because without a sound device Bevy plays and
   removes nothing. Keep the length in `Cue::sound` and in the file the same.
 - **The end of a flight** always goes through `flight::crash`. After it nothing counts any more, not even in the rest of the frame.
+- **An encounter has one result.** Only `encounter::judge` changes the stage, last in the tick and never back. A defeat counts more than a victory in the same tick.
+  After either one no hit counts any more. A flight without `--encounter` has no `Encounter` resource, so ask for `Option<Res<Encounter>>`.
 - **A pause stops virtual time**, and the fight with it. Use `Time`, not `Time<Real>`.
 - **A restart leaves nothing behind.** Whatever a feature creates is removed in `combat::reset` or `effects::reset`. A test counts the entities.
 - **New tuning values** need a field in `config.rs`, a limit, a commented line in `tuning.ron` and a case in the test for refused values. Both
@@ -87,7 +90,8 @@ These look different from older plans on purpose:
 
 - S and stick back climb, W and stick forward dive, as in an aircraft.
 - The normal view is close behind the aircraft. The view from above is only an overview.
-- Rolls and loops stay.
+- Rolls and loops stay. A loop has no button: pulling back all the way, straight and fast enough, goes over into one (`FlightState::step_by_hand`). Space and LB only
+  roll. Enemies use `step` and never loop.
 - Speeds, turning, altitude, lean and camera distance were approved by playing. Do not change them along the way.
 - The F-14 and the F-16 fly differently, and both wear realistic military greys.
 

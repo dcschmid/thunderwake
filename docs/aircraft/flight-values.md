@@ -44,6 +44,7 @@ a search preview. The forum pages behind the Mach 0.65 could not be opened. What
 | `turn_rate_fast` | 25 | 33 | ... and the F-16 turns 9 / 7.5 as fast at its top speed |
 | `pitch_response` | 3.4 | 4.1 | 9 / 7.5 |
 | `loop_duration` | 3.2 s | 2.7 s | 7.5 / 9 |
+| `loop_speed` | 257 m/s | 257 m/s | equal: 500 knots, a number to remember. Slower than that a full pull only climbs |
 | `turn_response` | 8.5 | 13 | 1.5; the full ratio 1.7 was softened for keyboard control |
 | `roll_duration` | 1.0 s | 0.65 s | the same |
 

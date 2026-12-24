@@ -1,56 +1,75 @@
-# Sprint 02 comparison flight: rolls and loops (27 s).
-# See docs/sprint-02-report.md. Independent of the other baseline flights, may run at the same time.
-#   cargo run --release -- --size 1280x720 --script tools/baseline_stunts.txt --out screenshots/baseline
-# Commands are explained in tools/tour.txt.
+# Loops and rolls (44 s): when a pull ends in a loop, when it only climbs, and that a loop ends higher than it began.
+#   cargo run --release -- --size 1280x720 --script tools/baseline_stunts.txt --out screenshots/stunts
+# Commands are explained in tools/tour.txt. The second number of `input` pulls (1) or pushes (-1).
 
 0     help
 
-# Loop at start speed, button held on: one loop only
+# At the speed of the start a full pull only climbs
 0     pose  -600 500 7000 0 190
-0     input 0 0 0 0 0
-1     input 0 0 0 0 1
-1.6   shot  61_loop_up
-2.6   shot  62_loop_top
-3.2   shot  63_loop_down
-4.5   state after_loop
-6.5   state still_held
+0     input 0 1 0 0
+2.5   shot  1_slow_climb
+2.5   state slow_climb               # no loop, climbs
 
-# Roll right and left
-7     input 0 0 0 0 0
-7     pose  -600 500 7000 0 190
-7.5   input 1 0 0 0 1
-7.95  shot  64_roll_right
-8.7   input 0 0 0 0 0
-9.5   input -1 0 0 0 1
-9.95  shot  65_roll_left
-10.7  input 0 0 0 0 0
-12    state after_rolls
+# At full throttle the climb goes over into a loop
+4     pose  -600 100 7000 0 285
+4     input 0 0 1 0
+4.5   state before
+4.5   input 0 1 1 0
+5.3   shot  2_pull
+6     shot  3_over
+6.8   shot  4_steep
+7.4   shot  5_top
+8.2   shot  6_down
+9     shot  7_level
+9.2   state after                    # higher than before
+11    state still_pulled             # climbs on, no second loop
+11    shot  8_climbs_on
 
-# Loop with afterburner, speeding up all the way
-13    pose  -600 800 7500 0 190
-13    input 0 0 0 0 0
-13.2  input 0 0 0 1 1
-14.6  shot  66_burner_loop
-17    state after_burner_loop
+# Not all the way back, and not in a turn
+12    pose  -600 500 7000 0 285
+12    input 0 0.9 1 0
+15    state nearly                   # climbs
+16    pose  -600 500 7000 0 285
+16    input 0.6 1 1 0
+19    state in_a_turn                # climbs and turns
 
-# Orthographic camera
-18    camera
-18    pose  -600 500 7000 0 190
-18    input 0 0 0 0 0
-18.5  input 0 0 0 0 1
-20.2  shot  67_orthographic_loop
-22    camera
+# With the afterburner, low over the sea
+20    pose  -600 30 9000 0 285
+20    input 0 1 0 1
+23    shot  9_burner_loop
+26    state burner_after
 
-# Too close to the ceiling: no loop
-22    input 0 0 0 0 0
-22    pose  -600 3100 7000 0 190
-22.5  input 0 0 0 0 1
-24    state no_loop_at_ceiling
+# Close to a mountain a loop would end in it: it climbs over instead
+27    pose  -5672 343 -6008 259 285
+27    input 0 1 1 0
+29.5  shot  10_mountain
+30.5  state mountain                 # higher and further on, no loop
 
-# Restart in a loop
-24.2  input 0 0 0 0 0
-24.2  pose  -600 500 7000 0 190
-24.5  input 0 0 0 0 1
-26    restart
-26.5  state restarted_button_held
-27    quit
+# From above
+31    camera
+31    pose  -600 500 7000 0 285
+31    input 0 1 1 0
+33.8  shot  11_overview
+36    camera
+
+# A pause and a restart in the middle
+36    pose  -600 500 7000 0 285
+36    input 0 1 1 0
+38.5  pause
+38.7  state paused
+39.2  state still_paused
+39.2  pause
+39.6  state goes_on
+39.6  restart
+39.8  state restarted
+
+# Rolls keep their button
+40    pose  -600 500 7000 0 285
+40    input 0 0 0 0 1
+41    state button_alone             # nothing
+41    input 1 0 0 0 1
+41.4  shot  12_roll
+42    input -1 0 0 0 0
+42.5  input -1 0 0 0 1
+43    state rolled
+44    quit

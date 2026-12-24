@@ -13,6 +13,7 @@ use crate::{
     combat::Health,
     config::Tuning,
     effects::EffectAssets,
+    encounter::{Encounter, Stage},
     enemy::{Attack, Pilot},
     flight::{FEET, FlightState, KNOTS, Player, SPEED_OF_SOUND, Shown, wrap_angle},
     input::Actions,
@@ -37,6 +38,10 @@ const BRACKET_OPEN: f32 = 2.0;
 const METRES_PER_MILE: f32 = 1852.0;
 /// With so much health or less, in percent, the instruments call it low.
 const LOW_HEALTH: f32 = 30.0;
+/// How to begin anew, on the screen after a crash and after a victory.
+const AGAIN: &str = "R / X / ENTER / A   fly again";
+/// How to find the enemies at the start of an encounter.
+const CHOOSE: &str = "K / G / RS PRESS   choose target";
 /// The edge of the picture right after a hit. Dark, because light red glares above dark water.
 const HURT_EDGE: Color = Color::srgba(0.62, 0.05, 0.03, 0.4);
 
@@ -83,6 +88,12 @@ pub struct TargetHealth;
 /// Red edge of the picture after a hit on the player.
 #[derive(Component)]
 pub struct HurtEdge;
+/// Name of the test encounter and how many enemies are left. Not there in a flight without one.
+#[derive(Component)]
+pub struct EncounterStatus;
+/// Says that the encounter is won. Not a screen like that of a crash, because the flight goes on.
+#[derive(Component)]
+pub struct Victory;
 /// Follows the target through the picture.
 #[derive(Component)]
 pub struct Bracket;
@@ -463,7 +474,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
              S W    climb / dive  stick back/fwd\n\
              E Q    faster / slower   RT LT\n\
              SHIFT  afterburner       RB\n\
-             SPACE  loop              LB\n\
+             S hold  loop when fast   stick full back\n\
              SPACE + A D   roll       LB + stick\n\
              J F    cannon            B\n\
              K G    next target       RS press\n\
@@ -480,9 +491,56 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
         .spawn(corner(Node {
             right: px(34),
             top: px(24),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexEnd,
+            row_gap: px(8),
             ..default()
         }))
-        .with_child((Readout::Fps, text("", 15.0, false, INK), Visibility::Hidden));
+        .with_children(|column| {
+            column.spawn((
+                EncounterStatus,
+                Node {
+                    display: Display::None,
+                    padding: UiRect::axes(px(14), px(8)),
+                    border_radius: BorderRadius::all(px(4)),
+                    ..default()
+                },
+                BackgroundColor(PLATE),
+                text("", 15.0, true, INK),
+                TextLayout::justify(Justify::Right),
+            ));
+            column.spawn((Readout::Fps, text("", 15.0, false, INK), Visibility::Hidden));
+        });
+
+    // Victory, above the middle: the aircraft and what lies ahead of it stay visible
+    commands
+        .spawn((
+            Victory,
+            corner(Node {
+                width: percent(100),
+                top: percent(21),
+                justify_content: JustifyContent::Center,
+                ..default()
+            }),
+            Visibility::Hidden,
+        ))
+        .with_children(|row| {
+            row.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(4),
+                    padding: UiRect::axes(px(28), px(12)),
+                    border_radius: BorderRadius::all(px(4)),
+                    ..default()
+                },
+                BackgroundColor(PLATE),
+            ))
+            .with_children(|plate| {
+                plate.spawn(text("ENCOUNTER WON", 38.0, true, INK));
+                plate.spawn(text(AGAIN, 16.0, false, INK));
+            });
+        });
 
     // Pause and crash screen
     commands
@@ -536,6 +594,7 @@ pub fn update(
     tuning: Res<Tuning>,
     model: Res<ModelProblem>,
     diagnostics: Res<DiagnosticsStore>,
+    encounter: Option<Res<Encounter>>,
     aircraft: Single<&Shown, With<Player>>,
     mut readouts: Query<(&Readout, &mut Text, &mut TextColor, &mut Visibility)>,
     mut marks: Query<(&CompassMark, &mut UiTransform)>,
@@ -645,9 +704,25 @@ pub fn update(
         GameState::Flying | GameState::Loading => None,
         GameState::Paused => Some((
             "PAUSED",
-            "ESC / START   resume\nR / X   restart\nF10   quit\n\nTuning: edit assets/config/tuning.ron, then restart",
+            "ESC / START   resume\nR / X   restart\nF10   quit\n\nTuning: edit assets/config/tuning.ron, then restart"
+                .into(),
         )),
-        GameState::Crashed => Some(("AIRCRAFT LOST", "R / X / ENTER / A   fly again")),
+        GameState::Crashed => Some(match encounter {
+            None => ("AIRCRAFT LOST", AGAIN.into()),
+            // Lost afterwards, which does not change the result.
+            Some(encounter) if encounter.stage() == Stage::Won => (
+                "AIRCRAFT LOST",
+                format!("The encounter was already won\n\n{AGAIN}"),
+            ),
+            Some(encounter) => (
+                "ENCOUNTER LOST",
+                format!(
+                    "Aircraft lost, {} of {} enemies destroyed\n\n{AGAIN}",
+                    encounter.enemies() - encounter.left(),
+                    encounter.enemies()
+                ),
+            ),
+        }),
     };
     banner.set_if_neq(if screen.is_some() {
         Visibility::Inherited
@@ -659,7 +734,7 @@ pub fn update(
             let value = if matches!(kind, BannerText::Title) {
                 title
             } else {
-                body
+                body.as_str()
             };
             if text.0 != value {
                 text.0 = value.into();
@@ -847,6 +922,40 @@ pub fn show_health(
         ],
     )
     .into();
+}
+
+/// Stage and count of the test encounter. Its loss is shown on the crash screen, see `update`.
+pub fn show_encounter(
+    encounter: Option<Res<Encounter>>,
+    state: Res<State<GameState>>,
+    status: Single<(&mut Text, &mut Node), With<EncounterStatus>>,
+    mut victory: Single<&mut Visibility, With<Victory>>,
+) {
+    let Some(encounter) = encounter else { return };
+    let (mut text, mut node) = status.into_inner();
+    if node.display != Display::Flex {
+        node.display = Display::Flex;
+    }
+    let (left, all) = (encounter.left(), encounter.enemies());
+    let goal = match encounter.stage() {
+        // They are still too far away to be seen without the bracket.
+        Stage::Ready if all == 1 => format!("DESTROY THE ENEMY\n{CHOOSE}"),
+        Stage::Ready => format!("DESTROY {all} ENEMIES\n{CHOOSE}"),
+        Stage::Active => format!("ENEMIES LEFT  {left} OF {all}"),
+        Stage::Won => "WON".into(),
+        Stage::Lost => "LOST".into(),
+    };
+    let line = format!("{}\n{goal}", encounter.profile.title());
+    if text.0 != line {
+        text.0 = line;
+    }
+    // Not behind the screen of a pause or a crash, which has keys of its own.
+    let won = encounter.stage() == Stage::Won && *state.get() == GameState::Flying;
+    victory.set_if_neq(if won {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
 }
 
 /// The line under the target. `READY` means that the button launches one now.
@@ -1242,7 +1351,7 @@ mod tests {
         for keys in [
             vec![KeyCode::KeyD],
             vec![KeyCode::KeyA, KeyCode::KeyS],
-            vec![KeyCode::Space],
+            vec![KeyCode::KeyS, KeyCode::ShiftLeft],
             vec![KeyCode::KeyD, KeyCode::KeyW],
         ] {
             fight.game.hold(&keys);

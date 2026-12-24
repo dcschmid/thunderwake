@@ -44,9 +44,9 @@ pub struct Rig {
     settled: bool,
 }
 
-/// How far a looping aircraft rises in the picture, share of the visible height. Stays below the
-/// compass.
-const LOOP_LIFT: f32 = 0.33;
+/// How far a looping aircraft rises in the picture, share of the visible height. The climb before it lifts
+/// the aircraft as well. Together it stays below the compass, also with its nose straight up.
+const LOOP_LIFT: f32 = 0.27;
 /// Distance of the orthographic camera; only matters for clipping and levels of detail.
 const ORTHOGRAPHIC_DISTANCE: f32 = 550.0;
 /// Bevy's atmosphere derives its view rays from the near plane, so it must not sit at the camera.
@@ -373,8 +373,10 @@ mod tests {
             let flight = self.world.resource::<Tuning>().flight.clone();
             (0..(seconds / FRAME) as u32)
                 .map(|_| {
-                    self.aircraft.step(input, &flight, FRAME * 0.5);
-                    self.aircraft.step(input, &flight, FRAME * 0.5);
+                    for _ in 0..2 {
+                        self.aircraft
+                            .step_by_hand(input, &flight, FRAME * 0.5, |_, _| false);
+                    }
                     self.look();
                     self.on_screen()
                 })
@@ -426,17 +428,11 @@ mod tests {
                 ("turn", full(1.0, 0.0)),
                 ("climbing turn", full(-1.0, 1.0)),
                 ("dive", full(0.0, -1.0)),
-                (
-                    "loop",
-                    Controls {
-                        stunt: true,
-                        ..default()
-                    },
-                ),
+                ("climb, or a loop", full(0.0, 1.0)),
                 (
                     "roll",
                     Controls {
-                        stunt: true,
+                        roll: true,
                         ..full(1.0, 0.0)
                     },
                 ),
@@ -446,7 +442,7 @@ mod tests {
                     afterburner,
                     ..input
                 };
-                // The stunt button counts once it has been released after the start.
+                // The roll button counts once it has been released after the start.
                 scene.fly(
                     1.0,
                     Controls {
@@ -454,13 +450,24 @@ mod tests {
                         ..default()
                     },
                 );
-                let there = scene.fly(3.5, input);
+                let there = scene.fly(3.0, input);
+                let looping = input.climb > 0.0 && input.turn == 0.0;
+                let fast = scene.aircraft.speed > 250.0;
+                assert_eq!(
+                    scene.aircraft.looping(),
+                    looping && fast,
+                    "{name} at {speed}"
+                );
+                let highest = there.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+                assert!(highest < 0.58, "the nose is in the compass: {highest}");
+                let on = scene.fly(2.0, input);
+                assert_framed(&on, &format!("{aircraft:?}: {name} goes on at {speed} m/s"));
                 let back = scene.fly(
                     1.5,
                     Controls {
                         turn: -input.turn,
                         climb: -input.climb,
-                        stunt: false,
+                        roll: false,
                         ..input
                     },
                 );
@@ -475,14 +482,18 @@ mod tests {
 
     #[test]
     fn view_moves_without_jumps() {
-        let mut scene = Scene::new(190.0, 1500.0);
+        let mut scene = Scene::new(285.0, 1500.0);
         let mut last = scene.on_screen();
-        for (turn, climb, stunt) in [
+        let mut looped = false;
+        for (turn, climb, roll) in [
             (1.0, 0.0, false),
             (-1.0, 0.0, false),
             (0.0, 1.0, false),
             (0.0, -1.0, false),
-            (0.0, 0.0, true),
+            (1.0, 0.0, true),
+            (0.0, 1.0, false),
+            (0.0, 1.0, false),
+            (0.0, 0.0, false),
             (0.0, 0.0, false),
         ] {
             for p in scene.fly(
@@ -490,14 +501,17 @@ mod tests {
                 Controls {
                     turn,
                     climb,
-                    stunt,
+                    roll,
+                    afterburner: true,
                     ..default()
                 },
             ) {
                 assert!(p.distance(last) < 0.05, "{last} to {p} in one frame");
                 last = p;
             }
+            looped |= scene.aircraft.looping();
         }
+        assert!(looped);
     }
 
     #[test]

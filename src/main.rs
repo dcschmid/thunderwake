@@ -7,6 +7,7 @@ mod capture;
 mod combat;
 mod config;
 mod effects;
+mod encounter;
 mod enemy;
 mod environment;
 mod flight;
@@ -32,6 +33,7 @@ use bevy::{
 
 use aircraft::ModelProblem;
 use config::Tuning;
+use encounter::{Encounter, Stage};
 use flight::{FlightState, Player};
 use input::Actions;
 
@@ -138,6 +140,7 @@ fn main() {
                 hud::count_missiles,
                 hud::warn_of_attack,
                 hud::show_health,
+                hud::show_encounter,
             )
                 .chain(),
             (sound::update, sound::play).chain(),
@@ -154,6 +157,9 @@ fn main() {
     flight::plugin(&mut app);
     combat::plugin(&mut app);
     loading::plugin(&mut app);
+    if let Some(profile) = options.encounter {
+        encounter::plugin(&mut app, profile);
+    }
     capture::plugin(&mut app, options);
     app.run();
 }
@@ -188,6 +194,7 @@ fn game_flow(
     mut next: ResMut<NextState<GameState>>,
     mut tuning: ResMut<Tuning>,
     mut carried: ResMut<input::Carried>,
+    encounter: Option<Res<Encounter>>,
     mut aircraft: Single<&mut FlightState, With<Player>>,
     mut focus: MessageReader<WindowFocused>,
     mut exit: MessageWriter<AppExit>,
@@ -207,10 +214,16 @@ fn game_flow(
         next.set(GameState::Paused);
     }
     if state == GameState::Paused && (actions.pause || actions.confirm) {
-        aircraft.ignore_held_stunt();
+        aircraft.ignore_held_roll();
         next.set(GameState::Flying);
     }
-    let retry = state == GameState::Crashed && (actions.confirm || actions.pause);
+    let won = encounter.is_some_and(|encounter| encounter.stage() == Stage::Won);
+    let retry = match state {
+        GameState::Crashed => actions.confirm || actions.pause,
+        // The flight goes on after a victory, and so does the pause.
+        GameState::Flying => won && actions.confirm,
+        _ => false,
+    };
     if actions.restart || retry {
         tuning.reload();
         **aircraft = FlightState::start(&tuning.flight);

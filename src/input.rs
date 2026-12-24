@@ -19,8 +19,9 @@ pub struct Controls {
     /// Positive accelerates.
     pub throttle: f32,
     pub afterburner: bool,
-    /// Starts a loop, or a roll when turning. One per press, see `FlightState::step`.
-    pub stunt: bool,
+    /// Rolls to the side of the turn. One per press, see `FlightState::step`. A loop has no button, see
+    /// `FlightState::pulls_over`.
+    pub roll: bool,
     /// Fires for as long as it is held, see `cannon::fire`.
     pub fire: bool,
 }
@@ -73,7 +74,7 @@ impl Carried {
         now.afterburner &= !held.afterburner;
         held.fire &= now.fire;
         now.fire &= !held.fire;
-        // `FlightState` already waits for a new press of the stunt button.
+        // `FlightState` already waits for a new press of the roll button.
     }
 }
 
@@ -107,7 +108,7 @@ pub fn read_input(
             [KeyCode::KeyE, KeyCode::PageUp],
         ),
         afterburner: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
-        stunt: tapped(KeyCode::Space),
+        roll: tapped(KeyCode::Space),
         // One for each hand: J beside W A S D, F beside the arrow keys.
         fire: tapped(KeyCode::KeyJ) || tapped(KeyCode::KeyF),
     };
@@ -139,7 +140,7 @@ pub fn read_input(
         // East is B, RightThumb is a press of the right stick.
         let tapped = |button| pad.pressed(button) || pad.just_pressed(button);
         c.afterburner |= pad.pressed(GamepadButton::RightTrigger);
-        c.stunt |= tapped(GamepadButton::LeftTrigger);
+        c.roll |= tapped(GamepadButton::LeftTrigger);
         c.fire |= tapped(GamepadButton::East);
         a.camera |= pad.just_pressed(GamepadButton::North);
         a.next_target |= pad.just_pressed(GamepadButton::RightThumb);
@@ -337,7 +338,7 @@ mod tests {
             climb: 1.0,
             throttle: 1.0,
             afterburner: true,
-            stunt: false,
+            roll: false,
             fire: false,
         };
         assert_eq!(rig.frame(), (expected, Actions::default()));
@@ -348,25 +349,25 @@ mod tests {
     }
 
     #[test]
-    fn space_and_lb_start_stunts_and_nothing_else() {
-        let stunt = Controls {
-            stunt: true,
+    fn space_and_lb_roll_and_do_nothing_else() {
+        let roll = Controls {
+            roll: true,
             ..default()
         };
         let mut rig = Rig::new();
         let pad = rig.connect();
         rig.key(KeyCode::Space, true);
-        assert_eq!(rig.frame(), (stunt, Actions::default()));
+        assert_eq!(rig.frame(), (roll, Actions::default()));
         rig.key(KeyCode::Space, false);
         assert_eq!(rig.frame().0, Controls::default());
         rig.button(pad, GamepadButton::LeftTrigger, 1.0);
-        assert_eq!(rig.frame(), (stunt, Actions::default()));
+        assert_eq!(rig.frame(), (roll, Actions::default()));
         rig.button(pad, GamepadButton::LeftTrigger, 0.0);
         assert_eq!(rig.frame().0, Controls::default());
         // Pressed and released within one slow frame.
         rig.key(KeyCode::Space, true);
         rig.key(KeyCode::Space, false);
-        assert_eq!(rig.frame().0, stunt);
+        assert_eq!(rig.frame().0, roll);
         assert_eq!(rig.frame().0, Controls::default());
     }
 

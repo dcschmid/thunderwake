@@ -18,6 +18,7 @@ use crate::{
     combat::{self, DamageRequest, Health, Hit, HitRadius, Team, TestTargets},
     config::Tuning,
     effects,
+    encounter::{Encounter, Profile, Stage},
     enemy::{Attack, Phase, Pilot, Squadron},
     flight::{FlightState, Player},
     input::{self, Actions, Controls},
@@ -30,6 +31,7 @@ pub struct Options {
     pub vsync: bool,
     pub resolution: (u32, u32),
     pub aircraft: Aircraft,
+    pub encounter: Option<Profile>,
     script: Option<PathBuf>,
     out: PathBuf,
 }
@@ -41,6 +43,7 @@ impl Options {
             vsync: true,
             resolution: (1920, 1080),
             aircraft: Aircraft::default(),
+            encounter: None,
             script: None,
             out: "screenshots".into(),
         };
@@ -66,6 +69,11 @@ impl Options {
                     options.aircraft = Aircraft::from_id(&value().to_lowercase())
                         .unwrap_or_else(|| usage("--aircraft expects f14 or f16"));
                 }
+                "--encounter" => {
+                    let profile = Profile::from_id(&value().to_lowercase());
+                    options.encounter =
+                        Some(profile.unwrap_or_else(|| usage("--encounter expects a or b")));
+                }
                 "--script" => options.script = Some(value().into()),
                 "--out" => options.out = value().into(),
                 "--help" | "-h" => usage(""),
@@ -82,11 +90,12 @@ fn usage(problem: &str) -> ! {
     }
     eprintln!(
         "thunderwake [--windowed] [--size WIDTHxHEIGHT] [--no-vsync]\n\
-         \x20           [--aircraft f14|f16] [--script FILE] [--out DIR]\n\n\
+         \x20           [--aircraft f14|f16] [--encounter a|b] [--script FILE] [--out DIR]\n\n\
          --windowed        start in a window instead of borderless fullscreen\n\
          --size            window size, implies --windowed\n\
          --no-vsync        uncapped frame rate\n\
          --aircraft        aircraft to fly, model and flight values; f14 is the default\n\
+         --encounter       test encounter: a is one enemy, b is three; without it nobody attacks\n\
          --script, --out   replay a scripted test flight and store its screenshots"
     );
     std::process::exit(if problem.is_empty() { 0 } else { 2 })
@@ -144,8 +153,27 @@ pub fn plugin(app: &mut App, options: Options) {
             print_lock.after(target::switch),
             print_missiles,
             print_enemies,
+            print_encounter,
         ),
     );
+}
+
+/// One line whenever the encounter reaches another stage.
+fn print_encounter(encounter: Option<Res<Encounter>>, mut last: Local<Option<Stage>>) {
+    let Some(encounter) = encounter else { return };
+    if last.replace(encounter.stage()) != Some(encounter.stage()) {
+        println!("         {}", encounter_line(&encounter));
+    }
+}
+
+fn encounter_line(encounter: &Encounter) -> String {
+    format!(
+        "encounter {:?} {:?}, {} of {} enemies left",
+        encounter.profile,
+        encounter.stage(),
+        encounter.left(),
+        encounter.enemies()
+    )
 }
 
 /// One line whenever an enemy begins with something else, with its flight or its attack, and when it is gone.
@@ -267,6 +295,7 @@ fn run_script(
         Res<Targeting>,
         Query<&Transform>,
         ResMut<Squadron>,
+        Option<Res<Encounter>>,
     ),
     mut focus: ResMut<Messages<WindowFocused>>,
     mut next: ResMut<NextState<GameState>>,
@@ -301,14 +330,14 @@ fn run_script(
                 commands.run_system_cached(combat::reset);
                 next.set(GameState::Flying);
             }
-            // input TURN CLIMB THROTTLE AFTERBURNER [STUNT] [FIRE]
+            // input TURN CLIMB THROTTLE AFTERBURNER [ROLL] [FIRE]
             "input" => {
                 script.held = Some(Controls {
                     turn: number(1),
                     climb: number(2),
                     throttle: number(3),
                     afterburner: number(4) > 0.0,
-                    stunt: number(5) > 0.0,
+                    roll: number(5) > 0.0,
                     fire: number(6) > 0.0,
                 });
             }
@@ -353,6 +382,7 @@ fn run_script(
             "launch" => actions.launch = true,
             "pause" => actions.pause = true,
             "restart" => actions.restart = true,
+            "confirm" => actions.confirm = true,
             "fps" => actions.toggle_fps = true,
             "help" => actions.toggle_help = true,
             "shot" => {
@@ -366,7 +396,7 @@ fn run_script(
             }
             // state LABEL: print where the aircraft is
             "state" => println!(
-                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {} missiles {} + {} {}{}",
+                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {} missiles {} + {} {}{}{}",
                 kind.id(),
                 words.get(1).map_or("", String::as_str),
                 aircraft.position,
@@ -389,7 +419,11 @@ fn run_script(
                         health.left(),
                         radius.0
                     ))
-                    .collect::<String>()
+                    .collect::<String>(),
+                targets
+                    .4
+                    .as_deref()
+                    .map_or_else(String::new, |e| format!("; {}", encounter_line(e)))
             ),
             // stats LABEL: print and reset frame times
             "stats" => {

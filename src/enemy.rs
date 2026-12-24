@@ -1176,7 +1176,7 @@ mod tests {
     }
 
     impl Fight {
-        fn pilots(&mut self) -> Vec<(Pilot, FlightState, Transform)> {
+        pub fn pilots(&mut self) -> Vec<(Pilot, FlightState, Transform)> {
             let world = self.game.app.world_mut();
             let mut all = world.query::<(&Pilot, &FlightState, &Transform)>();
             let all = all.iter(world);
@@ -1186,7 +1186,7 @@ mod tests {
         }
 
         /// Steers towards this enemy with the keys for one frame, like a person.
-        fn chase(&mut self, enemy: Entity) {
+        pub fn chase(&mut self, enemy: Entity) {
             use KeyCode::*;
             let me = self.game.flight();
             let state = self.game.app.world().get::<FlightState>(enemy).unwrap();
@@ -1856,7 +1856,7 @@ mod tests {
     }
 
     impl Fight {
-        fn flying(&mut self) -> Vec<Entity> {
+        pub fn flying(&mut self) -> Vec<Entity> {
             let world = self.game.app.world_mut();
             let mut all = world.query_filtered::<Entity, With<Shot>>();
             all.iter(world).collect()

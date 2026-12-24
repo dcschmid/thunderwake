@@ -40,6 +40,7 @@
             // --- Rolls and loops ---
             roll_duration: 1.0,         // seconds for one roll
             loop_duration: 3.2,         // seconds at constant speed; longer = larger loop
+            loop_speed: 257.0,          // from this speed on (500 knots) pulling back all the way ends in a loop
 
             // --- Looks only, no effect on the flight path ---
             max_bank: 45.0,             // degrees the aircraft leans in a full turn
@@ -83,6 +84,7 @@
             // --- Rolls and loops ---
             roll_duration: 0.65,        // rolls faster
             loop_duration: 2.7,         // 9 g against 7.5 g, smaller loops
+            loop_speed: 257.0,
 
             // --- Looks only, no effect on the flight path ---
             max_bank: 45.0,

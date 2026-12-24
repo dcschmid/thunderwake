@@ -4,8 +4,8 @@ A cinematic 2.5D arcade flight prototype. You fly an F-14 Tomcat or an F-16 Figh
 islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 
 This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
-[step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles and enemies that attack work, but a normal flight has neither enemies nor missions yet. To shoot at something, see
-[target practice](#target-practice) and [flying enemies](#flying-enemies). Current version: 0.0.3, an internal pre-alpha. Its [release record](docs/release/0.0.3.md)
+[step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles, enemies that attack and a [test encounter](#test-encounters) with victory and defeat work. A normal flight has neither enemies nor missions
+yet. To shoot at something without a fight, see [target practice](#target-practice). Current version: 0.0.3, an internal pre-alpha. Its [release record](docs/release/0.0.3.md)
 lists the build, the tests and what is still open.
 
 ![The F-14 flying into the fjord, and the F-16 turning over the islands](docs/screenshot.jpg)
@@ -46,7 +46,8 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 | `--windowed`, `--size 1600x900` | window instead of borderless fullscreen |
 | `--no-vsync` | uncapped frame rate |
 | `--aircraft f16` | fly the F-16 instead of the F-14 |
-| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight |
+| `--encounter a`, `--encounter b` | fight against one enemy or three, see [test encounters](#test-encounters) |
+| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight, `tools/encounter.txt` the test encounters |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one. Under X11 this only works with the GPU that
 draws the desktop; with the other one the game stops at the start. Wayland has no such limit.
@@ -59,7 +60,7 @@ draws the desktop; with the other one the game stops at the start. Wayland has n
 | Climb / dive (pull / push) | S / W or arrow down / up | left stick down / up |
 | Faster / slower | E / Q | right / left trigger |
 | Afterburner | Shift | RB |
-| Loop | Space | LB |
+| Loop | faster than 500 knots, hold S for a good second | the same, left stick all the way back |
 | Roll left / right | A / D + Space | left stick + LB |
 | Fire the cannon | hold J or F | hold B |
 | Choose a target, next target | K or G | press the right stick |
@@ -71,13 +72,19 @@ draws the desktop; with the other one the game stops at the start. Wayland has n
 | Quit | F10 | - |
 
 The throttle stays where you leave it. The afterburner burns while you hold it, and braking puts it
-out. Each press of Space flies one loop or roll. A loop ends at the altitude where it began, a roll
-does not change the flight path. Close to the maximum altitude there is no room for a loop. C
-switches between the view from behind and an overview from above, and a restart keeps the chosen
-view. Keys and sticks still held during a restart do nothing until you release them. The game pauses
-when its window loses the focus. Flying into the ground, the sea,
-the carrier, the lighthouse or the airfield tower and hangars destroys the aircraft. At the edge of
-the map the autopilot turns you back.
+out. C switches between the view from behind and an overview from above, and a restart keeps the
+chosen view. Keys and sticks still held during a restart do nothing until you release them. The game
+pauses when its window loses the focus. Flying into the ground, the sea, the carrier, the lighthouse
+or the airfield tower and hangars destroys the aircraft. At the edge of the map the autopilot turns
+you back.
+
+A loop has no button. Fly straight and faster than 500 knots, that is about 85 % throttle, and pull
+back all the way for a good second: the climb goes over into a loop. The aircraft flies the rest by
+itself and ends level, a little higher than where you began to pull. When it is slower, in a turn,
+or with the stick not quite at its end, it only climbs. One pull is one loop: hold on, and it climbs
+on afterwards. If a mountain or the maximum altitude is in the way, it climbs instead.
+
+Each press of Space in a turn flies one roll, which does not change the flight path.
 
 ### Target practice
 
@@ -101,12 +108,19 @@ press launches one, and a press that cannot launch anything costs nothing. The l
 `RELOADING` or `EMPTY`. A hit takes 40 of 100 health, so three missiles bring a target down, or fewer together with the cannon. A
 missile stays with the target it was launched at, even if you choose another one. R brings all four back.
 
-### Flying enemies
+### Test encounters
 
 ```sh
-cargo run --release -- --script tools/enemy.txt      # one
-cargo run --release -- --script tools/enemies.txt    # three
+cargo run --release -- --encounter a    # one enemy
+cargo run --release -- --encounter b    # three
 ```
+
+These are small fights to test the game, not missions. The corner at the top right names the goal and counts the enemies that are left. Destroy all of them to win:
+the game says `ENCOUNTER WON`, nothing can hurt you any more except the ground, and you fly on until you press R or Enter (X or A). If you are shot
+down or fly into something before that, the encounter is lost. That also counts if the last enemy goes down in the same moment. An enemy that flies into something counts
+as destroyed. The start is the same every time. The enemies are too far away to be seen at first: press K and the bracket shows where the first one is.
+
+R (X) begins anew at any time, also out of a pause. After a victory or a defeat Enter (A) does the same. In a pause Enter goes on.
 
 Enemies fly the F-16 in dark desert brown, with the same flight model and limits as you. An enemy comes towards you, passes beside you, swings
 from side to side in front of you for a few seconds and comes back. It stays above the ground and inside the map.
@@ -117,8 +131,10 @@ nearly all of them miss. Only one enemy attacks at a time, there is a pause afte
 your 100 health, so the thirteenth ends the flight. `HEALTH` above the speed shows what is left and turns red at 30 % or less. After a hit the edge of the
 picture is red for half a second. The warning, the shots and every hit can also be heard.
 
-Choosing, locking, cannon and missiles work as in target practice. R brings everybody back. The terminal prints a line whenever an enemy
-begins with something else. How hard they are to fight is set by the attack values in the section `enemy` of `assets/config/tuning.ron`.
+Choosing, locking, cannon and missiles work as in target practice. How hard they are to fight is set by the attack values in the section `enemy` of `assets/config/tuning.ron`.
+
+`--script tools/enemy.txt` and `--script tools/enemies.txt` bring the same enemies without victory and defeat, and the terminal prints a line whenever
+one of them begins with something else.
 
 ## The two aircraft
 
@@ -176,7 +192,7 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 193 passed (2026-12-24) |
+| `cargo test` | 213 passed (2026-12-24) |
 | Keyboard: every control in the running game | 12 of 12 passed; the cannon keys J and F, the target keys K and G and the missile keys L and V on 2026-12-24 |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |

@@ -50,9 +50,11 @@ pub struct FlightState {
     /// Set while the aircraft is being steered back into the play area.
     pub leaving_area: bool,
     stunt: Option<Stunt>,
-    /// Each press of the button starts one stunt. True at first, so a button still held from
+    /// Each press of the button starts one roll. True at first, so a button still held from
     /// before a restart starts nothing. The same after a pause.
-    stunt_held: bool,
+    roll_held: bool,
+    /// For how many seconds the stick has been pulled back all the way.
+    pull: f32,
     /// Radians of the loop flown so far. Added to `climb` it gives the flight path angle.
     loop_angle: f32,
     /// Radians of the roll so far. Only for the eye: a roll does not change the flight path.
@@ -64,12 +66,25 @@ pub struct FlightState {
 enum Stunt {
     /// `direction` is 1 to the right and -1 to the left, `time` counts seconds.
     Roll { direction: f32, time: f32 },
-    /// Metres. Measured by distance instead of time, a loop is closed at any change of speed.
-    Loop { flown: f32, length: f32 },
+    /// Metres. Measured by distance instead of time, a loop is closed at any change of speed. It goes on
+    /// from the climb in which it began: `climb` is its angle, `rise` how fast that still grew, in radians
+    /// over the whole length.
+    Loop {
+        flown: f32,
+        length: f32,
+        climb: f32,
+        rise: f32,
+    },
 }
 
-/// Height of a loop, as a share of the distance flown in it.
-const LOOP_HEIGHT: f32 = 0.27;
+/// Up to this share of the stick to one side counts as straight.
+const STRAIGHT: f32 = 0.3;
+/// The stick is back all the way from this share on. A little less climbs without a loop.
+const FULL_PULL: f32 = 0.95;
+/// Seconds it has to stay there, so that a short pull to get out of the way is no loop.
+const PULL_TIME: f32 = 1.0;
+/// Seconds after a loop in which nothing may be in the way either.
+const WAY_OUT: f32 = 2.0;
 
 /// What is blended between two ticks.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -101,7 +116,8 @@ impl FlightState {
             afterburner: 0.0,
             leaving_area: false,
             stunt: None,
-            stunt_held: true,
+            roll_held: true,
+            pull: 0.0,
             loop_angle: 0.0,
             roll_angle: 0.0,
             previous: Pose {
@@ -174,6 +190,27 @@ impl FlightState {
             * Quat::from_rotation_z(-self.bank(t) - self.roll_angle)
     }
 
+    /// One tick of the aircraft of the player: a `step`, and before it the decision whether the pull goes
+    /// over into a loop. Enemies only `step`, so they never fly loops. `touches` tells whether something is
+    /// in the way between two points.
+    pub fn step_by_hand(
+        &mut self,
+        input: Controls,
+        t: &FlightTuning,
+        dt: f32,
+        touches: impl Fn(Vec3, Vec3) -> bool,
+    ) {
+        if self.pulls_over(&input, t, dt) {
+            if self.room_for_loop(input, t, dt, touches) {
+                self.start_loop(t);
+            } else {
+                // It climbs on instead, and looks again after a while.
+                self.pull = 0.0;
+            }
+        }
+        self.step(input, t, dt);
+    }
+
     /// One tick. Everything changes here exactly once, in this order: engine, speed, stunt,
     /// heading, climb, position.
     pub fn step(&mut self, mut input: Controls, t: &FlightTuning, dt: f32) {
@@ -190,15 +227,15 @@ impl FlightState {
             .min(t.afterburner_speed)
             .max(t.min_speed);
 
-        if input.stunt && !self.stunt_held && self.stunt.is_none() {
-            self.start_stunt(&input, t);
+        if !input.roll {
+            self.roll_held = false;
+        } else if !self.roll_held {
+            // The button may come before the turn, but one pressed during a stunt is used up.
+            self.roll_held = self.stunt.is_some() || self.start_roll(input.turn);
         }
-        self.stunt_held = input.stunt;
         self.continue_stunt(t, dt);
         if self.looping() {
-            // Straight and level apart from the loop itself, so it ends where it began.
             input.turn = 0.0;
-            input.climb = 0.0;
         }
 
         spring(
@@ -210,14 +247,21 @@ impl FlightState {
         );
         self.heading = wrap_angle(self.heading + max_turn_rate(self.speed, t) * self.turn * dt);
 
-        // The stick asks for a flight path angle, and with it for a climb or sink rate. Releasing
-        // it levels the aircraft at the altitude reached.
-        let steepest = if input.climb >= 0.0 {
+        if !self.looping() {
+            self.follow_stick(input.climb, t, dt);
+        }
+        self.position += self.velocity() * dt;
+    }
+
+    /// The stick asks for a flight path angle, and with it for a climb or sink rate. Releasing it levels the
+    /// aircraft at the altitude reached.
+    fn follow_stick(&mut self, stick: f32, t: &FlightTuning, dt: f32) {
+        let steepest = if stick >= 0.0 {
             t.max_climb_angle
         } else {
             t.max_dive_angle
         };
-        let wanted = input.climb.clamp(-1.0, 1.0) * steepest.to_radians();
+        let wanted = stick.clamp(-1.0, 1.0) * steepest.to_radians();
         // Climbs fade out below the ceiling, slowly enough for the spring to follow without
         // swinging (up to 4/27 of its frequency).
         let (lowest, highest) = self.climb_limits(t.pitch_response / 7.0, t);
@@ -231,32 +275,80 @@ impl FlightState {
         // The spring lags a little behind. This is what guarantees the limits.
         let (lowest, highest) = self.climb_limits(t.pitch_response, t);
         self.climb = self.climb.clamp(lowest, highest);
-
-        self.position += self.velocity() * dt;
     }
 
-    /// A roll in the direction of the turn, otherwise a loop.
-    fn start_stunt(&mut self, input: &Controls, t: &FlightTuning) {
-        if input.turn.abs() > 0.3 && input.turn.abs() >= input.climb.abs() {
+    /// To the side of the turn. Tells whether there was one.
+    fn start_roll(&mut self, turn: f32) -> bool {
+        if turn.abs() > STRAIGHT {
             self.stunt = Some(Stunt::Roll {
-                direction: input.turn.signum(),
+                direction: turn.signum(),
                 time: 0.0,
             });
-            return;
         }
-        // No loop through the ceiling, counting what a climb adds before it fades. And none while
-        // the autopilot needs the controls.
-        let length = self.speed * t.loop_duration;
-        let climbing_on = self.speed * self.climb.sin().max(0.0) * 2.0 / t.pitch_response;
-        let top = self.position.y + LOOP_HEIGHT * length + climbing_on;
-        if top < t.ceiling && !self.leaving_area {
-            self.stunt = Some(Stunt::Loop { flown: 0.0, length });
+        self.stunt.is_some()
+    }
+
+    /// One tick of pulling: whether the climb goes over into a loop now. Fast enough, straight, and the
+    /// stick back all the way until the nose is as high as a climb gets. One loop per pull: whoever holds
+    /// on climbs on after it.
+    fn pulls_over(&mut self, input: &Controls, t: &FlightTuning, dt: f32) -> bool {
+        if input.climb < FULL_PULL {
+            self.pull = 0.0;
+            return false;
         }
+        if input.turn.abs() > STRAIGHT || self.leaving_area {
+            self.pull = self.pull.min(0.0);
+            return false;
+        }
+        self.pull += dt;
+        let steepest = angle_of_rate(t.max_vertical_speed, self.speed);
+        self.pull >= PULL_TIME
+            && self.stunt.is_none()
+            && self.speed >= t.loop_speed
+            && self.climb > 0.9 * steepest.min(t.max_climb_angle.to_radians())
+    }
+
+    /// Flies the loop in thought first, and the climb out of it: whether that stays below the ceiling and
+    /// touches nothing.
+    fn room_for_loop(
+        &self,
+        input: Controls,
+        t: &FlightTuning,
+        dt: f32,
+        touches: impl Fn(Vec3, Vec3) -> bool,
+    ) -> bool {
+        let mut ahead = self.clone();
+        ahead.start_loop(t);
+        let mut after = 0.0;
+        while after < WAY_OUT {
+            let from = ahead.position;
+            ahead.step(input, t, dt);
+            if ahead.position.y > t.ceiling || touches(from, ahead.position) {
+                return false;
+            }
+            if !ahead.looping() {
+                after += dt;
+            }
+        }
+        true
+    }
+
+    fn start_loop(&mut self, t: &FlightTuning) {
+        self.stunt = Some(Stunt::Loop {
+            flown: 0.0,
+            length: self.speed * t.loop_duration,
+            climb: self.climb,
+            rise: self.climb_velocity * t.loop_duration,
+        });
+        self.climb_velocity = 0.0;
+        // Not again until the stick is let go.
+        self.pull = f32::NEG_INFINITY;
     }
 
     fn continue_stunt(&mut self, t: &FlightTuning, dt: f32) {
         // Starts and ends gently.
-        let angle = |progress: f32| TAU * progress * progress * (3.0 - 2.0 * progress);
+        let gently = |progress: f32| progress * progress * (3.0 - 2.0 * progress);
+        let angle = |progress: f32| TAU * gently(progress);
         (self.loop_angle, self.roll_angle) = (0.0, 0.0);
         let progress = match &mut self.stunt {
             None => return,
@@ -266,10 +358,18 @@ impl FlightState {
                 self.roll_angle = *direction * angle(progress);
                 progress
             }
-            Some(Stunt::Loop { flown, length }) => {
+            Some(Stunt::Loop {
+                flown,
+                length,
+                climb,
+                rise,
+            }) => {
                 *flown += self.speed * dt;
-                let progress = *flown / *length;
+                let progress = (*flown / *length).min(1.0);
                 self.loop_angle = angle(progress);
+                // The climb fades out on the way round, so there is no kink at the start and it ends level.
+                let left = 1.0 - progress;
+                self.climb = *climb * (1.0 - gently(progress)) + *rise * progress * left * left;
                 progress
             }
         };
@@ -284,7 +384,7 @@ impl FlightState {
     /// arrives there gently and cannot pass it.
     fn climb_limits(&self, fade: f32, t: &FlightTuning) -> (f32, f32) {
         let headroom = (t.ceiling - self.position.y).max(0.0);
-        let angle = |rate: f32| (rate / self.speed).min(1.0).asin();
+        let angle = |rate: f32| angle_of_rate(rate, self.speed);
         (
             -angle(t.max_vertical_speed),
             angle((headroom * fade).min(t.max_vertical_speed)),
@@ -311,8 +411,8 @@ impl FlightState {
     }
 
     /// A button pressed during a pause was not meant for the flight.
-    pub fn ignore_held_stunt(&mut self) {
-        self.stunt_held = true;
+    pub fn ignore_held_roll(&mut self) {
+        self.roll_held = true;
     }
 
     /// Ends the flight where it is. The attitude stays, the camera is still looking at it.
@@ -351,6 +451,11 @@ impl FlightState {
             ..self.clone()
         }
     }
+}
+
+/// The flight path angle at which this speed climbs at this rate.
+fn angle_of_rate(rate: f32, speed: f32) -> f32 {
+    (rate / speed).min(1.0).asin()
 }
 
 /// Turn rate at full stick in radians per second. A power curve from `turn_rate_slow` at minimum
@@ -442,7 +547,8 @@ pub fn fly(
     let mut input = *controls;
     keep_in_area(state, &mut input, t.play_radius);
     let from = state.position;
-    state.step(input, t, time.delta_secs());
+    let touches = |from, to| collision(from, to, t, &terrain, &obstacles).is_some();
+    state.step_by_hand(input, t, time.delta_secs(), touches);
 
     let contact = collision(from, state.position, t, &terrain, &obstacles);
     if let Some((point, on_water)) = contact {
@@ -546,6 +652,21 @@ mod tests {
         }
     }
 
+    /// As the player flies, with nothing in the way; returns every tick.
+    fn by_hand(
+        t: &FlightTuning,
+        state: &mut FlightState,
+        input: Controls,
+        seconds: f32,
+    ) -> Vec<FlightState> {
+        (0..(seconds / TICK).round() as u32)
+            .map(|_| {
+                state.step_by_hand(input, t, TICK, |_, _| false);
+                state.clone()
+            })
+            .collect()
+    }
+
     fn at_speed(speed: f32) -> FlightState {
         level(&tuning(), speed)
     }
@@ -570,7 +691,7 @@ mod tests {
         climb: 0.0,
         throttle: 0.0,
         afterburner: true,
-        stunt: false,
+        roll: false,
         fire: false,
     };
 
@@ -635,7 +756,7 @@ mod tests {
                     climb: random.range(-1.0..1.0),
                     throttle: random.range(-1.0..1.0),
                     afterburner: random.unit() < 0.4,
-                    stunt: random.unit() < 0.2,
+                    roll: random.unit() < 0.2,
                     fire: false,
                 };
                 for _ in 0..60 {
@@ -848,7 +969,7 @@ mod tests {
                 climb: key(),
                 throttle: key(),
                 afterburner: key() > 0.0,
-                stunt: false,
+                roll: false,
                 fire: false,
             };
             for _ in 0..30 {
@@ -1027,7 +1148,7 @@ mod tests {
                         climb,
                         throttle,
                         afterburner,
-                        stunt: false,
+                        roll: false,
                         fire: false,
                     };
                     let mut turned = 0.0;
@@ -1055,17 +1176,13 @@ mod tests {
         }
     }
 
-    /// Flies on with `input` and the button held until the stunt is over; returns every tick.
-    fn stunt(s: &mut FlightState, input: Controls) -> Vec<FlightState> {
-        stunt_with(&tuning(), s, input)
-    }
-
-    fn stunt_with(t: &FlightTuning, s: &mut FlightState, input: Controls) -> Vec<FlightState> {
-        s.stunt_held = false;
+    /// Flies on with `input` and the button held until the roll is over; returns every tick.
+    fn roll(t: &FlightTuning, s: &mut FlightState, input: Controls) -> Vec<FlightState> {
+        s.roll_held = false;
         let mut ticks = vec![s.clone()];
         while ticks.len() == 1 || s.stunt.is_some() {
             let input = Controls {
-                stunt: true,
+                roll: true,
                 ..input
             };
             s.step(input, t, TICK);
@@ -1121,67 +1238,217 @@ mod tests {
 
         // It also leans over, rolls and loops faster.
         assert!(ratio(&|t| time(t, 200.0, turning(1.0), |s| s.turn > 0.9)) < 0.75);
-        assert!(ratio(&|t| stunt_with(t, &mut level(t, 200.0), turning(1.0)).len() as f32) < 0.75);
-        assert!(ratio(&|t| stunt_with(t, &mut level(t, 200.0), default()).len() as f32) < 0.9);
+        assert!(ratio(&|t| roll(t, &mut level(t, 200.0), turning(1.0)).len() as f32) < 0.75);
+        let looping = |t: &FlightTuning| {
+            let ticks = by_hand(t, &mut level(t, 285.0), climbing(1.0), 8.0);
+            ticks.iter().filter(|s| s.looping()).count() as f32
+        };
+        assert!(ratio(&looping) < 0.9);
     }
 
     #[test]
-    fn a_loop_ends_where_it_began_at_any_speed() {
-        for (speed, input) in [
-            (105.0, Controls::default()),
-            (190.0, Controls::default()),
-            (285.0, throttling(1.0)),
-            (190.0, BOOST),
-            (285.0, throttling(-1.0)),
-            (470.0, BOOST),
-            // The stick is ignored until the loop is over.
-            (190.0, climbing(1.0)),
-            (190.0, climbing(-1.0)),
-        ] {
-            let mut s = at_speed(speed);
-            s.afterburner = (speed > 285.0) as i8 as f32;
-            let ticks = stunt(&mut s, input);
-            let length = speed * tuning().loop_duration;
-            let highest = ticks.iter().fold(0.0f32, |h, s| h.max(s.position.y)) - 1000.0;
-            assert!(
-                (highest / length - 0.264).abs() < 0.01,
-                "{speed}: {highest} m high"
-            );
-            assert!(
-                (s.position.y - 1000.0).abs() < 3.0,
-                "{speed}: ends at {}",
-                s.position.y
-            );
-            assert!(s.position.x == 0.0 && s.heading == 0.0, "stays in line");
-            assert!(s.climb.abs() < 0.01 && s.loop_angle == 0.0);
-            let inverted = |s: &&FlightState| (s.rotation(&tuning()) * Vec3::Y).y < -0.99;
-            assert!(ticks.iter().any(|s| inverted(&s)), "on its back at the top");
-            for pair in ticks.windows(2) {
-                let bend = pair[0].forward().angle_between(pair[1].forward());
+    fn pulling_back_all_the_way_at_speed_ends_in_a_loop() {
+        for t in both() {
+            for (speed, input) in [
+                (t.loop_speed + 3.0, BOOST),
+                (t.max_speed, throttling(1.0)),
+                (t.max_speed, throttling(-0.05)),
+                (t.afterburner_speed, BOOST),
+            ] {
+                let mut s = level(&t, speed);
+                s.afterburner = input.afterburner as i8 as f32;
+                let pull = Controls {
+                    climb: 1.0,
+                    ..input
+                };
+                let start = s.clone();
+                let mut ticks = vec![s.clone()];
+                while !s.looping() {
+                    ticks.extend(by_hand(&t, &mut s, pull, TICK));
+                    assert!(ticks.len() < 180, "{speed}: no loop");
+                }
+                let seconds = ticks.len() as f32 * TICK;
+                assert!((1.0..1.5).contains(&seconds), "{speed}: after {seconds} s");
+                let begin = s.clone();
+                // The stick is ignored until it is over, whatever it asks for.
+                let other = Controls {
+                    climb: -1.0,
+                    turn: 1.0,
+                    ..input
+                };
+                while s.looping() {
+                    ticks.extend(by_hand(&t, &mut s, other, TICK));
+                    assert!(ticks.len() < 120 * 8, "never ends");
+                }
+
+                // Once around, always the same way, without a kink, and level at the end.
+                let (mut around, mut last_step) = (0.0, 0.0);
+                for pair in ticks.windows(2) {
+                    let angle = |s: &FlightState| s.climb + s.loop_angle;
+                    let step = wrap_angle(angle(&pair[1]) - angle(&pair[0]));
+                    // In the last tick the stick counts again, and it pushes.
+                    assert!(step > -1e-3, "{speed}: the nose drops by {step}");
+                    let jerk = (step - last_step).abs().to_degrees();
+                    assert!(jerk < 0.06, "{speed}: kink of {jerk} degrees");
+                    let drawn = pair[0].rotation(&t).angle_between(pair[1].rotation(&t));
+                    assert!(drawn.to_degrees() < 3.0, "{speed}: jumps {drawn}");
+                    around += step;
+                    last_step = step;
+                }
+                assert!((around - TAU).abs() < 1e-2, "{speed}: {around}");
+                assert!(s.climb.abs() < 1e-3 && s.loop_angle == 0.0);
+                let aside = s.position.x.abs() + s.heading.abs();
+                assert!(aside < 1e-3, "stays in line: {aside}");
+                let inverted = |s: &&FlightState| (s.rotation(&t) * Vec3::Y).y < -0.99;
+                assert!(ticks.iter().any(|s| inverted(&s)), "on its back at the top");
+
+                // Never lower than where the pull began, so it is safe close to the ground.
+                let length = begin.speed * t.loop_duration;
+                let height = |s: &FlightState| s.position.y - start.position.y;
+                let highest = ticks.iter().map(height).fold(0.0, f32::max);
                 assert!(
-                    bend.to_degrees() < 3.0,
-                    "kink of {} degrees",
-                    bend.to_degrees()
+                    (0.35..0.6).contains(&(highest / length)),
+                    "{speed}: {highest}"
                 );
+                assert!((0.05..0.3).contains(&(height(&s) / length)), "{speed}");
+                assert!(ticks.iter().all(|s| height(s) >= -0.01));
             }
         }
     }
 
     #[test]
-    fn a_loop_out_of_a_turn_or_climb_levels_out() {
-        for (turn, climb) in [(1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-            let mut s = at_speed(190.0);
-            let before = Controls {
-                turn,
-                climb,
-                ..default()
+    fn everything_else_only_climbs() {
+        for t in both() {
+            let fast = |input: Controls| Controls {
+                afterburner: true,
+                ..input
             };
-            fly_for(&mut s, before, 2.0);
-            stunt(&mut s, Controls::default());
-            assert!(s.climb.abs() < 0.01 && s.turn.abs() < 0.01);
-            fly_for(&mut s, Controls::default(), 1.0);
-            assert!((s.rotation(&tuning()) * Vec3::Y).y > 0.999);
+            let full = climbing(1.0);
+            for (name, speed, input) in [
+                ("too slow", t.start_speed, full),
+                ("just too slow", t.loop_speed - 3.0, full),
+                ("not all the way", t.max_speed, fast(climbing(0.9))),
+                (
+                    "in a turn",
+                    t.max_speed,
+                    fast(Controls { turn: 0.5, ..full }),
+                ),
+                (
+                    "in a turn",
+                    t.max_speed,
+                    fast(Controls { turn: -1.0, ..full }),
+                ),
+                ("pushing", t.max_speed, fast(climbing(-0.5))),
+                ("level", t.afterburner_speed, BOOST),
+            ] {
+                let mut s = level(&t, speed);
+                let ticks = by_hand(&t, &mut s, input, 5.0);
+                assert!(!ticks.iter().any(|s| s.looping()), "{name}");
+                assert_eq!(s.climb > 0.3, input.climb > 0.3, "{name}: climbs as before");
+            }
+            // Short pulls to get out of the way, one after the other.
+            let mut s = level(&t, t.max_speed);
+            for _ in 0..8 {
+                for (input, seconds) in [(fast(full), 0.9), (BOOST, 0.1)] {
+                    let ticks = by_hand(&t, &mut s, input, seconds);
+                    assert!(!ticks.iter().any(|s| s.looping()));
+                }
+            }
+            // An enemy that climbs just as hard.
+            let mut s = level(&t, t.max_speed);
+            for _ in 0..600 {
+                s.step(fast(full), &t, TICK);
+                assert!(!s.looping());
+            }
         }
+    }
+
+    #[test]
+    fn who_gets_fast_enough_while_climbing_goes_over_then() {
+        let t = tuning();
+        let mut s = at_speed(200.0);
+        let pull = Controls {
+            climb: 1.0,
+            ..BOOST
+        };
+        assert!(
+            !by_hand(&t, &mut s, climbing(1.0), 2.0)
+                .iter()
+                .any(|s| s.looping())
+        );
+        let ticks = by_hand(&t, &mut s, pull, 2.0);
+        let first = ticks.iter().find(|s| s.looping()).unwrap();
+        assert!((first.speed - t.loop_speed).abs() < 3.0, "{}", first.speed);
+
+        // Straight out of a climbing turn it takes a second as well.
+        let mut s = at_speed(285.0);
+        by_hand(&t, &mut s, Controls { turn: 1.0, ..pull }, 3.0);
+        let ticks = by_hand(&t, &mut s, pull, 2.0);
+        let wait = ticks.iter().position(|s| s.looping()).unwrap() as f32 * TICK;
+        assert!((0.9..1.2).contains(&wait), "{wait} s");
+    }
+
+    #[test]
+    fn each_pull_flies_one_loop() {
+        let t = tuning();
+        let pull = Controls {
+            climb: 1.0,
+            ..throttling(1.0)
+        };
+        let loops = |ticks: &[FlightState]| {
+            let begins = |pair: &&[FlightState]| !pair[0].looping() && pair[1].looping();
+            ticks.windows(2).filter(begins).count()
+        };
+        let mut s = at_speed(285.0);
+        s.position.y = 100.0;
+        let ticks = by_hand(&t, &mut s, pull, 10.0);
+        assert_eq!(loops(&ticks), 1);
+        assert!(s.climb > 0.7, "climbs on after it");
+        // Let go, also only a little, and pull again.
+        by_hand(&t, &mut s, climbing(0.5), 0.1);
+        assert_eq!(loops(&by_hand(&t, &mut s, pull, 3.0)), 1);
+        // Let go and pulled again during the loop: another one follows, a second after this one.
+        by_hand(&t, &mut s, Controls::default(), 0.1);
+        assert!(s.looping());
+        assert_eq!(loops(&by_hand(&t, &mut s, pull, 5.0)), 1);
+    }
+
+    #[test]
+    fn each_press_flies_one_roll() {
+        let t = tuning();
+        let held = Controls {
+            roll: true,
+            ..turning(1.0)
+        };
+        let alone = Controls {
+            roll: true,
+            ..default()
+        };
+        // Held since before the start: nothing.
+        let mut s = FlightState::start(&t);
+        fly_for(&mut s, held, 2.0);
+        assert!(s.stunt.is_none());
+        // Held for long: one roll.
+        fly_for(&mut s, turning(1.0), 0.1);
+        fly_for(&mut s, held, 0.5);
+        assert_eq!(s.rolling(), Some(1.0));
+        fly_for(&mut s, held, 3.0);
+        assert!(s.stunt.is_none());
+        // Pressed again during a roll: it goes on and no second one follows.
+        fly_for(&mut s, turning(-1.0), 0.5);
+        let left = Controls { turn: -1.0, ..held };
+        fly_for(&mut s, left, 0.3);
+        fly_for(&mut s, turning(-1.0), 0.1);
+        fly_for(&mut s, left, 0.1);
+        assert_eq!(s.rolling(), Some(-1.0));
+        fly_for(&mut s, left, 0.7);
+        assert!(s.stunt.is_none());
+        // Without a side nothing happens until there is one.
+        fly_for(&mut s, Controls::default(), 0.5);
+        fly_for(&mut s, alone, 1.0);
+        assert!(s.stunt.is_none());
+        fly_for(&mut s, held, 0.1);
+        assert_eq!(s.rolling(), Some(1.0));
     }
 
     #[test]
@@ -1193,7 +1460,7 @@ mod tests {
                 ..turning(direction)
             };
             let (mut plain, mut s) = (at_speed(200.0), at_speed(200.0));
-            let ticks = stunt(&mut s, input);
+            let ticks = roll(&t, &mut s, input);
             fly_for(&mut plain, input, (ticks.len() - 1) as f32 * TICK);
             assert_eq!((s.position, s.speed), (plain.position, plain.speed));
             assert_eq!((s.heading, s.climb), (plain.heading, plain.climb));
@@ -1214,53 +1481,83 @@ mod tests {
     }
 
     #[test]
-    fn each_press_flies_one_stunt() {
-        let t = tuning();
-        let held = Controls {
-            stunt: true,
-            ..default()
-        };
-        // Held since before the start: nothing.
-        let mut s = FlightState::start(&t);
-        fly_for(&mut s, held, 2.0);
-        assert!(s.stunt.is_none());
-        // Held for long: one loop.
-        fly_for(&mut s, Controls::default(), 0.1);
-        fly_for(&mut s, held, 1.0);
-        assert!(s.looping());
-        fly_for(&mut s, held, 5.0);
-        assert!(s.stunt.is_none());
-        // Pressed again during a loop: the loop goes on and no second one follows.
-        fly_for(&mut s, Controls::default(), 0.1);
-        fly_for(&mut s, held, 1.0);
-        fly_for(&mut s, Controls::default(), 0.1);
-        let angle = s.loop_angle;
-        fly_for(&mut s, held, 0.1);
-        assert!(s.looping() && s.loop_angle > angle);
-        fly_for(&mut s, held, 5.0);
-        assert!(s.stunt.is_none());
+    fn no_loop_without_room() {
+        for t in both() {
+            let pull = Controls {
+                climb: 1.0,
+                ..BOOST
+            };
+            // Below the ceiling: it climbs up to there, or loops where that is possible.
+            let mut flown = 0;
+            for below in (50..2000).step_by(50) {
+                let start = Vec3::Y * (t.ceiling - below as f32);
+                let mut s = FlightState::at(start, 0.0, t.max_speed, &t);
+                let ticks = by_hand(&t, &mut s, pull, 6.0);
+                assert!(ticks.iter().all(|s| s.position.y <= t.ceiling));
+                let looped = ticks.iter().any(|s| s.looping());
+                assert!(!looped || below > 300, "{below} m below the ceiling");
+                flown += looped as u32;
+            }
+            assert!((10..35).contains(&flown), "{flown} loops");
+
+            // The autopilot has the controls, also when it hardly has to turn any more.
+            for heading in [0.0, PI] {
+                let outside = Vec3::new(0.0, 500.0, -t.play_radius - 1000.0);
+                let mut s = FlightState::at(outside, heading, 285.0, &t);
+                for _ in 0..240 {
+                    let mut input = pull;
+                    keep_in_area(&mut s, &mut input, t.play_radius);
+                    s.step_by_hand(input, &t, TICK, |_, _| false);
+                    assert!(s.leaving_area && !s.looping());
+                }
+            }
+        }
     }
 
+    /// Everybody who pulls up in the mountains with room for a climb has to get away with it.
     #[test]
-    fn no_loop_through_the_ceiling_or_against_the_autopilot() {
+    fn a_loop_never_ends_in_a_mountain() {
+        let terrain = Terrain::generate();
+        let ground = |p: Vec3| terrain.height(p.x, p.z).max(0.0);
         for t in both() {
-            for climb in [0.0, 1.0] {
-                let mut flown = 0;
-                for below in (50..1500).step_by(50) {
-                    let start = Vec3::Y * (t.ceiling - below as f32);
-                    let mut s = FlightState::at(start, 0.0, 285.0, &t);
-                    fly_with(&t, &mut s, climbing(climb), 0.8);
-                    for tick in stunt_with(&t, &mut s, BOOST) {
-                        assert!(tick.position.y <= t.ceiling, "{}", tick.position.y);
-                        flown += tick.looping() as i32;
+            let hits = |from: Vec3, to: Vec3| {
+                let touches = |p: Vec3| p.y < ground(p) + t.crash_clearance;
+                first_contact(from, to, touches).is_some()
+            };
+            let mut random = crate::Random::new(5);
+            let (mut loops, mut refused) = (0, 0);
+            for _ in 0..1500 {
+                let mut at = || random.range(-8000.0..8000.0);
+                let place = Vec3::new(at(), 0.0, at());
+                let place = place.with_y(ground(place) + random.range(30.0..150.0));
+                let heading = random.range(-3.0..3.0);
+                let mut s = FlightState::at(place, heading, t.max_speed, &t);
+                let pull = Controls {
+                    climb: 1.0,
+                    ..throttling(1.0)
+                };
+                let mut looped = false;
+                for _ in 0..7 * 120 {
+                    let from = s.position;
+                    s.step_by_hand(pull, &t, TICK, hits);
+                    let crashed = hits(from, s.position);
+                    assert!(!crashed || !looped, "a loop from {place} to {}", s.position);
+                    if crashed {
+                        break;
                     }
+                    // As far as it has looked ahead.
+                    if looped && !s.looping() && s.climb > 0.5 {
+                        break;
+                    }
+                    looped |= s.looping();
+                    refused += (s.pull == 0.0) as u32;
                 }
-                assert!(flown > 120 * 3, "loops are possible further down");
+                loops += looped as u32;
             }
-            let mut s = FlightState::at(Vec3::new(0.0, 500.0, -12_000.0), 0.0, 200.0, &t);
-            keep_in_area(&mut s, &mut Controls::default(), t.play_radius);
-            stunt_with(&t, &mut s, Controls::default());
-            assert!(s.position.y == 500.0, "stays with the autopilot");
+            assert!(
+                loops > 700 && refused > 20,
+                "{loops} loops, {refused} refused"
+            );
         }
     }
 
@@ -1278,11 +1575,20 @@ mod tests {
                     climb: random.range(-1.5..1.5),
                     throttle: random.range(-1.5..1.5),
                     afterburner: random.unit() < 0.4,
-                    stunt: random.unit() < 0.2,
+                    roll: random.unit() < 0.2,
                     fire: false,
                 };
-                for _ in 0..60 {
-                    s.step(input, t, TICK);
+                // Some pulls long enough for a loop.
+                let pulling = Controls {
+                    turn: 0.0,
+                    climb: 1.0,
+                    roll: false,
+                    ..input
+                };
+                let long = random.unit() < 0.2;
+                for _ in 0..if long { 240 } else { 60 } {
+                    let input = if long { pulling } else { input };
+                    s.step_by_hand(input, t, TICK, |_, _| false);
                     let fields = [
                         s.heading,
                         s.climb,
@@ -1556,10 +1862,12 @@ mod tests {
     fn stunts_are_drawn_without_a_jump_at_every_frame_rate() {
         for fps in [30.0, 60.0, 144.0, 240.0] {
             for turn in [0.0, 1.0] {
-                let mut game = Game::new(at_speed(190.0), turning(turn));
+                let mut game = Game::new(at_speed(285.0), turning(turn));
                 game.frames(10, fps);
+                // A loop, or a roll.
                 game.0.insert_resource(Controls {
-                    stunt: true,
+                    climb: 1.0 - turn,
+                    roll: turn > 0.0,
                     ..turning(turn)
                 });
                 let mut last = game.drawn().rotation;
@@ -1581,15 +1889,10 @@ mod tests {
     #[test]
     fn pause_restart_and_crash_during_a_loop() {
         let looping = |height: f32| {
-            let mut state = at_speed(190.0);
+            let mut state = at_speed(285.0);
             state.position.y = height;
-            state.stunt_held = false;
-            let input = Controls {
-                stunt: true,
-                ..default()
-            };
-            let mut game = Game::new(state, input);
-            game.frames(110, 60.0);
+            let mut game = Game::new(state, climbing(1.0));
+            game.frames(180, 60.0);
             assert!(game.state().looping() && game.state().loop_angle > PI);
             game
         };
@@ -1607,11 +1910,11 @@ mod tests {
             (start.clone(), start.position)
         );
         game.frames(60, 60.0);
-        assert!(!game.state().looping(), "the held button starts nothing");
+        assert!(!game.state().looping(), "too slow again");
 
-        // Higher ground on the way down.
+        // Ground that nobody could foresee, on the way down.
         let mut game = looping(500.0);
-        game.0.insert_resource(Terrain::flat(520.0));
+        game.0.insert_resource(Terrain::flat(750.0));
         game.frames(120, 60.0);
         assert_eq!((game.crashes(), game.game_state()), (1, GameState::Crashed));
     }
@@ -1768,7 +2071,7 @@ mod tests {
             (
                 960,
                 Controls {
-                    climb: -0.7,
+                    climb: -1.0,
                     turn: 1.0,
                     ..BOOST
                 },
@@ -1776,9 +2079,9 @@ mod tests {
             (
                 1000,
                 Controls {
-                    climb: -0.7,
+                    climb: -1.0,
                     turn: 1.0,
-                    stunt: true,
+                    roll: true,
                     ..BOOST
                 },
             ),
@@ -1789,23 +2092,19 @@ mod tests {
                     turn: -1.0,
                     throttle: -1.0,
                     afterburner: false,
-                    stunt: false,
+                    roll: false,
                     fire: false,
                 },
             ),
             (
                 1500,
                 Controls {
-                    climb: 0.0,
-                    turn: 0.0,
-                    throttle: 0.0,
-                    afterburner: false,
-                    stunt: true,
-                    fire: false,
+                    climb: 1.0,
+                    ..BOOST
                 },
             ),
             (
-                1700,
+                1800,
                 Controls {
                     climb: -1.0,
                     ..BOOST
@@ -1865,7 +2164,7 @@ mod tests {
             climb,
             throttle,
             afterburner,
-            stunt: false,
+            roll: false,
             fire: false,
         };
         let neutral = Controls::default();

@@ -40,7 +40,7 @@ pub struct Session {
 
 /// What the player sees of the flight.
 #[derive(PartialEq, Debug, Clone)]
-struct Picture {
+pub struct Picture {
     aircraft: Transform,
     camera: Transform,
     texts: Vec<String>,
@@ -93,6 +93,7 @@ impl Session {
                     hud::count_missiles,
                     hud::warn_of_attack,
                     hud::show_health,
+                    hud::show_encounter,
                     sound::update,
                     sound::play,
                 )
@@ -301,7 +302,7 @@ impl Session {
     }
 
     /// A fresh flight in every respect: state, picture, instruments, screen.
-    fn assert_fresh(&mut self, fresh: &Picture, how: &str) {
+    pub fn assert_fresh(&mut self, fresh: &Picture, how: &str) {
         let start = FlightState::start(&Tuning::load(Aircraft::F14).flight);
         assert_eq!(self.flight(), start, "{how}");
         assert_eq!(self.state(), GameState::Flying, "{how}");
@@ -322,7 +323,7 @@ impl Session {
 }
 
 /// The very first picture of a flight, as every restart has to show it.
-fn fresh() -> Picture {
+pub fn fresh() -> Picture {
     let mut session = Session::new();
     session.tap(KeyCode::KeyR);
     session.picture()
@@ -346,9 +347,8 @@ fn a_restart_is_complete_from_every_situation() {
             assert!(s.flight().afterburner > 0.9 && s.flight().climb > 0.5);
         }),
         ("loop", |s| {
-            s.fly(0.1);
-            s.hold(&[KeyCode::Space]);
-            s.fly(1.5);
+            s.hold(&[KeyCode::KeyS, KeyCode::ShiftLeft]);
+            s.fly(2.5);
             assert!(s.flight().looping());
         }),
         ("pause in a turn", |s| {
@@ -410,7 +410,7 @@ fn controls_held_through_a_restart_wait_until_they_are_released() {
                 (0.0, start.position.y, start.speed, start.throttle, 0.0),
                 "crashed: {crashed}"
             );
-            assert!(!f.looping());
+            assert!(!f.looping() && f.rolling().is_none());
         }
         // Letting one go frees only that one.
         s.release(&[KeyCode::KeyA]);
@@ -530,20 +530,25 @@ fn quick_pauses_neither_lose_nor_repeat_a_press() {
 }
 
 #[test]
-fn a_stunt_button_pressed_during_the_pause_starts_nothing() {
+fn a_roll_button_pressed_during_the_pause_starts_nothing() {
     let mut s = Session::new();
+    s.hold(&[KeyCode::KeyD]);
     s.fly(0.2);
     s.tap(KeyCode::Escape);
     s.hold(&[KeyCode::Space]);
     s.fly(0.2);
     s.tap(KeyCode::Escape);
     s.fly(0.5);
-    assert!(!s.flight().looping());
+    assert_eq!(s.flight().rolling(), None);
     s.release(&[KeyCode::Space]);
     s.frames(1);
     s.hold(&[KeyCode::Space]);
     s.fly(0.2);
-    assert!(s.flight().looping(), "the next press counts again");
+    assert_eq!(
+        s.flight().rolling(),
+        Some(1.0),
+        "the next press counts again"
+    );
 }
 
 #[test]
@@ -691,11 +696,12 @@ fn firing_changes_neither_the_flight_nor_the_picture() {
         &[],
         &[KeyCode::KeyD, KeyCode::ShiftLeft],
         &[KeyCode::KeyS, KeyCode::KeyA],
-        &[KeyCode::Space],
+        &[KeyCode::KeyS, KeyCode::ShiftLeft],
     ];
     let mut quiet = Session::new();
     let mut firing = Session::new();
     firing.hold(&[KeyCode::KeyJ]);
+    let mut looped = false;
     for held in keys {
         for camera in [false, true] {
             for s in [&mut quiet, &mut firing] {
@@ -704,9 +710,10 @@ fn firing_changes_neither_the_flight_nor_the_picture() {
                     s.tap(KeyCode::KeyC);
                 }
             }
-            for _ in 0..40 {
+            for _ in 0..100 {
                 quiet.frames(1);
                 firing.frames(1);
+                looped |= firing.flight().looping();
                 assert_eq!(quiet.flight(), firing.flight());
                 assert_eq!(quiet.picture(), firing.picture());
             }
@@ -714,6 +721,7 @@ fn firing_changes_neither_the_flight_nor_the_picture() {
             firing.release(held);
         }
     }
+    assert!(looped);
     assert!(firing.entities() > quiet.entities(), "shots in the air");
 }
 
