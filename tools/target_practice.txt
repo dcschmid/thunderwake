@@ -1,0 +1,7 @@
+# A motionless target to shoot at by hand:
+#   cargo run --release -- --script tools/target_practice.txt
+# It hangs straight ahead of the start, 1500 m away. Fire with J, F or B on the gamepad. R brings it back.
+# Every hit prints a line in the terminal. The game does not pause when its window loses the focus.
+# There is no `input` line, so keyboard and gamepad stay in charge.
+
+0     target -1385 135 4200 90

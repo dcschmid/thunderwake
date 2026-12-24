@@ -1,0 +1,55 @@
+# Sprint 04.2: the cannon in the running game (20 s).
+#   cargo run --release -- --size 1280x720 --script tools/cannon.txt --out screenshots/cannon
+# Commands are explained in tools/tour.txt. The last number of `input` is the trigger. Every hit prints a line.
+
+0     help
+0     input 0 0 0 0
+0     target -1385 300 4400 90
+0     pose  -1385 300 5700 0 190
+0.8   state start                    # 100 / 100, no shots
+
+# Hold: the target loses 8 per hit and is gone after the 13th
+1     input 0 0 0 0 0 1
+1.6   shot  1_firing
+1.8   pause
+2     state paused
+3     shot  2_paused
+3     state still_paused             # same shots, same health
+3.2   pause
+5.4   state destroyed                # 100 / -
+5.5   input 0 0 0 0
+7.2   state let_go                   # no shots left
+
+# Restart with shots in the air
+7.3   input 0 0 0 0 0 1
+7.9   state firing                   # 100 / -, shots
+8     input 0 0 0 0
+8     restart
+8.1   state restarted                # 100 / 100, no shots
+
+# Shots leave along the flight path, however the aircraft leans
+8.8   pose  -600 900 7000 0 285
+9     input 1 0 0 0 0 1
+10.2  shot  3_turn
+10.4  input -1 1 0 0 0 1
+11.6  shot  4_climbing_turn
+11.8  input 0 -1 0 0 0 1
+12.8  shot  5_dive
+12.9  pose  -600 900 7000 0 285
+13    input 0 0 0 0 1 1
+14.2  shot  6_loop
+14.6  camera
+14.6  pose  -600 900 7000 0 285
+14.6  input 1 0 0 0 0 1
+15.8  shot  7_overview_turn
+16    camera
+
+# Into the sea with the trigger held: no shots left on the crash screen
+16.2  pose  -600 90 7500 0 285
+16.2  input 0 -1 0 0 0 1
+18.4  state sea                      # 0 / 100, Crashed, no shots
+18.5  shot  8_crashed
+18.8  input 0 0 0 0
+18.8  restart
+19.5  state after_sea                # 100 / 100, no shots
+19.8  quit

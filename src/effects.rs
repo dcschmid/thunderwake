@@ -15,6 +15,7 @@ use crate::{
     Random,
     aircraft::{Aircraft, Pose},
     camera::Rig,
+    cannon::Shot,
     config::Tuning,
     environment::{PuffMaterial, PuffSettings, puff_mesh},
     flight::{Crashed, FlightState, SPEED_OF_SOUND, Shown},
@@ -57,6 +58,8 @@ pub struct EffectAssets {
     glow: Handle<Mesh>,
     nozzle: Handle<StandardMaterial>,
     ribbon: Handle<StandardMaterial>,
+    tracer: Handle<Mesh>,
+    tracer_material: Handle<StandardMaterial>,
     wings: Handle<PuffMaterial>,
     cone: Handle<PuffMaterial>,
     /// 1 right after passing Mach 1, fades out.
@@ -140,6 +143,14 @@ pub fn setup(
             unlit: true,
             alpha_mode: AlphaMode::Blend,
             cull_mode: None,
+            ..default()
+        }),
+        // One metre across, `tracer` stretches it.
+        tracer: meshes.add(Sphere::new(0.5)),
+        tracer_material: materials.add(StandardMaterial {
+            // Deep orange: anything paler is lost against the bright sea and sky.
+            base_color: Color::linear_rgb(5.0, 1.1, 0.08),
+            unlit: true,
             ..default()
         }),
         wings: puffs.add(vapour(0.0)),
@@ -667,6 +678,46 @@ impl RibbonWriter {
 }
 
 // ------------------------------------------------------------------------------------------------
+// Cannon
+
+/// Metres. Short enough to tell the shots apart, long enough to show where they are going.
+const TRACER_LENGTH: f32 = 16.0;
+
+/// Gives new shots a body and moves all of them evenly at any frame rate, like `flight::show`.
+pub fn draw_shots(
+    mut commands: Commands,
+    time: Res<Time<Fixed>>,
+    effects: Res<EffectAssets>,
+    camera: Single<&Transform, (With<Rig>, Without<Shot>)>,
+    mut shots: Query<(Entity, &Shot, &mut Transform, Has<Mesh3d>)>,
+) {
+    let late = time.timestep().as_secs_f32() * (1.0 - time.overstep_fraction());
+    for (entity, shot, mut transform, drawn) in &mut shots {
+        if !drawn {
+            commands.entity(entity).insert((
+                Mesh3d(effects.tracer.clone()),
+                MeshMaterial3d(effects.tracer_material.clone()),
+                NotShadowCaster,
+            ));
+        }
+        *transform = tracer(shot, late, camera.translation);
+    }
+}
+
+/// The streak a shot draws behind itself, as it was `late` seconds before its last tick.
+fn tracer(shot: &Shot, late: f32, eye: Vec3) -> Transform {
+    let (direction, speed) = shot.velocity.normalize_and_length();
+    // It grows out of the nose instead of reaching back through the aircraft.
+    let length = (speed * (shot.age - late)).clamp(1.0, TRACER_LENGTH);
+    let centre = shot.position - direction * (speed * late + length / 2.0);
+    // Never thinner than about four pixels at 1080 lines, or distant shots would be lost.
+    let width = (centre.distance(eye) * 0.0042).max(0.45);
+    Transform::from_translation(centre)
+        .looking_to(direction, Vec3::Y)
+        .with_scale(Vec3::new(width, width, length))
+}
+
+// ------------------------------------------------------------------------------------------------
 // Impact
 
 /// Anything that belongs to an explosion and disappears on its own.
@@ -854,6 +905,35 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
+    use crate::combat::Team;
+
+    #[test]
+    fn a_tracer_grows_out_of_the_nose_and_stays_visible_far_away() {
+        const TICK: f32 = 1.0 / 120.0;
+        let velocity = Vec3::new(600.0, 300.0, -800.0);
+        let (direction, speed) = velocity.normalize_and_length();
+        let muzzle = Vec3::new(10.0, 500.0, -20.0);
+        let eye = muzzle - direction * 50.0;
+        let mut last_front = 0.0;
+        // A frame may show any moment between two ticks.
+        for step in 0..400 {
+            let age = step as f32 * TICK / 4.0;
+            let ticks = (age / TICK).floor() + 1.0;
+            let since = ticks * TICK;
+            let shot = Shot::test(Team::Player, muzzle + velocity * since, velocity, since);
+            let drawn = tracer(&shot, ticks * TICK - age, eye);
+            let along = |z: f32| (drawn.transform_point(Vec3::Z * z) - muzzle).dot(direction);
+            let (front, back) = (along(-0.5), along(0.5));
+            assert!((front - speed * age).abs() < 0.02, "{front} m at {age} s");
+            assert!(front >= last_front, "never backwards");
+            last_front = front;
+            assert!(back > -1.01 && front - back < TRACER_LENGTH + 0.01);
+            assert!((drawn.rotation * Vec3::NEG_Z).distance(direction) < 1e-4);
+            // At 60 degrees and 1080 lines one pixel is about a thousandth of the distance.
+            let pixels = drawn.scale.x / (drawn.translation.distance(eye) * 0.00107);
+            assert!(pixels > 3.5, "{pixels} pixels");
+        }
+    }
 
     #[test]
     fn restart_leaves_nothing_of_the_old_flight_on_the_model() {

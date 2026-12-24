@@ -387,7 +387,7 @@ fn keep_in_area(state: &mut FlightState, input: &mut Controls, radius: f32) {
 
 /// The first point between two ticks where the aircraft touches something. Looking at every metre
 /// of the way keeps it from passing through at high speed.
-fn first_contact(from: Vec3, to: Vec3, touches: impl Fn(Vec3) -> bool) -> Option<Vec3> {
+pub fn first_contact(from: Vec3, to: Vec3, touches: impl Fn(Vec3) -> bool) -> Option<Vec3> {
     let steps = from.distance(to).ceil().max(1.0);
     (1..=steps as u32)
         .map(|i| from + (to - from) * (i as f32 / steps))
@@ -549,6 +549,7 @@ mod tests {
         throttle: 0.0,
         afterburner: true,
         stunt: false,
+        fire: false,
     };
 
     #[test]
@@ -613,6 +614,7 @@ mod tests {
                     throttle: random.range(-1.0..1.0),
                     afterburner: random.unit() < 0.4,
                     stunt: random.unit() < 0.2,
+                    fire: false,
                 };
                 for _ in 0..60 {
                     let before = s.clone();
@@ -825,6 +827,7 @@ mod tests {
                 throttle: key(),
                 afterburner: key() > 0.0,
                 stunt: false,
+                fire: false,
             };
             for _ in 0..30 {
                 s.step(input, &t, TICK);
@@ -1003,6 +1006,7 @@ mod tests {
                         throttle,
                         afterburner,
                         stunt: false,
+                        fire: false,
                     };
                     let mut turned = 0.0;
                     for _ in 0..(3.0 / TICK) as u32 {
@@ -1253,6 +1257,7 @@ mod tests {
                     throttle: random.range(-1.5..1.5),
                     afterburner: random.unit() < 0.4,
                     stunt: random.unit() < 0.2,
+                    fire: false,
                 };
                 for _ in 0..60 {
                     s.step(input, t, TICK);
@@ -1760,6 +1765,7 @@ mod tests {
                     throttle: -1.0,
                     afterburner: false,
                     stunt: false,
+                    fire: false,
                 },
             ),
             (
@@ -1770,6 +1776,7 @@ mod tests {
                     throttle: 0.0,
                     afterburner: false,
                     stunt: true,
+                    fire: false,
                 },
             ),
             (
@@ -1834,6 +1841,7 @@ mod tests {
             throttle,
             afterburner,
             stunt: false,
+            fire: false,
         };
         let neutral = Controls::default();
         // Seconds until `done`, or infinity after two minutes.

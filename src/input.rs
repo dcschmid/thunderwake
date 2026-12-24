@@ -21,6 +21,8 @@ pub struct Controls {
     pub afterburner: bool,
     /// Starts a loop, or a roll when turning. One per press, see `FlightState::step`.
     pub stunt: bool,
+    /// Fires for as long as it is held, see `cannon::fire`.
+    pub fire: bool,
 }
 
 /// Buttons pressed this frame. Holding a button triggers its action once.
@@ -65,6 +67,8 @@ impl Carried {
         }
         held.afterburner &= now.afterburner;
         now.afterburner &= !held.afterburner;
+        held.fire &= now.fire;
+        now.fire &= !held.fire;
         // `FlightState` already waits for a new press of the stunt button.
     }
 }
@@ -82,6 +86,8 @@ pub fn read_input(
     let axis = |negative: [KeyCode; 2], positive: [KeyCode; 2]| {
         keys.any_pressed(positive) as i8 as f32 - keys.any_pressed(negative) as i8 as f32
     };
+    // In a slow frame a short tap may be over before it is seen.
+    let tapped = |key| keys.pressed(key) || keys.just_pressed(key);
     let mut c = Controls {
         turn: axis(
             [KeyCode::KeyA, KeyCode::ArrowLeft],
@@ -97,8 +103,9 @@ pub fn read_input(
             [KeyCode::KeyE, KeyCode::PageUp],
         ),
         afterburner: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
-        // In a slow frame a short tap may be over before it is seen.
-        stunt: keys.pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Space),
+        stunt: tapped(KeyCode::Space),
+        // One for each hand: J beside W A S D, F beside the arrow keys.
+        fire: tapped(KeyCode::KeyJ) || tapped(KeyCode::KeyF),
     };
     let mut a = Actions {
         camera: keys.just_pressed(KeyCode::KeyC),
@@ -120,10 +127,12 @@ pub fn read_input(
             c.throttle,
             trigger(GamepadButton::RightTrigger2) - trigger(GamepadButton::LeftTrigger2),
         );
-        // Bevy's names: RightTrigger is RB, LeftTrigger is LB, North is Y, West is X, South is A.
+        // Bevy's names: RightTrigger is RB, LeftTrigger is LB, North is Y, West is X, South is A,
+        // East is B.
+        let tapped = |button| pad.pressed(button) || pad.just_pressed(button);
         c.afterburner |= pad.pressed(GamepadButton::RightTrigger);
-        c.stunt |=
-            pad.pressed(GamepadButton::LeftTrigger) || pad.just_pressed(GamepadButton::LeftTrigger);
+        c.stunt |= tapped(GamepadButton::LeftTrigger);
+        c.fire |= tapped(GamepadButton::East);
         a.camera |= pad.just_pressed(GamepadButton::North);
         a.pause |= pad.just_pressed(GamepadButton::Start);
         a.restart |= pad.just_pressed(GamepadButton::West);
@@ -319,6 +328,7 @@ mod tests {
             throttle: 1.0,
             afterburner: true,
             stunt: false,
+            fire: false,
         };
         assert_eq!(rig.frame(), (expected, Actions::default()));
         rig.button(pad, GamepadButton::LeftTrigger2, 1.0);
@@ -348,6 +358,39 @@ mod tests {
         rig.key(KeyCode::Space, false);
         assert_eq!(rig.frame().0, stunt);
         assert_eq!(rig.frame().0, Controls::default());
+    }
+
+    #[test]
+    fn j_f_and_b_fire_while_held_and_do_nothing_else() {
+        let fire = Controls {
+            fire: true,
+            ..default()
+        };
+        let mut rig = Rig::new();
+        let pad = rig.connect();
+        for key in [KeyCode::KeyJ, KeyCode::KeyF] {
+            rig.key(key, true);
+            for _ in 0..5 {
+                assert_eq!(rig.frame(), (fire, Actions::default()), "{key:?}");
+            }
+            rig.key(key, false);
+            assert_eq!(rig.frame().0, Controls::default(), "{key:?} released");
+            // Pressed and released within one slow frame.
+            rig.key(key, true);
+            rig.key(key, false);
+            assert_eq!(rig.frame().0, fire, "{key:?} tapped");
+            assert_eq!(rig.frame().0, Controls::default(), "{key:?} tapped");
+        }
+        rig.button(pad, GamepadButton::East, 1.0);
+        for _ in 0..5 {
+            assert_eq!(rig.frame(), (fire, Actions::default()));
+        }
+        // One hand lets go, the other still holds.
+        rig.key(KeyCode::KeyJ, true);
+        rig.button(pad, GamepadButton::East, 0.0);
+        assert_eq!(rig.frame().0, fire);
+        rig.app.world_mut().write_message(KeyboardFocusLost);
+        assert_eq!(rig.frame().0, Controls::default(), "window lost");
     }
 
     #[test]

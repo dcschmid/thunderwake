@@ -98,6 +98,12 @@
         player_health: 100.0,
         enemy_health: 100.0,
         hit_radius: 8.0,            // sphere around the aircraft centre; the jets are 15 and 19 m long
+
+        // --- Cannon, endless ammunition ---
+        fire_rate: 7.0,             // shots per second while the button is held
+        shot_damage: 8.0,           // health lost per hit
+        shot_speed: 900.0,          // added to the speed of the aircraft that fires
+        shot_lifetime: 1.4,         // seconds until a shot that hits nothing disappears; sets the range
     ),
     input: (                        // gamepad sticks and triggers, share of their travel
         deadzone: 0.15,             // raise it if the aircraft drifts with the stick released

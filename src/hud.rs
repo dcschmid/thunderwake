@@ -262,6 +262,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
              SHIFT  afterburner       RB\n\
              SPACE  loop              LB\n\
              SPACE + A D   roll       LB + stick\n\
+             J F    cannon            B\n\
              C      camera            Y\n\
              R      restart           X\n\
              ESC    pause             START\n\

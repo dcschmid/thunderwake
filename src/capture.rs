@@ -13,6 +13,7 @@ use crate::{
     GameState,
     aircraft::Aircraft,
     camera,
+    cannon::Shot,
     combat::{self, DamageRequest, Health, Hit, HitRadius, Team, TestTarget},
     config::Tuning,
     effects,
@@ -162,6 +163,7 @@ fn run_script(
     state: Res<State<GameState>>,
     entities: Query<()>,
     combatants: Query<(Entity, &Team, &Health, &HitRadius)>,
+    shots: Query<(), With<Shot>>,
     mut focus: ResMut<Messages<WindowFocused>>,
     mut next: ResMut<NextState<GameState>>,
     mut exit: MessageWriter<AppExit>,
@@ -195,7 +197,7 @@ fn run_script(
                 commands.run_system_cached(combat::reset);
                 next.set(GameState::Flying);
             }
-            // input TURN CLIMB THROTTLE AFTERBURNER [STUNT]
+            // input TURN CLIMB THROTTLE AFTERBURNER [STUNT] [FIRE]
             "input" => {
                 script.held = Some(Controls {
                     turn: number(1),
@@ -203,6 +205,7 @@ fn run_script(
                     throttle: number(3),
                     afterburner: number(4) > 0.0,
                     stunt: number(5) > 0.0,
+                    fire: number(6) > 0.0,
                 });
             }
             // target X Y Z HEADING
@@ -250,7 +253,7 @@ fn run_script(
             }
             // state LABEL: print where the aircraft is
             "state" => println!(
-                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {}{}",
+                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {}{}",
                 kind.id(),
                 words.get(1).map_or("", String::as_str),
                 aircraft.position,
@@ -262,6 +265,7 @@ fn run_script(
                 *mode,
                 state.get(),
                 entities.iter().count(),
+                shots.iter().count(),
                 combatants
                     .iter()
                     .map(|(_, team, health, radius)| format!(

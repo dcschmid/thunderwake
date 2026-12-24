@@ -3,8 +3,9 @@
 A cinematic 2.5D arcade flight prototype. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast: sea,
 islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 
-This is **phase 1**. It covers flight feel, camera and one environment. There are no enemies,
-weapons or missions in a normal flight yet; the [combat foundation](docs/sprint-04-report.md) is in place for them. Current version: 0.0.3, an internal pre-alpha. Its [release record](docs/release/0.0.3.md)
+This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
+[step by step](docs/sprint-04-report.md): the cannon works, but a normal flight has no enemies or missions yet. To shoot at something, see
+[target practice](#target-practice). Current version: 0.0.3, an internal pre-alpha. Its [release record](docs/release/0.0.3.md)
 lists the build, the tests and what is still open.
 
 ![The F-14 flying into the fjord, and the F-16 turning over the islands](docs/screenshot.jpg)
@@ -44,7 +45,7 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 | `--windowed`, `--size 1600x900` | window instead of borderless fullscreen |
 | `--no-vsync` | uncapped frame rate |
 | `--aircraft f16` | fly the F-16 instead of the F-14 |
-| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage |
+| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one. Under X11 this only works with the GPU that
 draws the desktop; with the other one the game stops at the start. Wayland has no such limit.
@@ -59,6 +60,7 @@ draws the desktop; with the other one the game stops at the start. Wayland has n
 | Afterburner | Shift | RB |
 | Loop | Space | LB |
 | Roll left / right | A / D + Space | left stick + LB |
+| Fire the cannon | hold J or F | hold B |
 | Switch camera | C | Y |
 | Pause | Esc | Start |
 | Restart | R | X |
@@ -73,6 +75,16 @@ view. Keys and sticks still held during a restart do nothing until you release t
 when its window loses the focus. Flying into the ground, the sea,
 the carrier, the lighthouse or the airfield tower and hangars destroys the aircraft. At the edge of
 the map the autopilot turns you back.
+
+### Target practice
+
+```sh
+cargo run --release -- --script tools/target_practice.txt
+```
+
+A motionless F-16 hangs straight ahead of the start, 1500 m away. The cannon reaches about 1500 m at cruising speed and never runs out of
+ammunition. Shots go exactly where the aircraft flies, not where its nose seems to point in a climb or turn. Thirteen hits bring the
+target down, R brings it back. There is no hit effect yet: the terminal prints a line for every hit.
 
 ## The two aircraft
 
@@ -128,8 +140,8 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 96 passed (2026-12-24) |
-| Keyboard: every control in the running game | 12 of 12 passed |
+| `cargo test` | 114 passed (2026-12-24) |
+| Keyboard: every control in the running game | 12 of 12 passed; the cannon keys J and F on 2026-12-24 |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |
 | 24 restarts from turns, crashes, pauses and the map edge | same start and same number of entities each time |

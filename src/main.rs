@@ -2,6 +2,7 @@
 
 mod aircraft;
 mod camera;
+mod cannon;
 mod capture;
 mod combat;
 mod config;
@@ -120,6 +121,7 @@ fn main() {
             effects::animate,
             effects::update_trails,
             effects::update_streaks,
+            effects::draw_shots,
             effects::update_explosions,
             hud::fit_window,
             hud::update,

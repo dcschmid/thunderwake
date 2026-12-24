@@ -3,7 +3,8 @@
 #
 # Each line: SECONDS COMMAND ARGUMENTS
 #   pose X Y Z HEADING SPEED            place the aircraft (metres, degrees, m/s)
-#   input TURN CLIMB THROTTLE BURNER [STUNT]   hold the controls (-1..1, last two 0 or 1)
+#   input TURN CLIMB THROTTLE BURNER [STUNT] [FIRE]   hold the controls (-1..1, last three 0 or 1);
+#                                       replaces the devices, also what they hold back after a restart
 #   camera | pause | restart | fps | help
 #   shot NAME     save a screenshot       state LABEL   print the flight state
 #   stats LABEL   print frame times since the last stats line

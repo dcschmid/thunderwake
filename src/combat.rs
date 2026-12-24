@@ -1,18 +1,19 @@
-//! Teams, health and damage. Whatever can be shot down carries the three components of `combatant`.
+//! Teams, health and damage. Whatever takes part in the fight carries the components of `combatant`.
 //!
 //! There is one way to lose health to an attack: a `DamageRequest`. `apply_damage` checks it and
 //! answers each accepted one with a `Hit`. The `Hit` that leaves no health is the destruction. It
 //! happens once per aircraft, and `remove_destroyed` acts on it in the same tick. Effects, sounds and
 //! instruments only read `Hit`, they never change health.
 //!
-//! Order within a tick: `flight::fly`, `apply_damage`, `remove_destroyed`. Weapons belong between
-//! the first two, so a shot sees where everybody is now and counts in the tick in which it hits.
+//! Order within a tick: `flight::fly`, `cannon::fire`, `cannon::fly_shots`, `apply_damage`,
+//! `remove_destroyed`. So a shot sees where everybody is now and counts in the tick in which it hits.
 
 use bevy::prelude::*;
 
 use crate::{
     GameState,
     aircraft::Aircraft,
+    cannon::{self, Cannon},
     config::{CombatTuning, Tuning},
     flight::{self, Crashed, FlightState},
 };
@@ -51,12 +52,17 @@ impl Health {
 pub struct HitRadius(pub f32);
 
 /// What makes an aircraft part of the fight, as new.
-pub fn combatant(team: Team, t: &CombatTuning) -> (Team, Health, HitRadius) {
+pub fn combatant(team: Team, t: &CombatTuning) -> (Team, Health, HitRadius, Cannon) {
     let health = match team {
         Team::Player => t.player_health,
         Team::Enemy => t.enemy_health,
     };
-    (team, Health(health), HitRadius(t.hit_radius))
+    (
+        team,
+        Health(health),
+        HitRadius(t.hit_radius),
+        Cannon::default(),
+    )
 }
 
 /// Somebody was hit and should lose health. Not valid until `apply_damage` has checked it.
@@ -99,11 +105,17 @@ pub fn plugin(app: &mut App) {
         .init_resource::<TestTarget>()
         .add_systems(
             FixedUpdate,
-            (apply_damage, remove_destroyed)
+            (
+                cannon::fire,
+                cannon::fly_shots,
+                apply_damage,
+                remove_destroyed,
+            )
                 .chain()
                 .after(flight::fly)
                 .run_if(in_state(GameState::Flying)),
-        );
+        )
+        .add_systems(OnEnter(GameState::Crashed), cannon::clear);
 }
 
 fn apply_damage(
@@ -180,6 +192,7 @@ pub fn reset(
 ) {
     requests.clear();
     hits.clear();
+    commands.run_system_cached(cannon::clear);
     commands
         .entity(*player)
         .insert(combatant(Team::Player, &tuning.combat));
@@ -198,26 +211,26 @@ pub fn reset(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::tests::Session;
 
-    const PLACE: Vec3 = Vec3::new(-1385.0, 400.0, 4000.0);
+    pub const PLACE: Vec3 = Vec3::new(-1385.0, 400.0, 4000.0);
 
     /// The whole game with one test target in the air, and a record of what happened.
-    struct Fight {
-        game: Session,
-        player: Entity,
+    pub struct Fight {
+        pub game: Session,
+        pub player: Entity,
     }
 
     #[derive(Resource, Default)]
-    struct Log {
-        hits: Vec<Hit>,
-        crashes: usize,
+    pub struct Log {
+        pub hits: Vec<Hit>,
+        pub crashes: usize,
     }
 
     impl Fight {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let mut game = Session::new();
             game.app
                 .init_resource::<Log>()
@@ -239,21 +252,21 @@ mod tests {
             Self { game, player }
         }
 
-        fn enemies(&mut self) -> Vec<Entity> {
+        pub fn enemies(&mut self) -> Vec<Entity> {
             let world = self.game.app.world_mut();
             let mut all = world.query::<(Entity, &Team)>();
             let enemies = all.iter(world).filter(|(_, team)| **team == Team::Enemy);
             enemies.map(|(entity, _)| entity).collect()
         }
 
-        fn enemy(&mut self) -> Entity {
+        pub fn enemy(&mut self) -> Entity {
             let enemies = self.enemies();
             assert_eq!(enemies.len(), 1);
             enemies[0]
         }
 
         /// Another one, beside the test target.
-        fn spawn(&mut self, team: Team) -> Entity {
+        pub fn spawn(&mut self, team: Team) -> Entity {
             let bundle = (
                 combatant(team, &Tuning::default().combat),
                 Transform::default(),
@@ -261,7 +274,7 @@ mod tests {
             self.game.app.world_mut().spawn(bundle).id()
         }
 
-        fn request(&mut self, attacker: Entity, team: Team, target: Entity, amount: f32) {
+        pub fn request(&mut self, attacker: Entity, team: Team, target: Entity, amount: f32) {
             self.game.app.world_mut().write_message(DamageRequest {
                 attacker,
                 team,
@@ -276,16 +289,16 @@ mod tests {
             self.game.frames(1);
         }
 
-        fn health(&self, entity: Entity) -> Option<f32> {
+        pub fn health(&self, entity: Entity) -> Option<f32> {
             let health = self.game.app.world().get::<Health>(entity);
             health.map(|health| health.left())
         }
 
-        fn log(&self) -> &Log {
+        pub fn log(&self) -> &Log {
             self.game.app.world().resource::<Log>()
         }
 
-        fn health_after_each_hit(&self) -> Vec<f32> {
+        pub fn health_after_each_hit(&self) -> Vec<f32> {
             self.log().hits.iter().map(|hit| hit.health_left).collect()
         }
     }

@@ -657,6 +657,38 @@ fn instruments_show_the_flight_in_every_state() {
 }
 
 #[test]
+fn firing_changes_neither_the_flight_nor_the_picture() {
+    let keys: [&[KeyCode]; 4] = [
+        &[],
+        &[KeyCode::KeyD, KeyCode::ShiftLeft],
+        &[KeyCode::KeyS, KeyCode::KeyA],
+        &[KeyCode::Space],
+    ];
+    let mut quiet = Session::new();
+    let mut firing = Session::new();
+    firing.hold(&[KeyCode::KeyJ]);
+    for held in keys {
+        for camera in [false, true] {
+            for s in [&mut quiet, &mut firing] {
+                s.hold(held);
+                if camera {
+                    s.tap(KeyCode::KeyC);
+                }
+            }
+            for _ in 0..40 {
+                quiet.frames(1);
+                firing.frames(1);
+                assert_eq!(quiet.flight(), firing.flight());
+                assert_eq!(quiet.picture(), firing.picture());
+            }
+            quiet.release(held);
+            firing.release(held);
+        }
+    }
+    assert!(firing.entities() > quiet.entities(), "shots in the air");
+}
+
+#[test]
 fn many_restarts_leave_nothing_behind() {
     let fresh = fresh();
     let mut s = Session::new();

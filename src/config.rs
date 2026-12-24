@@ -82,6 +82,10 @@ pub struct CombatTuning {
     pub player_health: f32,
     pub enemy_health: f32,
     pub hit_radius: f32,
+    pub fire_rate: f32,
+    pub shot_damage: f32,
+    pub shot_speed: f32,
+    pub shot_lifetime: f32,
 }
 
 /// Response of gamepad sticks and triggers, in shares of their travel.
@@ -211,6 +215,11 @@ impl CombatTuning {
             ("player_health", self.player_health, 1.0..=100_000.0),
             ("enemy_health", self.enemy_health, 1.0..=100_000.0),
             ("hit_radius", self.hit_radius, 1.0..=100.0),
+            // At most one shot per tick. Together with the lifetime this also limits their number.
+            ("fire_rate", self.fire_rate, 0.1..=60.0),
+            ("shot_damage", self.shot_damage, 0.1..=100_000.0),
+            ("shot_speed", self.shot_speed, 100.0..=5000.0),
+            ("shot_lifetime", self.shot_lifetime, 0.1..=5.0),
         ]
     }
 }
@@ -323,6 +332,10 @@ pub mod tests {
             ("player_health", "0.0"),
             ("enemy_health", "NaN"),
             ("hit_radius", "-8.0"),
+            ("fire_rate", "0.0"),
+            ("shot_damage", "-8.0"),
+            ("shot_speed", "inf"),
+            ("shot_lifetime", "60.0"),
         ] {
             let error = with(Aircraft::F14, name, value).expect_err(name);
             assert!(error.contains(name) || name == "min_speed", "{error}");
