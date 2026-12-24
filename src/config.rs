@@ -107,6 +107,13 @@ pub struct CombatTuning {
     pub missile_reach: f32,
     pub missile_lifetime: f32,
     pub missile_linger: f32,
+    pub missile_blast: f32,
+    pub enemy_missiles: u32,
+    pub decoys: u32,
+    pub enemy_decoys: u32,
+    pub decoy_time: f32,
+    pub decoy_range: f32,
+    pub decoy_cooldown: f32,
 }
 
 /// How enemies fly and attack. They have the flight values of their aircraft and the cannon of everybody,
@@ -136,6 +143,13 @@ pub struct EnemyTuning {
     pub attack_pause: f32,
     pub attack_gap: f32,
     pub aim_error: f32,
+    pub launch_warning: f32,
+    pub launch_time: f32,
+    pub launch_range: f32,
+    pub launch_speed: f32,
+    pub launch_turn_rate: f32,
+    pub launch_damage: f32,
+    pub decoy_delay: f32,
 }
 
 /// Response of gamepad sticks and triggers, in shares of their travel.
@@ -300,6 +314,14 @@ impl CombatTuning {
             ("missile_reach", self.missile_reach, 0.0..=500.0),
             ("missile_lifetime", self.missile_lifetime, 0.1..=30.0),
             ("missile_linger", self.missile_linger, 0.0..=5.0),
+            ("missile_blast", self.missile_blast, 1.0..=1000.0),
+            ("enemy_missiles", self.enemy_missiles as f32, 0.0..=99.0),
+            ("decoys", self.decoys as f32, 0.0..=99.0),
+            ("enemy_decoys", self.enemy_decoys as f32, 0.0..=99.0),
+            ("decoy_time", self.decoy_time, 0.1..=10.0),
+            ("decoy_range", self.decoy_range, 50.0..=10_000.0),
+            // Never several in the same moment.
+            ("decoy_cooldown", self.decoy_cooldown, 0.2..=60.0),
         ]
     }
 }
@@ -330,6 +352,14 @@ impl EnemyTuning {
             ("attack_pause", self.attack_pause, 1.0..=600.0),
             ("attack_gap", self.attack_gap, 0.0..=60.0),
             ("aim_error", self.aim_error, 0.0..=500.0),
+            ("launch_warning", self.launch_warning, 0.5..=10.0),
+            // Never so close that there is no time left for an answer.
+            ("launch_time", self.launch_time, 1.0..=10.0),
+            ("launch_range", self.launch_range, 100.0..=10_000.0),
+            ("launch_speed", self.launch_speed, 100.0..=5000.0),
+            ("launch_turn_rate", self.launch_turn_rate, 1.0..=720.0),
+            ("launch_damage", self.launch_damage, 0.1..=100_000.0),
+            ("decoy_delay", self.decoy_delay, 0.0..=30.0),
         ]
     }
 }
@@ -474,6 +504,13 @@ pub mod tests {
             ("missile_reach", "-1.0"),
             ("missile_lifetime", "inf"),
             ("missile_linger", "-0.5"),
+            ("missile_blast", "0.0"),
+            ("enemy_missiles", "1000"),
+            ("decoys", "1000"),
+            ("enemy_decoys", "1000"),
+            ("decoy_time", "0.0"),
+            ("decoy_range", "inf"),
+            ("decoy_cooldown", "0.0"),
             // More than the full stick.
             ("agility", "1.5"),
             ("cruise_speed", "NaN"),
@@ -499,6 +536,13 @@ pub mod tests {
             ("attack_pause", "0.0"),
             ("attack_gap", "-1.0"),
             ("aim_error", "-1.0"),
+            ("launch_warning", "0.0"),
+            ("launch_time", "0.0"),
+            ("launch_range", "0.0"),
+            ("launch_speed", "NaN"),
+            ("launch_turn_rate", "0.0"),
+            ("launch_damage", "-30.0"),
+            ("decoy_delay", "-1.0"),
             ("volume", "11.0"),
         ] {
             let error = with(Aircraft::F14, name, value).expect_err(name);

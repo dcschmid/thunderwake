@@ -26,7 +26,7 @@ cargo run --release -- --script tools/target_practice.txt       # play with some
 cargo run --release -- --encounter a                            # fight against one enemy, with victory and defeat; b is three
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked                                             # whole game without window and GPU, about 30 s
+cargo test --locked                                             # whole game without window and GPU, about a minute
 cargo test look_at_whole_fights -- --ignored --nocapture        # how whole encounters end, after changing values of the fight
 ```
 
@@ -51,7 +51,8 @@ is not part of the repository.
 | `src/target.rs` | choosing a target and the lock; `Targeting::locked` for guided weapons |
 | `src/enemy.rs` | enemies: the pilot, its phases, its attacks and its `Stick`, their start places and colour |
 | `src/encounter.rs` | the test encounter: its two profiles, its stages, and who has won |
-| `src/missile.rs` | missiles left on an aircraft (`Rack`), launch, flight, hits |
+| `src/missile.rs` | missiles left on an aircraft (`Rack`), launch, flight, hits, for both sides |
+| `src/decoy.rs` | flares and chaff left on an aircraft (`Dispenser`), a burst in the air (`Decoy`), for both sides |
 | `src/camera.rs`, `src/hud.rs`, `src/effects.rs` | what is seen; they only read the simulation |
 | `src/sound.rs`, `tools/build_sounds.py` | what is heard: outcomes become a `Cue`, a cue becomes a `Voice`; and where the files come from |
 | `src/aircraft.rs` | the F-14 and F-16 models and their moving parts |
@@ -69,7 +70,10 @@ is not part of the repository.
 - **Enemies fly like the player.** They have a `FlightState` too and only move their `Stick`; `FlightState::step` does the rest. A system for the
   aircraft of the player therefore asks for `With<Player>`. A `Single` without it finds several aircraft and silently stops running.
 - **No attack without a warning.** An enemy goes through `Attack::Aim` before `Attack::Fire`, and `think` decides who may begin. New enemy
-  weapons use the same way, so that the limit of attackers and the pauses count for them too.
+  weapons use the same way, so that the limit of attackers and the pauses count for them too. A missile on its way to the player counts as an attack
+  until it is over, and is only launched if the player has `launch_time` left for an answer.
+- **A missile is dangerous as long as it `chases`.** Warnings, sounds and pilots ask `Missile::chases(entity)`. A burst of flares takes that away from one
+  missile for good, and `missile::fly` alone decides what the explosion beside the burst still costs.
 - **One way to do damage:** write a `DamageRequest`. `Hit` is the answer. Effects, sound and instruments read `Hit` and never change health.
 - **One outcome, one effect, one sound.** The last `Hit` of an enemy is its explosion; the end of the player is always `Crashed`, never a `Hit`. Ask for
   `hit.target`, not for the team, to know whether it was the player.

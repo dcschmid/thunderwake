@@ -4,7 +4,7 @@ A cinematic 2.5D arcade flight prototype. You fly an F-14 Tomcat or an F-16 Figh
 islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 
 This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
-[step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles, enemies that attack and a [test encounter](#test-encounters) with victory and defeat work. A normal flight has neither enemies nor missions
+[step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles, flares and chaff, enemies that attack and a [test encounter](#test-encounters) with victory and defeat work. A normal flight has neither enemies nor missions
 yet. To shoot at something without a fight, see [target practice](#target-practice). Current version: 0.0.3, an internal pre-alpha. Its [release record](docs/release/0.0.3.md)
 lists the build, the tests and what is still open.
 
@@ -47,7 +47,7 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 | `--no-vsync` | uncapped frame rate |
 | `--aircraft f16` | fly the F-16 instead of the F-14 |
 | `--encounter a`, `--encounter b` | fight against one enemy or three, see [test encounters](#test-encounters) |
-| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight, `tools/encounter.txt` the test encounters |
+| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/countermeasures.txt` flares and chaff, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight, `tools/encounter.txt` the test encounters |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one. Under X11 this only works with the GPU that
 draws the desktop; with the other one the game stops at the start. Wayland has no such limit.
@@ -65,6 +65,7 @@ draws the desktop; with the other one the game stops at the start. Wayland has n
 | Fire the cannon | hold J or F | hold B |
 | Choose a target, next target | K or G | press the right stick |
 | Launch a missile at the locked target | L or V | D-pad right |
+| Release flares and chaff | M or B | D-pad left |
 | Switch camera | C | Y |
 | Pause | Esc | Start |
 | Restart | R | X |
@@ -103,10 +104,10 @@ bracket turns orange and gets a closed frame. If you turn away for longer than a
 bottom always says whether there is a target, how far away it is and, if you cannot see it, on which side. The cannon does not
 need a lock.
 
-L or V launches a guided missile, but only at a locked target. You have four of them, and the next one is ready after 1.5 seconds. Each
+L or V launches a guided missile, but only at a locked target. You have eight of them, and the next one is ready after 1.5 seconds. Each
 press launches one, and a press that cannot launch anything costs nothing. The line `MISSILES` at the bottom says what is missing: `NO LOCK`,
 `RELOADING` or `EMPTY`. A hit takes 40 of 100 health, so three missiles bring a target down, or fewer together with the cannon. A
-missile stays with the target it was launched at, even if you choose another one. R brings all four back.
+missile stays with the target it was launched at, even if you choose another one. R brings all eight back.
 
 ### Test encounters
 
@@ -125,11 +126,23 @@ R (X) begins anew at any time, also out of a pause. After a victory or a defeat 
 Enemies fly the F-16 in dark desert brown, with the same flight model and limits as you. An enemy comes towards you, passes beside you, swings
 from side to side in front of you for a few seconds and comes back. It stays above the ground and inside the map.
 
-Enemies attack with the same cannon as yours, but always with a warning. `ENEMY AIMING` at the top says from where, and a light grows at the
+Enemies attack with the cannon and with missiles, but always with a warning. Their cannon is the same as yours. `ENEMY AIMING` at the top says from where, and a light grows at the
 nose of the enemy. About a second later it says `UNDER FIRE`, and pink shots come for less than a second. Turn hard as soon as you see the warning, and
 nearly all of them miss. Only one enemy attacks at a time, there is a pause after every attack, and none in the first six seconds. Each hit takes 8 of
 your 100 health, so the thirteenth ends the flight. `HEALTH` above the speed shows what is left and turns red at 30 % or less. After a hit the edge of the
 picture is red for half a second. The warning, the shots and every hit can also be heard.
+
+`MISSILE LOCK` means that an enemy aims a missile at you. A second and a half later it launches, the line turns into a red `MISSILE`, and a beep goes on
+until the missile is gone. Press M or B (D-pad left) then: one press releases flares and chaff, and the missile flies to them instead of you. The line `FLARES` at the bottom
+counts them. You have six, and the next ones are ready after two seconds.
+
+- They burn for two seconds and only lure a missile that is nearer than 900 m. So do not press at `MISSILE LOCK`, but a moment after `MISSILE` appears.
+- A burst fools one missile, and it explodes there. If you press at the last moment, you are still close to that explosion and take a part of the damage.
+- A hard turn in time or the afterburner away from it may be enough as well. A full hit takes 30 of 100 health.
+
+Enemies do the same with your missiles, but each has only one burst, and needs a second and a half to notice a missile. Launched from far away, a missile is
+lured off completely. From less than about 1000 m, or 1500 m head-on, the enemy is still near the explosion and loses a part of its health, and from very
+close by the missile arrives before the flares. The second missile finds an enemy without any. Each enemy carries two missiles.
 
 Choosing, locking, cannon and missiles work as in target practice. How hard they are to fight is set by the attack values in the section `enemy` of `assets/config/tuning.ron`.
 
@@ -192,11 +205,11 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 217 passed (2026-12-24) |
+| `cargo test` | 233 passed (2026-12-24) |
 | Three hours of simulated fights with random input, pauses and restarts | no rule of the fight broken |
 | Encounter A and B, played by a program with real key events | won, lost, paused and restarted, always the same number of entities after a restart |
-| Encounter B at 1920x1080, everybody firing, VSync off | 94 to 118 FPS on Radeon 890M, 128 to 144 FPS on RTX 5070 Laptop |
-| Keyboard: every control in the running game | 12 of 12 passed; the cannon keys J and F, the target keys K and G and the missile keys L and V on 2026-12-24 |
+| Encounter B at 1920x1080, everybody firing, with flares, VSync off, other programs running | 90 to 103 FPS on Radeon 890M, 119 to 132 FPS on RTX 5070 Laptop |
+| Keyboard: every control in the running game | 12 of 12 passed; the cannon keys J and F, the target keys K and G, the missile keys L and V and M for the flares on 2026-12-24 |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |
 | 24 restarts from turns, crashes, pauses and the map edge | same start and same number of entities each time |

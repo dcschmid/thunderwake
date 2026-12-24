@@ -9,7 +9,9 @@ by Daniel on 2026-12-24 against one enemy and accepted ("fühlt sich gut an"). *
 **04.8 done** (test encounters) together with the [loop without a button](#loops-by-pulling-instead-of-a-button), which Daniel asked for
 after 04.8. Flown by Daniel on 2026-12-24 in encounter A with the F-14 and accepted ("passt alles"). Encounter B is **not flown by a person yet**.
 **04.9 done** (integration, balancing, QA): three defects corrected, two values changed. The sprint is **CONDITIONAL**: encounter B and the last changes still have to be flown by a person, see
-[04.9](#049-integration-balancing-and-sprint-qa), which also describes the sprint as a whole.
+[04.9](#049-integration-balancing-and-sprint-qa), which also describes the sprint as a whole. After it Daniel asked for
+[flares and chaff](#flares-and-chaff-and-missiles-of-enemies) for both sides, so enemies launch missiles now as well. Flown by Daniel on 2026-12-24 in encounter A with the F-16, won, and accepted ("danke passt").
+What keeps the sprint CONDITIONAL is encounter B, which **no person has flown yet**.
 
 ## 04.1 Combat foundation, teams and damage
 
@@ -1168,6 +1170,9 @@ Repeat in the running game:
 Start: `main` at `1673778`, working tree clean. No new feature. Three defects were found and corrected, two values changed, and the tests now also fly
 whole fights. The sprint as a whole is described here, so that nobody has to read the eight sections above.
 
+**This section is the state before [flares and chaff](#flares-and-chaff-and-missiles-of-enemies).** What has changed since then is in that section: eight missiles instead of four, missiles of enemies,
+the times of the fights and the frame rates.
+
 ### Sprint 04 in short
 
 Start a fight with `cargo run --release -- --encounter a` (one enemy) or `b` (three), `--aircraft f16` for the other jet. Without `--encounter` nobody attacks. Practice at motionless targets:
@@ -1196,7 +1201,7 @@ All other controls are those of the Sprints 02 and 03, except the loop: it is fl
 All proposals of the sprint specification are in use unchanged. All values are in `assets/config/tuning.ron`; R applies a change.
 
 **Works:** cannon, choosing a target, lock, guided missiles, enemies that fly and attack with a warning, health, victory, defeat, restart, pause, effects and sounds.
-**Not included:** missiles of enemies (they carry none, `combat::combatant`, because no warning and no counterplay were built for them), presets for Easy and Hard, friends that fly along, engine sound and music,
+**Not included:** missiles of enemies (added afterwards, together with a warning and an answer to them), presets for Easy and Hard, friends that fly along, engine sound and music,
 missions. **Assets:** nothing from others was added in this sprint. The ten sounds come from `tools/build_sounds.py`, enemies are the own F-16 in another colour, see
 [credits](../assets/CREDITS.md).
 
@@ -1259,7 +1264,7 @@ These are calculated persons. Whether B is fun is for a real one to say.
 | A01 to A04 flight and attacks of enemies | PASS | `enemy::tests`; `tools/enemy_flight.txt`, `tools/enemy_attack.txt` |
 | A05 pauses and warnings | PASS after two corrections | see the defects; `nobody_begins_in_the_moment_another_one_ends`, `who_shoots_down_an_attacker_has_a_pause_as_well` |
 | A06 difficulty "Normal" | A: PASS, accepted by Daniel. B: **NOT RUN** by a person | table above |
-| A07 missiles of enemies | not there | see "Not included" |
+| A07 missiles of enemies | not there in 04.9, PASS since flares and chaff | see the next section |
 | E01 encounter A: victory, defeat, pause, restart | PASS by key events; by a person flown, but never to its end | three victories (7 to 8 s, 92 to 100 health), once shot down after 66 s of flying on, once a crash after the victory, pause, Enter, five times R |
 | E02 encounter B: several enemies, change of target, end, restart | PASS by key events. By a person: **NOT RUN** | won after 170 s with 68 health (F-14), shot down after 160 s of flying on (F-16), change of target with K, pause, Enter, five times R. The first version of the program kept changing its target and had shot down one of three after 200 s |
 | E03, E04 one result, nothing after it | PASS | `encounter::tests`; crash after a victory by key events, it stays a victory |
@@ -1324,7 +1329,7 @@ It becomes READY when Daniel has flown encounter B, and A to its end, with the v
 
 Remaining risks:
 
-1. B may still be too long or too tame for a real player. `enemy_health: 80.0` is measured and ready as an answer.
+1. B may still be too long or too tame for a real player. `enemy_health: 80.0` is measured and ready as an answer. (Much shorter since [flares and chaff](#flares-and-chaff-and-missiles-of-enemies).)
 2. An enemy is only a few pixels wide at more than about 600 m, and the small text of the instruments gets pale in front of sunlight on the water. Both can wait for the instruments of Sprint 08.
 3. A long straight pull above 500 knots ends in a loop, also in a fight. No simulated person ever got into one by accident, but they turn all the time.
 4. An enemy that flies into something disappears without an explosion. Not seen in eight simulated hours.
@@ -1334,3 +1339,119 @@ Remaining risks:
 - The version is still 0.0.3 in `Cargo.toml`. The release needs 0.0.4, a new `docs/release/README-player.md` (it still names Space for the loop, and no weapons) and a release record.
 - `tools/package_linux.sh` has not been run since the game needs `alsa-lib-devel` to build.
 - Later packages find the fight behind `combat::plugin` and `encounter::plugin`; the interfaces are named in the sections 04.1 to 04.8 and did not change.
+
+## Flares and chaff, and missiles of enemies
+
+Daniel asked for this after 04.9: flares and chaff as countermeasures "for me and the enemies". Without missiles of enemies the player would have had nothing to use them against, so enemies launch some now.
+While it was being built, Daniel added three things: the missiles of the player should still hit, whoever releases flares at the last moment should still take damage if the explosion is
+near enough, and the whole should stay arcade, only half realistic.
+
+### Try it by hand
+
+`cargo run --release -- --encounter a`. The enemy comes from the front. At `MISSILE LOCK` it aims, at `MISSILE` its missile is on the way: press M or B (D-pad left). Then shoot back:
+press K, wait for `LOCKED`, press L. Do it once from far away and once from close by.
+
+### What was added
+
+| File | Change |
+|---|---|
+| `src/decoy.rs` | New: `Dispenser` (what is left), `Decoy` (a burst in the air), `release` for the button, `enemies_release`, `drift`, 10 tests |
+| `src/missile.rs` | Missiles of enemies (`enemies_launch`), a missile can be fooled and explodes at the burst, damage around that explosion |
+| `src/enemy.rs` | A pilot chooses between cannon and missile (`Weapon`), with the same warning, pauses and limit of attackers as before; 2 new tests |
+| `src/encounter.rs` | Enemies start further away, or there would be no time for a missile in the first approach. After the victory missiles let go of the player |
+| `src/input.rs`, `src/hud.rs` | M, B, D-pad left; line `FLARES`, warnings `MISSILE LOCK` and `MISSILE`, help panel |
+| `src/effects.rs`, `src/sound.rs`, `tools/build_sounds.py` | Six flares with smoke and 14 strips of chaff per burst, pink flame at missiles of enemies; two own sounds, `flares` and `incoming` |
+| `src/capture.rs`, `tools/countermeasures.txt`, `tools/enemy.txt`, `tools/enemies.txt` | Script command `flares`, a scripted check (31 s), new start places |
+| `src/config.rs`, `assets/config/tuning.ron` | 14 values, each with a limit and a test for refused values |
+
+### Rules
+
+- **One button releases both**, flares and chaff. There is no difference between heat and radar in this game, and so no second button.
+- **One burst fools one missile**, if that is after its owner, nearer than 900 m, and the burst still burns (2 s). The missile then flies to the burst and never comes back.
+- **It explodes there, and that hurts whoever is close:** full damage in the middle, none from 100 m on, evenly less in between. Only the owner of the burst can be hurt.
+- **Enemies have one burst each.** They need 1.5 s to notice a missile and then wait until it is near enough.
+- **An enemy aims visibly for 1.5 s before it launches**, and only launches if the missile needs at least 1.5 s to the player. Each carries two. As long as one is on its way nobody else attacks.
+- A missile of an enemy is slower (480 m/s) and turns wider (45 degrees/s) than one of the player: a hard turn in time or the afterburner away from it helps as well.
+
+What a missile of the player costs an enemy that flies on and has its flares, by the distance at the launch. The second missile always finds an enemy without flares.
+
+| Launched from | 500 m | 700 m | 900 m | 1100 m | 1300 m | 1500 m | 1800 m | 2200 m and more |
+|---|---|---|---|---|---|---|---|---|
+| behind | 40 | 27 | 19 | 12 | 5 | 1 | 0 | 0 |
+| the side | 40 | 40 | 34 | 29 | 19 | 7 | 0 | 0 |
+| the front | 40 | 40 | 40 | 40 | 35 | 22 | 5 | 0 |
+
+### Values
+
+| Value (`combat`) | Setting | Value (`enemy`) | Setting |
+|---|---|---|---|
+| `missiles` | **8**, before 4 | `launch_warning` | 1.5 s |
+| `enemy_missiles` | 2 | `launch_time` | 1.5 s |
+| `decoys`, `enemy_decoys` | 6, 1 | `launch_range` | 2800 m |
+| `decoy_time` | 2 s | `launch_speed` | 480 m/s |
+| `decoy_range` | 900 m | `launch_turn_rate` | 45 degrees/s |
+| `decoy_cooldown` | 2 s | `launch_damage` | 30 |
+| `missile_blast` | 100 m | `decoy_delay` | 1.5 s |
+
+All are own estimates, chosen by measuring. **Eight missiles instead of four** make up for those that flares take away. The four came from the specification.
+
+### What is like the real thing, and what is not
+
+| In reality | In the game |
+|---|---|
+| Flares burn hotter than the engine for [less than 10 seconds](https://www.globalsecurity.org/military/systems/aircraft/systems/flares.htm) and draw a heat-seeking missile away. The aircraft [turns away hard and takes back its engine](https://en.wikipedia.org/wiki/Flare_(countermeasure)) | they burn 2 s, turning away helps, the heat of the engine does not count |
+| Chaff is a cloud of thin strips that shows up on radar. It [slows down at once](https://en.wikipedia.org/wiki/Chaff_(countermeasure)), so modern radars can tell it from an aircraft | released together with the flares, only for the eye |
+| Flares are often released [before a missile is launched](https://en.wikipedia.org/wiki/Flare_(countermeasure)) | too early is useless, because the moment is the game |
+| The dispenser ALE-39 holds [up to 60 cartridges](https://man.fas.org/dod-101/sys/ac/equip/an-ale-39.htm) | six bursts, so that each one counts |
+| A missile need not touch: a [proximity fuze](https://en.wikipedia.org/wiki/AIM-9_Sidewinder) sets it off, and early Sidewinders killed within [about 9 m](https://www.designation-systems.net/dusrm/m-9.html) | the same idea, but 100 m with less and less damage, because everything here is larger and faster to read |
+| In the Gulf War of 1991 [30 of 44 Sparrows hit](https://en.wikipedia.org/wiki/AIM-7_Sparrow), that is 68 % | in encounter B 65 % hit fully, 24 % are fooled but still hurt a little or more, 10 % miss |
+
+These are public descriptions, used for the feeling only. Nothing here is a model of a real weapon or sensor.
+
+### Balancing
+
+Whole encounters flown by the three simulated persons of 04.9, now 24 fights for each line. They launch from up to 3000, 1500 and 900 m and think of their flares in 60, 85 and 100 % of the cases.
+The times are the medians of four groups of six fights.
+
+| Encounter | Person | F-14 | F-16 | Health left | Hit by a missile per fight |
+|---|---|---|---|---|---|
+| A | beginner | 20 s | 20 to 21 s | 90 | 0.3 |
+| A | average | 19 to 22 s | 20 to 22 s | 96 | 0.2 |
+| A | practised | 19 to 22 s | 20 to 22 s | 100 | 0 |
+| B | beginner | 107 to 142 s | 99 to 141 s | 72, 76 | 0.9, 0.8 |
+| B | average | 61 to 86 s | 49 to 82 s | 88, 89 | 0.3, 0.2 |
+| B | practised | 43 to 50 s | 37 to 40 s | 96 | 0 |
+
+All 288 fights were won.
+
+- **B is no longer long.** With the values of 04.9, measured in the same way, the beginner with the F-14 needed 230 to 300 s and won only 17 of 24 within five minutes. So `enemy_health: 80.0`, prepared in 04.9, is not needed for the length any more.
+- **It is a little more dangerous:** a beginner ends B with 72 instead of 91 health.
+- With six missiles instead of eight the same beginner needed 239 to 271 s, because those launched from far away are lured off and the rest is left to the cannon.
+- First tried: enemies need 1.2 s to notice a missile, and release flares at once. Then flares were burnt out before a missile from far away arrived.
+- An enemy with missiles comes with 285 m/s instead of the afterburner as long as the player flies towards it. Otherwise the two are too close for a fair missile before it may attack at all.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo build --release --locked` | PASS |
+| `cargo test --locked` | PASS, 233 passed, 7 ignored (five print measurements, two are long searches); before 217 and 6 |
+| Three hours of random fights, now also with flares and missiles of enemies; eight hours of enemy flight over mountains | PASS, no rule broken, no enemy lost |
+| Fair attacks | PASS: every missile was announced for 1.5 s, needed at least 1.35 s to hit, none in the first six seconds, never two attacks at once (`every_missile_is_announced_and_leaves_time_for_an_answer`) |
+| Button, supply, pause, crash, restart, 8 to 240 FPS | PASS, `decoy::tests`. Found and corrected: pressed together with the restart, a burst left in the new flight |
+| `tools/countermeasures.txt`, hidden window, F-14 at 1280x720 on Radeon 890M, F-16 at 1920x1080 on RTX 5070 | PASS, log read and pictures viewed: player saved with 100 health, enemy from far away unhurt, from close by 70 health left |
+| `tools/enemy_attack.txt` (new times), `missiles`, `encounter`, `combat_feedback`, `enemy_flight`, `target_lock`, `cannon`, `combat_damage`, `baseline_states` | PASS, no error in the log. One run stopped because four games at once and another program had filled the 8 GB of the RTX 5070; repeated alone without an error |
+| Real key events (X11, RTX 5070), flares with M about a second after `MISSILE` | PASS: A won twice after 15 s with 100 health, B after 136 s with 92 health; pause, Enter and R as before |
+| Frame rate in encounter B at 1920x1080 with flares every 2.5 s, VSync off | 90 to 103 FPS on Radeon 890M, 119 to 132 FPS on RTX 5070, while other programs loaded the computer. Not comparable with the table of 04.9 |
+| Sound of flares and of a missile on its way | played without an error in the flight of Daniel, no separate word on it |
+| Flown by a person, A | PASS: by Daniel on 2026-12-24 with the F-16, keyboard, RTX 5070, accepted ("danke passt"). From the log: the first victory by a person. Three missiles launched, three full hits (100, 60, 20, destroyed). One missile of the enemy hit (70 health left), before any flares were released. The enemy released none |
+| Flown by a person, B | **NOT RUN** |
+| Physical gamepad (D-pad left), Radeon 780M, Windows | **NOT RUN**, not available |
+
+### Open points
+
+- Encounter B has to be flown by a person.
+- In the only flight so far no flares were released before the hit, only after the victory. Whether the time was too short or the button not found in time is not known. If it is the time: `launch_warning` higher or `launch_speed` lower.
+- Flares of an enemy were not released in that flight either.
+- With two enemies left and no missiles, only the cannon remains, as before.
+- For 04.10: `docs/release/README-player.md` has to name flares and chaff as well.

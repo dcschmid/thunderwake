@@ -12,12 +12,13 @@ use crate::{
     camera::{CameraMode, Rig},
     combat::Health,
     config::Tuning,
+    decoy::Dispenser,
     effects::EffectAssets,
     encounter::{Encounter, Stage},
-    enemy::{Attack, Pilot},
+    enemy::{Attack, Pilot, Weapon},
     flight::{FEET, FlightState, KNOTS, Player, SPEED_OF_SOUND, Shown, wrap_angle},
     input::Actions,
-    missile::{Rack, Readiness},
+    missile::{Missile, Rack, Readiness},
     target::{Lock, Targeting},
     terrain::Terrain,
 };
@@ -73,6 +74,9 @@ pub struct AttackWarning;
 /// How many missiles are left, and whether one can leave now.
 #[derive(Component)]
 pub struct MissileStatus;
+/// How many bursts of flares and chaff are left.
+#[derive(Component)]
+pub struct FlareStatus;
 /// Health of the player as a number, with a word when it is low.
 #[derive(Component)]
 pub struct HealthStatus;
@@ -384,6 +388,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                         ))
                         .with_child(bar(HealthBar::Target));
                     plate.spawn((MissileStatus, text("", 15.0, true, FAINT)));
+                    plate.spawn((FlareStatus, text("", 15.0, true, FAINT)));
                 });
             bottom.spawn((
                 Node {
@@ -479,6 +484,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
              J F    cannon            B\n\
              K G    next target       RS press\n\
              L V    missile           D-PAD right\n\
+             M B    flares + chaff    D-PAD left\n\
              C      camera            Y\n\
              R      restart           X\n\
              ESC    pause             START\n\
@@ -818,30 +824,40 @@ pub fn mark_target(
 }
 
 /// The warning of an attack comes before the first shot and names the side, because most attacks come from
-/// outside the picture. Whoever fires counts more than somebody who aims, then the nearest.
+/// outside the picture. A missile in the air counts most, then who fires, then who aims, then the nearest.
 pub fn warn_of_attack(
-    aircraft: Single<&Shown, With<Player>>,
+    aircraft: Single<(Entity, &Shown), With<Player>>,
     enemies: Query<(&Pilot, &Transform)>,
+    missiles: Query<(&Missile, &Transform)>,
     line: Single<(&mut Text, &mut TextColor, &mut Visibility), With<AttackWarning>>,
 ) {
     let (mut text, mut color, mut visibility) = line.into_inner();
-    let threat = enemies
+    let (player, aircraft) = *aircraft;
+    let attacks = enemies.iter().filter_map(|(pilot, place)| {
+        let rank = match (pilot.attack(), pilot.weapon()) {
+            (Attack::Fire(_), Weapon::Cannon) => 1,
+            (Attack::Aim(_), Weapon::Missile) => 2,
+            (Attack::Aim(_), Weapon::Cannon) => 3,
+            _ => return None,
+        };
+        Some((rank, place.translation - aircraft.position))
+    });
+    let threat = missiles
         .iter()
-        .filter(|(pilot, _)| pilot.attack().threat())
-        .map(|(pilot, place)| {
-            let aims = matches!(pilot.attack(), Attack::Aim(_));
-            (aims, place.translation - aircraft.position)
-        })
+        .filter(|(missile, _)| missile.chases(player))
+        .map(|(missile, _)| (0, missile.position - aircraft.position))
+        .chain(attacks)
         .min_by(|a, b| a.0.cmp(&b.0).then(a.1.length().total_cmp(&b.1.length())));
-    let Some((aims, way)) = threat else {
+    let Some((rank, way)) = threat else {
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    let (word, tint) = if aims {
-        ("ENEMY AIMING", AMBER)
-    } else {
-        ("UNDER FIRE", RED)
-    };
+    let (word, tint) = [
+        ("MISSILE", RED),
+        ("UNDER FIRE", RED),
+        ("MISSILE LOCK", AMBER),
+        ("ENEMY AIMING", AMBER),
+    ][rank];
     let line = format!("{word}  {}", side(way, aircraft.heading));
     if text.0 != line {
         text.0 = line;
@@ -972,6 +988,28 @@ pub fn count_missiles(
         Readiness::Ready => ("READY", AMBER),
     };
     let line = format!("MISSILES {}  {word}", rack.left());
+    if text.0 != line {
+        text.0 = line;
+    }
+    color.set_if_neq(TextColor(tint));
+}
+
+/// The line under the missiles. It names the button as long as a missile is on its way to the player.
+pub fn count_flares(
+    player: Single<(Entity, &Dispenser), With<Player>>,
+    missiles: Query<&Missile>,
+    status: Single<(&mut Text, &mut TextColor), With<FlareStatus>>,
+) {
+    let (player, dispenser) = *player;
+    let (mut text, mut color) = status.into_inner();
+    let chased = missiles.iter().any(|missile| missile.chases(player));
+    let (word, tint) = match (dispenser.left(), dispenser.ready()) {
+        (0, _) => ("EMPTY", FAINT),
+        (_, false) => ("RELOADING", FAINT),
+        (_, true) if chased => ("M / B / D-PAD LEFT", AMBER),
+        (_, true) => ("READY", FAINT),
+    };
+    let line = format!("FLARES {}  {word}", dispenser.left());
     if text.0 != line {
         text.0 = line;
     }
@@ -1251,15 +1289,15 @@ mod tests {
     #[test]
     fn missiles_are_counted_and_ready_means_ready() {
         let mut fight = Fight::new();
-        assert_eq!(fight.missile_status(), "MISSILES 4  NO LOCK");
+        assert_eq!(fight.missile_status(), "MISSILES 8  NO LOCK");
         fight.tuning().combat.missile_damage = 1.0;
         fight.game.place(PLACE + Vec3::Z * 2900.0, 0.0, 190.0);
         fight.game.tap(KeyCode::KeyK);
         fight.game.fly(0.5);
-        assert_eq!(fight.missile_status(), "MISSILES 4  NO LOCK");
+        assert_eq!(fight.missile_status(), "MISSILES 8  NO LOCK");
         // Pressed in every second frame, one leaves exactly when it was announced.
         let mut announced = Vec::new();
-        for _ in 0..60 * 5 {
+        for _ in 0..60 * 12 / 2 {
             let before = fight.missile_status();
             fight.game.tap(KeyCode::KeyL);
             let after = fight.missile_status();
@@ -1272,12 +1310,52 @@ mod tests {
             }
             fight.game.frames(1);
         }
-        let expected = [4, 3, 2, 1].map(|left| format!("MISSILES {left}  READY"));
+        let expected = [8, 7, 6, 5, 4, 3, 2, 1].map(|left| format!("MISSILES {left}  READY"));
         assert_eq!(announced, expected);
         assert_eq!(fight.missile_status(), "MISSILES 0  EMPTY");
         fight.game.tap(KeyCode::KeyR);
         fight.game.frames(1);
-        assert_eq!(fight.missile_status(), "MISSILES 4  NO LOCK");
+        assert_eq!(fight.missile_status(), "MISSILES 8  NO LOCK");
+    }
+
+    #[test]
+    fn flares_are_counted_and_the_button_is_named_when_it_matters() {
+        let mut fight = Fight::new();
+        let status = |fight: &mut Fight| {
+            let world = fight.game.app.world_mut();
+            let mut line = world.query_filtered::<(&Text, &TextColor), With<FlareStatus>>();
+            let (text, color) = line.single(world).unwrap();
+            (text.0.clone(), color.0 == AMBER)
+        };
+        let calm = |line: &str| (line.to_string(), false);
+        assert_eq!(status(&mut fight), calm("FLARES 6  READY"));
+        for left in (0..6).rev() {
+            fight.game.tap(KeyCode::KeyM);
+            let word = if left == 0 { "EMPTY" } else { "RELOADING" };
+            assert_eq!(status(&mut fight), calm(&format!("FLARES {left}  {word}")));
+            fight.game.fly(2.1);
+            let word = if left == 0 { "EMPTY" } else { "READY" };
+            assert_eq!(status(&mut fight), calm(&format!("FLARES {left}  {word}")));
+        }
+        fight.chased_from(1500.0);
+        fight.game.frames(1);
+        assert_eq!(
+            status(&mut fight),
+            calm("FLARES 0  EMPTY"),
+            "no use to press"
+        );
+        fight.game.tap(KeyCode::KeyR);
+        fight.game.frames(1);
+        assert_eq!(status(&mut fight), calm("FLARES 6  READY"));
+
+        fight.chased_from(700.0);
+        fight.game.frames(1);
+        let named = ("FLARES 6  M / B / D-PAD LEFT".to_string(), true);
+        assert_eq!(status(&mut fight), named);
+        fight.game.tap(KeyCode::KeyM);
+        assert_eq!(status(&mut fight), calm("FLARES 5  RELOADING"));
+        fight.game.fly(2.1);
+        assert_eq!(status(&mut fight), calm("FLARES 5  READY"), "it was fooled");
     }
 
     #[test]

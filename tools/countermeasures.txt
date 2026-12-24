@@ -1,0 +1,53 @@
+# Flares and chaff of both sides in the running game (31 s).
+#   cargo run --release -- --size 1280x720 --script tools/countermeasures.txt --out screenshots/countermeasures
+# Commands are explained in tools/tour.txt. Attacks, launches, flares and hits print a line.
+
+0     help
+0     input 0 0 0 0
+0     enemy -1385 450 -100 180
+0.5   state start                      # flares 6
+
+# An enemy launches a missile at the player, who answers in time
+7     shot  01_missile_lock
+8.3   shot  02_missile                 # the line under the missiles names the button
+9     flares
+9.15  shot  03_flares
+9.4   shot  04_flares
+9.8   shot  05_fooled
+12    state saved                      # health 100, flares 5
+
+# A missile of the player from far behind: the enemy releases flares in time
+13    restart
+13.1  pose  -1385 450 -2100 180 240
+13.2  next_target
+14.4  launch
+15.9  shot  06_enemy_flares
+16.3  shot  07_enemy_flares
+16.8  shot  08_enemy_flares
+18    state enemy_saved                # nothing lost, or only little
+
+# The same from close by: it still hurts
+19    restart
+19.1  pose  -1385 450 -900 180 240
+19.2  next_target
+20.4  launch
+21.6  shot  09_close
+21.9  shot  10_close
+22.2  shot  11_close
+23    state enemy_hurt
+
+# A pause holds everything, a restart removes it
+24    flares
+24.4  pause
+24.6  shot  12_paused
+25.6  shot  13_still_paused            # the same picture
+25.7  restart
+26    state fresh                      # flares 6
+26.1  shot  14_fresh
+
+# From above
+27    camera
+28    flares
+28.3  shot  15_from_above
+29.5  state above
+30.5  quit

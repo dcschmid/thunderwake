@@ -34,6 +34,8 @@ pub struct Actions {
     pub next_target: bool,
     /// Launches one missile, see `missile::launch`.
     pub launch: bool,
+    /// Releases flares and chaff, see `decoy::release`.
+    pub flares: bool,
     pub pause: bool,
     pub restart: bool,
     pub confirm: bool,
@@ -118,6 +120,8 @@ pub fn read_input(
         next_target: keys.any_just_pressed([KeyCode::KeyK, KeyCode::KeyG]),
         // And the next key again: L next to K, V below F and G.
         launch: keys.any_just_pressed([KeyCode::KeyL, KeyCode::KeyV]),
+        // Below them: M under J and K, B beside V.
+        flares: keys.any_just_pressed([KeyCode::KeyM, KeyCode::KeyB]),
         pause: keys.just_pressed(KeyCode::Escape),
         restart: keys.just_pressed(KeyCode::KeyR),
         confirm: keys.just_pressed(KeyCode::Enter),
@@ -145,6 +149,7 @@ pub fn read_input(
         a.camera |= pad.just_pressed(GamepadButton::North);
         a.next_target |= pad.just_pressed(GamepadButton::RightThumb);
         a.launch |= pad.just_pressed(GamepadButton::DPadRight);
+        a.flares |= pad.just_pressed(GamepadButton::DPadLeft);
         a.pause |= pad.just_pressed(GamepadButton::Start);
         a.restart |= pad.just_pressed(GamepadButton::West);
         a.confirm |= pad.just_pressed(GamepadButton::South);
@@ -423,6 +428,10 @@ mod tests {
             launch: true,
             ..default()
         };
+        let flares = Actions {
+            flares: true,
+            ..default()
+        };
         let pause = Actions {
             pause: true,
             ..default()
@@ -440,6 +449,9 @@ mod tests {
             ("L", key(KeyCode::KeyL), launch),
             ("V", key(KeyCode::KeyV), launch),
             ("D-pad right", button(GamepadButton::DPadRight), launch),
+            ("M", key(KeyCode::KeyM), flares),
+            ("B", key(KeyCode::KeyB), flares),
+            ("D-pad left", button(GamepadButton::DPadLeft), flares),
             ("Y", button(GamepadButton::North), camera),
             (
                 "right stick",

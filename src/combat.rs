@@ -5,8 +5,8 @@
 //! happens once per aircraft, and `remove_destroyed` acts on it in the same tick. Effects, sounds and
 //! instruments only read `Hit`, they never change health.
 //!
-//! Order within a tick: `flight::fly`, `enemy::think`, `enemy::fly`, `cannon::fire`, `cannon::fly_shots`, `missile::fly`,
-//! `apply_damage`, `remove_destroyed`, `target::track`, `encounter::judge`. So a shot sees where everybody is now and
+//! Order within a tick: `flight::fly`, `enemy::think`, `enemy::fly`, `cannon::fire`, `cannon::fly_shots`,
+//! `missile::enemies_launch`, `decoy::enemies_release`, `missile::fly`, `decoy::drift`, `apply_damage`, `remove_destroyed`, `target::track`, `encounter::judge`. So a shot sees where everybody is now and
 //! counts in the tick in which it hits, and nobody aims at a target that is gone.
 
 use bevy::prelude::*;
@@ -16,6 +16,7 @@ use crate::{
     aircraft::Aircraft,
     cannon::{self, Cannon, Shot},
     config::{CombatTuning, Tuning},
+    decoy::{self, Decoy, Dispenser},
     encounter::{self, Encounter},
     enemy::{self, Squadron},
     flight::{self, Crashed, FlightState, Player},
@@ -58,11 +59,13 @@ impl Health {
 pub struct HitRadius(pub f32);
 
 /// What makes an aircraft part of the fight, as new.
-pub fn combatant(team: Team, t: &CombatTuning) -> (Team, Health, HitRadius, Cannon, Rack) {
-    let (health, missiles) = match team {
-        Team::Player => (t.player_health, t.missiles),
-        // Enemies attack with the cannon only. Missiles need a warning of their own first (04.7).
-        Team::Enemy => (t.enemy_health, 0),
+pub fn combatant(
+    team: Team,
+    t: &CombatTuning,
+) -> (Team, Health, HitRadius, Cannon, Rack, Dispenser) {
+    let (health, missiles, decoys) = match team {
+        Team::Player => (t.player_health, t.missiles, t.decoys),
+        Team::Enemy => (t.enemy_health, t.enemy_missiles, t.enemy_decoys),
     };
     (
         team,
@@ -70,6 +73,7 @@ pub fn combatant(team: Team, t: &CombatTuning) -> (Team, Health, HitRadius, Cann
         HitRadius(t.hit_radius),
         Cannon::default(),
         Rack::new(missiles),
+        Dispenser::new(decoys),
     )
 }
 
@@ -133,7 +137,10 @@ pub fn plugin(app: &mut App) {
             (
                 cannon::fire,
                 cannon::fly_shots,
+                missile::enemies_launch,
+                decoy::enemies_release,
                 missile::fly,
+                decoy::drift,
                 apply_damage,
                 remove_destroyed,
                 target::track,
@@ -146,7 +153,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             Update,
             // Pressed together, the missile still goes to the target that was locked.
-            (missile::launch, target::switch)
+            (missile::launch, target::switch, decoy::release)
                 .chain()
                 .after(crate::change_state)
                 .before(hud::mark_target)
@@ -221,7 +228,10 @@ fn remove_destroyed(
 }
 
 /// Removes everything that was fired, at the end of a flight and before a new one.
-fn clear_air(mut commands: Commands, fired: Query<Entity, Or<(With<Shot>, With<Missile>)>>) {
+fn clear_air(
+    mut commands: Commands,
+    fired: Query<Entity, Or<(With<Shot>, With<Missile>, With<Decoy>)>>,
+) {
     for entity in &fired {
         commands.entity(entity).despawn();
     }

@@ -45,11 +45,11 @@ impl Profile {
     /// as in `tools/enemy.txt` and `tools/enemies.txt`.
     fn enemies(self) -> Vec<(Vec3, f32)> {
         match self {
-            Self::A => vec![(Vec3::new(-1385.0, 450.0, 700.0), PI)],
+            Self::A => vec![(Vec3::new(-1385.0, 450.0, -100.0), PI)],
             Self::B => vec![
-                (Vec3::new(-1385.0, 450.0, 2200.0), PI),
-                (Vec3::new(-300.0, 500.0, 1900.0), 200_f32.to_radians()),
-                (Vec3::new(-2500.0, 550.0, 2000.0), 160_f32.to_radians()),
+                (Vec3::new(-1385.0, 450.0, -100.0), PI),
+                (Vec3::new(-300.0, 500.0, -100.0), 200_f32.to_radians()),
+                (Vec3::new(-2500.0, 550.0, 0.0), 160_f32.to_radians()),
             ],
         }
     }
@@ -153,6 +153,7 @@ mod tests {
         aircraft::Aircraft,
         cannon::Shot,
         combat::{DamageRequest, Team, TestTargets, tests::Fight},
+        decoy::{Decoy, Dispenser},
         flight::{self, FlightState},
         hud,
         missile::{Missile, Rack},
@@ -518,6 +519,23 @@ mod tests {
     }
 
     #[test]
+    fn after_the_victory_the_last_missile_lets_go() {
+        for (won, health) in [(false, 70.0), (true, 100.0)] {
+            let mut fight = start(Profile::A);
+            fight.game.fly(1.0);
+            fight.chased_from(800.0);
+            fight.game.fly(1.0);
+            if won {
+                fight.win();
+                assert_eq!(fight.stage(), Stage::Won);
+            }
+            fight.game.fly(3.0);
+            assert_eq!(fight.missiles_flying(), 0);
+            assert_eq!(fight.health(fight.player), Some(health));
+        }
+    }
+
+    #[test]
     fn a_restart_leaves_nothing_behind_from_any_stage() {
         let fresh = tests::fresh();
         type Before = fn(&mut Fight);
@@ -537,6 +555,8 @@ mod tests {
                     f.game.tap(KeyCode::KeyL);
                     let enemy = f.enemies()[0];
                     f.request(enemy, Team::Enemy, f.player, 30.0);
+                    f.chased_from(900.0);
+                    f.game.tap(KeyCode::KeyM);
                     f.game.frames(2);
                     f.game.release(&[KeyCode::KeyJ]);
                     assert!(!f.flying().is_empty() && f.sounds() > 0);
@@ -701,6 +721,7 @@ mod tests {
         lost: usize,
         pauses: usize,
         launches: usize,
+        flares: usize,
         hits: usize,
         loops: usize,
     }
@@ -722,6 +743,7 @@ mod tests {
         };
         let (mut clock, mut flight, mut hunting) = (0.0, 0.0, true);
         let (mut rack, mut stage, mut looping) = (full, Stage::Ready, false);
+        let mut flares = t.combat.decoys;
         while clock < seconds {
             if random.unit() < 0.01 {
                 fight.game.fps =
@@ -768,15 +790,18 @@ mod tests {
                 && fight.health(target).is_some()
             {
                 fight.game.hold(&[KeyJ]);
-                if now_and_then(&mut random, 1.0) {
-                    fight.game.hold(&[KeyL]);
-                } else {
-                    fight.game.release(&[KeyL]);
+                for key in [KeyL, KeyM] {
+                    if now_and_then(&mut random, 1.0) {
+                        fight.game.hold(&[key]);
+                    } else {
+                        fight.game.release(&[key]);
+                    }
                 }
                 fight.chase(target);
             } else {
                 for key in [
-                    KeyA, KeyD, KeyS, KeyW, KeyE, KeyQ, ShiftLeft, Space, KeyJ, KeyL, KeyC, KeyH,
+                    KeyA, KeyD, KeyS, KeyW, KeyE, KeyQ, ShiftLeft, Space, KeyJ, KeyL, KeyM, KeyC,
+                    KeyH,
                 ] {
                     if now_and_then(&mut random, 1.5) {
                         if random.unit() < 0.5 {
@@ -825,6 +850,7 @@ mod tests {
                 fight.game.app.insert_resource(Stages::default());
                 tally.flights += 1;
                 (flight, rack, stage) = (0.0, full, Stage::Ready);
+                flares = t.combat.decoys;
                 continue;
             }
             tally.pauses += (state == GameState::Paused && before.0 != state) as usize;
@@ -852,14 +878,22 @@ mod tests {
                 theirs.is_empty() || flight >= t.enemy.attack_grace - 0.2,
                 "at {flight} s"
             );
-            let flying = world.query::<&Missile>().iter(world).count();
-            assert!(flying <= full as usize);
-            let left = world
-                .query::<&Rack>()
-                .iter(world)
-                .map(|rack| rack.left())
-                .max();
-            let left = left.unwrap();
+            let mut missiles = world.query::<&Missile>();
+            let sides = missiles.iter(world).map(|missile| missile.team());
+            let (ours, theirs): (Vec<_>, Vec<_>) = sides.partition(|team| *team == Team::Player);
+            assert!(ours.len() <= full as usize);
+            // Their missile counts as an attack until it is over, so nobody launches a second one meanwhile.
+            let mut chasing = world.query::<&Missile>();
+            let chasing = chasing.iter(world).filter(|m| m.chases(fight.player));
+            assert!(chasing.count() <= t.enemy.attackers as usize);
+            assert!(theirs.len() <= enemies * t.combat.enemy_missiles as usize);
+            assert!(
+                theirs.is_empty() || flight >= t.enemy.attack_grace - 0.2,
+                "at {flight} s"
+            );
+            let bursts = world.query::<&Decoy>().iter(world).count();
+            assert!(bursts <= 1 + enemies, "{bursts} bursts");
+            let left = world.get::<Rack>(fight.player).unwrap().left();
             assert!(
                 left <= rack && rack - left <= 1,
                 "{rack} to {left} missiles"
@@ -867,6 +901,11 @@ mod tests {
             tally.launches += (rack - left) as usize;
             rack = left;
             assert!(fight.sounds() <= 4 * 12, "sounds pile up");
+            let bursts = fight.game.app.world().get::<Dispenser>(fight.player);
+            let bursts = bursts.unwrap().left();
+            assert!(bursts <= flares && flares - bursts <= 1);
+            tally.flares += (flares - bursts) as usize;
+            flares = bursts;
 
             // One result, which nothing changes.
             let next = fight.stage();
@@ -896,12 +935,15 @@ mod tests {
                 let mut earlier = hits[..i].iter().rev();
                 let last = earlier.find(|other| other.target == hit.target);
                 let health = last.map_or(100.0, |last| last.health_left);
-                // Exactly what a shot or a missile takes, or all that was left.
-                let costs = [t.combat.shot_damage, t.combat.missile_damage];
-                let mut after = costs.iter().map(|cost| (health - cost).max(0.0));
-                let left = hit.health_left;
+                // What a shot takes, or a missile, which takes less beside flares. Or all that was left.
+                let most = if hit.target == fight.player {
+                    t.enemy.launch_damage
+                } else {
+                    t.combat.missile_damage
+                };
+                let (left, cost) = (hit.health_left, health - hit.health_left);
                 assert!(
-                    health > 0.0 && after.any(|h| h == left),
+                    health > 0.0 && cost.fract() == 0.0 && (1.0..=most).contains(&cost),
                     "{health} to {left}"
                 );
             }
@@ -929,6 +971,7 @@ mod tests {
             assert!(sum(|t| t.flights) > all.len() && sum(|t| t.pauses) > 0);
             assert!(sum(|t| t.won) > 0 && sum(|t| t.lost) > 0);
             assert!(sum(|t| t.launches) > 0 && sum(|t| t.hits) > 0 && sum(|t| t.loops) > 0);
+            assert!(sum(|t| t.flares) > 0);
         });
     }
 
@@ -955,6 +998,9 @@ mod tests {
         launch: f32,
         /// Turns away from an attack that was seen.
         dodges: bool,
+        /// How often it thinks of the flares, and from how far away it launches.
+        flares: f32,
+        near: f32,
     }
 
     const PERSONS: [Person; 3] = [
@@ -964,6 +1010,8 @@ mod tests {
             sloppy: 0.12,
             launch: 1.0,
             dodges: false,
+            flares: 0.6,
+            near: 3000.0,
         },
         Person {
             name: "average",
@@ -971,6 +1019,8 @@ mod tests {
             sloppy: 0.06,
             launch: 0.5,
             dodges: true,
+            flares: 0.85,
+            near: 1500.0,
         },
         Person {
             name: "practised",
@@ -978,6 +1028,8 @@ mod tests {
             sloppy: 0.03,
             launch: 0.3,
             dodges: true,
+            flares: 1.0,
+            near: 900.0,
         },
     ];
 
@@ -992,6 +1044,10 @@ mod tests {
         hits_taken: usize,
         loops: usize,
         locks: usize,
+        /// Missiles of enemies, how many of them hit, and the bursts released by both sides.
+        chased: usize,
+        struck: usize,
+        bursts: (u32, usize),
     }
 
     /// One encounter from the start to its end, at most five minutes.
@@ -1009,6 +1065,7 @@ mod tests {
         let mut seen = std::collections::VecDeque::new();
         let mut outcome = Outcome::default();
         let (mut locked_for, mut looping, mut was_locked, mut dodge) = (0.0, false, false, None);
+        let (mut was_chased, mut answers, mut burning) = (false, false, false);
         while !fight.encounter().over() && outcome.seconds < 300.0 {
             outcome.seconds += 1.0 / FPS;
             let me = fight.game.flight();
@@ -1022,16 +1079,38 @@ mod tests {
                 let mut pilots = world.query::<&Pilot>();
                 pilots.iter(world).any(|pilot| pilot.attack().threat())
             };
+            let chased = {
+                let world = fight.game.app.world_mut();
+                let mut missiles = world.query::<&Missile>();
+                missiles.iter(world).any(|m| m.chases(fight.player))
+            };
+            let theirs = {
+                let world = fight.game.app.world_mut();
+                let mut decoys = world.query::<&Decoy>();
+                decoys.iter(world).any(|d| d.team == Team::Enemy)
+            };
+            outcome.bursts.1 += (theirs && !burning) as usize;
+            burning = theirs;
+            if chased && !was_chased {
+                outcome.chased += 1;
+                answers = random.unit() < person.flares;
+            }
+            was_chased = chased;
             outcome.locks += (targeting.locked().is_some() && !was_locked) as usize;
             was_locked = targeting.locked().is_some();
             outcome.loops += (me.looping() && !looping) as usize;
             looping = me.looping();
-            seen.push_back((target, was_locked, threat));
+            seen.push_back((target, was_locked, threat || chased, chased));
             if seen.len() <= (person.late * FPS) as usize {
                 fight.game.frames(1);
                 continue;
             }
-            let (target, locked, threat) = seen.pop_front().unwrap();
+            let (target, locked, threat, chased) = seen.pop_front().unwrap();
+            if chased && answers {
+                fight.game.hold(&[KeyM]);
+            } else {
+                fight.game.release(&[KeyM]);
+            }
             let Some(target) = target else {
                 fight.game.release(&[KeyJ, KeyL]);
                 fight.game.tap(KeyK);
@@ -1066,7 +1145,12 @@ mod tests {
                     KeyJ,
                     off.abs().max(up.abs()) < 0.15 && way.length() < 1300.0,
                 ),
-                (KeyL, locked_for > person.launch && locked_for % 2.0 < 1.0),
+                (
+                    KeyL,
+                    locked_for > person.launch
+                        && locked_for % 2.0 < 1.0
+                        && way.length() < person.near,
+                ),
             ] {
                 if wanted {
                     fight.game.hold(&[key]);
@@ -1078,6 +1162,8 @@ mod tests {
         }
         let rack = fight.game.app.world().get::<Rack>(fight.player).unwrap();
         outcome.launched = Tuning::default().combat.missiles - rack.left();
+        let dispenser = fight.game.app.world().get::<Dispenser>(fight.player);
+        outcome.bursts.0 = Tuning::default().combat.decoys - dispenser.unwrap().left();
         outcome.won = fight.stage() == Stage::Won;
         outcome.lost = fight.stage() == Stage::Lost;
         outcome.health = fight.health(fight.player).unwrap();
@@ -1088,6 +1174,16 @@ mod tests {
             .iter()
             .filter(|hit| hit.team == Team::Player);
         outcome.hits_taken = taken.count();
+        let mut health = 100.0;
+        for hit in fight
+            .log()
+            .hits
+            .iter()
+            .filter(|hit| hit.team == Team::Player)
+        {
+            outcome.struck += (health - hit.health_left > 20.0) as usize;
+            health = hit.health_left;
+        }
         outcome
     }
 
@@ -1111,7 +1207,7 @@ mod tests {
                             let mut times: Vec<_> = all.iter().map(|o| o.seconds).collect();
                             times.sort_by(f32::total_cmp);
                             format!(
-                                "{profile:?} {:9} {}: won {} lost {} of {RUNS}, {:.0} / {:.0} / {:.0} s, health {:.0}, shot down {:.1}, missiles {:.1}, hits taken {:.1}, locks {:.1}, loops {:.1}",
+                                "{profile:?} {:9} {}: won {} lost {} of {RUNS}, {:.0} / {:.0} / {:.0} s, health {:.0}, shot down {:.1}, missiles {:.1}, hits taken {:.1}, chased {:.1}, struck {:.1}, flares {:.1} against {:.1}, locks {:.1}, loops {:.1}",
                                 person.name,
                                 aircraft.id(),
                                 count(|o| o.won),
@@ -1123,6 +1219,10 @@ mod tests {
                                 mean(|o| o.shot_down as f32),
                                 mean(|o| o.launched as f32),
                                 mean(|o| o.hits_taken as f32),
+                                mean(|o| o.chased as f32),
+                                mean(|o| o.struck as f32),
+                                mean(|o| o.bursts.0 as f32),
+                                mean(|o| o.bursts.1 as f32),
                                 mean(|o| o.locks as f32),
                                 mean(|o| o.loops as f32),
                             )

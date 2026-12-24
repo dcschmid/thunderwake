@@ -18,6 +18,7 @@ use crate::{
     cannon::Shot,
     combat::{Hit, Team},
     config::Tuning,
+    decoy::Decoy,
     enemy::{AimLight, Pilot},
     environment::{PuffMaterial, PuffSettings, puff_mesh},
     flight::{Crashed, FlightState, Player, SPEED_OF_SOUND, Shown},
@@ -68,6 +69,8 @@ pub struct EffectAssets {
     hostile_material: Handle<StandardMaterial>,
     missile: Handle<Mesh>,
     missile_material: Handle<StandardMaterial>,
+    flare_material: Handle<StandardMaterial>,
+    chaff_material: Handle<StandardMaterial>,
     wings: Handle<PuffMaterial>,
     cone: Handle<PuffMaterial>,
     /// 1 right after passing Mach 1, fades out.
@@ -179,6 +182,16 @@ pub fn setup(
         missile_material: materials.add(StandardMaterial {
             base_color: Color::linear_rgb(0.75, 0.77, 0.80),
             perceptual_roughness: 0.6,
+            ..default()
+        }),
+        flare_material: materials.add(StandardMaterial {
+            base_color: Color::linear_rgb(14.0, 8.5, 3.6),
+            unlit: true,
+            ..default()
+        }),
+        chaff_material: materials.add(StandardMaterial {
+            base_color: Color::linear_rgb(1.5, 1.6, 1.75),
+            unlit: true,
             ..default()
         }),
         wings: puffs.add(vapour(0.0)),
@@ -464,6 +477,7 @@ enum TrailKind {
     WingTip,
     Engine,
     Missile,
+    Flare,
 }
 
 struct TrailPoint {
@@ -584,6 +598,9 @@ pub fn update_trails(
                 (0.45, 2.6),
                 700.0,
             ),
+            (TrailKind::Flare, anchor) => {
+                (anchor.map(|a| a.translation()), 0.6, 1.5, (0.3, 2.2), 260.0)
+            }
             (_, None) => continue,
             (TrailKind::WingTip, Some(anchor)) => {
                 let load = ((state.load() - 0.45) / 0.4).clamp(0.0, 1.0);
@@ -648,7 +665,7 @@ pub fn update_trails(
             let side = along.cross(to_eye).normalize_or_zero();
             // The way of a missile must stay readable up to its target.
             let (least, color) = match trail.kind {
-                TrailKind::Missile => (
+                TrailKind::Missile | TrailKind::Flare => (
                     to_eye.length() * 0.003,
                     EMBERS.lerp(VAPOUR, (p.age * 5.0).min(1.0)),
                 ),
@@ -817,7 +834,7 @@ pub fn draw_aim_lights(
         let Ok((pilot, place)) = enemies.get(jet.parent()) else {
             continue;
         };
-        let share = pilot.attack().warning(&tuning.enemy);
+        let share = pilot.warning(&tuning.enemy);
         visibility.set_if_neq(if share > 0.0 {
             Visibility::Inherited
         } else {
@@ -865,6 +882,10 @@ pub fn draw_missiles(
     let late = time.timestep().as_secs_f32() * (1.0 - time.overstep_fraction());
     for (entity, missile, mut transform, drawn) in &mut missiles {
         if !drawn {
+            let flame = match missile.team() {
+                Team::Player => &effects.tracer_material,
+                Team::Enemy => &effects.hostile_material,
+            };
             commands
                 .entity(entity)
                 .insert((
@@ -874,7 +895,7 @@ pub fn draw_missiles(
                 ))
                 .with_child((
                     Mesh3d(effects.tracer.clone()),
-                    MeshMaterial3d(effects.tracer_material.clone()),
+                    MeshMaterial3d(flame.clone()),
                     Transform::from_xyz(0.0, 0.0, MISSILE_LENGTH / 2.0 + 1.2)
                         .with_scale(Vec3::new(0.7, 0.7, 3.6)),
                     NotShadowCaster,
@@ -887,6 +908,70 @@ pub fn draw_missiles(
         *transform = Transform::from_translation(position)
             .looking_to(missile.direction, Vec3::Y)
             .with_scale(Vec3::splat(size));
+    }
+}
+
+/// How many flares and how many strips of chaff a burst shows.
+const FLARES: usize = 6;
+const CHAFF: usize = 14;
+
+/// A fan of flares with smoke behind them, and strips of chaff that glitter between them. Only for the eye:
+/// what a missile flies to is the `Decoy` itself.
+pub fn draw_decoys(
+    mut commands: Commands,
+    effects: Res<EffectAssets>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    camera: Single<&Transform, With<Rig>>,
+    decoys: Query<&Decoy, Added<Decoy>>,
+) {
+    for decoy in &decoys {
+        let mut random = Random::new(decoy.position.x.to_bits() as u64);
+        let ahead = decoy.velocity.with_y(0.0).normalize_or(Vec3::NEG_Z);
+        let right = Vec3::new(-ahead.z, 0.0, ahead.x);
+        // Far away they are drawn larger, like the missiles.
+        let size = (decoy.position.distance(camera.translation) / 160.0).max(1.0);
+        for i in 0..FLARES {
+            // To both sides, the first ones furthest out.
+            let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+            let out =
+                right * side * (46.0 - 14.0 * (i / 2) as f32) + Vec3::Y * random.range(4.0..16.0);
+            let flare = commands.spawn((
+                Blast {
+                    age: 0.0,
+                    life: random.range(1.3..1.7),
+                    // At first nearly as fast as the aircraft, or they would be gone at once.
+                    velocity: decoy.velocity * random.range(1.45..1.65) + out,
+                    gravity: 30.0,
+                    scale: (1.5 * size, 0.7 * size),
+                    puff: None,
+                },
+                Mesh3d(effects.tracer.clone()),
+                MeshMaterial3d(effects.flare_material.clone()),
+                Transform::from_translation(decoy.position).with_scale(Vec3::splat(size)),
+                Visibility::default(),
+                NotShadowCaster,
+            ));
+            let flare = flare.id();
+            commands.spawn(trail(flare, TrailKind::Flare, &effects, &mut meshes));
+        }
+        for _ in 0..CHAFF {
+            let mut any = || random.range(-1.0..1.0);
+            let out = Vec3::new(any(), any(), any()) * 17.0;
+            commands.spawn((
+                Blast {
+                    age: 0.0,
+                    life: random.range(0.9..1.5),
+                    velocity: decoy.velocity * 1.4 + out,
+                    gravity: 6.0,
+                    scale: (0.28 * size, 0.16 * size),
+                    puff: None,
+                },
+                Mesh3d(effects.debris.clone()),
+                MeshMaterial3d(effects.chaff_material.clone()),
+                Transform::from_translation(decoy.position),
+                NotShadowCaster,
+            ));
+        }
     }
 }
 
@@ -1146,7 +1231,7 @@ pub fn reset(
     }
     for (entity, mut trail) in &mut trails {
         match trail.kind {
-            TrailKind::Missile => commands.entity(entity).despawn(),
+            TrailKind::Missile | TrailKind::Flare => commands.entity(entity).despawn(),
             _ => trail.points.clear(),
         }
     }
@@ -1272,6 +1357,32 @@ mod tests {
         assert_eq!(fight.trauma(), 1.0);
         fight.game.tap(KeyCode::KeyR);
         assert_eq!((fight.count::<Blast>(), fight.count::<Flash>()), (0, 0));
+    }
+
+    #[test]
+    fn flares_and_chaff_are_drawn_once_and_are_gone_soon() {
+        for fps in [240.0, 60.0, 8.0] {
+            let mut fight = Fight::new();
+            fight.game.fps = fps;
+            fight.game.fly(1.0);
+            let (entities, trails) = (fight.game.entities(), fight.count::<Trail>());
+            fight.game.tap(KeyCode::KeyM);
+            fight.game.frames(1);
+            assert_eq!(fight.count::<Blast>(), FLARES + CHAFF, "{fps} FPS");
+            assert_eq!(fight.count::<Trail>(), trails + FLARES, "{fps} FPS");
+            fight.game.fly(0.5);
+            assert_eq!(fight.count::<Trail>(), trails + FLARES, "{fps} FPS");
+            fight.game.fly(4.0);
+            assert_eq!(fight.count::<Blast>(), 0, "{fps} FPS");
+            assert_eq!(fight.game.entities(), entities, "{fps} FPS");
+
+            // Nothing of it is left over in the next flight.
+            fight.game.tap(KeyCode::KeyM);
+            fight.game.fly(0.5);
+            fight.game.tap(KeyCode::KeyR);
+            assert_eq!(fight.count::<Blast>(), 0, "{fps} FPS");
+            assert_eq!(fight.count::<Trail>(), trails, "{fps} FPS");
+        }
     }
 
     #[test]

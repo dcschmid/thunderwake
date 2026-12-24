@@ -1,26 +1,36 @@
-# One enemy attacks an aircraft that flies straight on and ignores the warning, with pictures:
+# One enemy attacks an aircraft that flies straight on and ignores every warning, with pictures (47 s):
 #   cargo run --release -- --size 1280x720 --script tools/enemy_attack.txt --out screenshots/attack
 
 0     input 0 0 0 0
-0     enemy -1385 450 700 180
+0     enemy -1385 450 -100 180
 0.2   state start
-# From the front, in its first approach: the warning, then the shots.
+# From the front, in its first approach: the warning, then the missile.
 6.9   shot  front_aiming
-7.8   shot  front_firing
-7.81  state front
+9.3   shot  front_missile
+11.5  state hit_by_missile      # health 70
 
-# From behind. A pause in the middle of the shots holds everything.
-20.7  shot  behind_aiming
-21.5  shot  behind_firing
-21.51 state before_pause
-21.51 pause
-22.9  shot  paused
-22.91 state paused
-22.92 pause
-25.5  state hit
+# From behind. A pause holds the missile in the air.
+18.5  shot  behind_aiming
+21    shot  behind_missile
+21.01 state before_pause
+21.01 pause
+22.4  shot  paused
+22.41 state paused
+22.42 pause
+26    state hit_by_second       # health 40
+
+# It has only two missiles, so now the cannon. A pause in the middle of the shots holds everything.
+41.5  shot  cannon_aiming
+42.35 shot  cannon_firing
+42.36 state before_second_pause
+42.36 pause
+43.7  shot  second_pause
+43.71 state second_pause
+43.72 pause
+45.7  state hit_by_cannon
 
 # A restart: healthy, no shots, and no attack at once.
-26.0  restart
-26.5  state restarted
-26.6  shot  restarted
-27.0  quit
+46    restart
+46.5  state restarted
+46.6  shot  restarted
+47    quit

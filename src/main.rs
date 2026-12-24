@@ -6,6 +6,7 @@ mod cannon;
 mod capture;
 mod combat;
 mod config;
+mod decoy;
 mod effects;
 mod encounter;
 mod enemy;
@@ -127,6 +128,7 @@ fn main() {
             aircraft::animate,
             effects::animate,
             effects::draw_missiles,
+            effects::draw_decoys,
             effects::update_trails,
             effects::update_streaks,
             effects::draw_shots,
@@ -138,6 +140,7 @@ fn main() {
                 hud::update,
                 hud::mark_target,
                 hud::count_missiles,
+                hud::count_flares,
                 hud::warn_of_attack,
                 hud::show_health,
                 hud::show_encounter,
@@ -189,7 +192,7 @@ fn change_state(world: &mut World) {
 /// Pause, resume, restart and quit.
 fn game_flow(
     mut commands: Commands,
-    actions: Res<Actions>,
+    mut actions: ResMut<Actions>,
     state: Res<State<GameState>>,
     mut next: ResMut<NextState<GameState>>,
     mut tuning: ResMut<Tuning>,
@@ -235,6 +238,8 @@ fn game_flow(
         tuning.reload();
         **aircraft = FlightState::start(&tuning.flight);
         carried.restart();
+        // Pressed together with the restart, they would leave in the new flight.
+        actions.flares = false;
         commands.run_system_cached(camera::reset);
         commands.run_system_cached(effects::reset);
         commands.run_system_cached(combat::reset);

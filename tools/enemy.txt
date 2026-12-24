@@ -2,8 +2,9 @@
 #   cargo run --release -- --script tools/enemy.txt
 # It comes from the front, attacks, passes, swings from side to side ahead of you and comes back.
 # ENEMY AIMING means that it fires in about a second, and says from where: turn hard and it misses.
+# MISSILE LOCK means that a missile follows. When MISSILE is shown, release flares and chaff: M, B or D-pad left.
 # Next target: K, G or a press of the right stick. Fire: J, F or B. Missile at a locked target: L, V or D-pad right.
 # R brings it back. Every change of what it does prints a line in the terminal. There is no `input` line, so
 # keyboard and gamepad stay in charge.
 
-0     enemy -1385 450 700 180
+0     enemy -1385 450 -100 180

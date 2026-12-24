@@ -85,12 +85,14 @@ impl Session {
                     camera::follow,
                     effects::explode,
                     effects::draw_missiles,
+                    effects::draw_decoys,
                     effects::update_trails,
                     effects::flash,
                     effects::update_explosions,
                     hud::update,
                     hud::mark_target,
                     hud::count_missiles,
+                    hud::count_flares,
                     hud::warn_of_attack,
                     hud::show_health,
                     hud::show_encounter,
@@ -803,7 +805,8 @@ fn locking_and_launching_change_neither_the_flight_nor_the_picture() {
     let world = locking.app.world_mut();
     let rack = world.query_filtered::<&Rack, With<Player>>();
     let left = { rack }.single(world).unwrap().left();
-    assert!(left < 4, "there was a launch");
+    let full = Tuning::default().combat.missiles;
+    assert!(left < full, "there was a launch");
 }
 
 #[test]

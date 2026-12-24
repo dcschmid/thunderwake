@@ -1778,6 +1778,7 @@ mod tests {
         camera: false,
         next_target: false,
         launch: false,
+        flares: false,
         pause: true,
         restart: false,
         confirm: false,

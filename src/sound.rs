@@ -11,6 +11,7 @@ use crate::{
     cannon::Shot,
     combat::{Hit, Team},
     config::Tuning,
+    decoy::Decoy,
     enemy::{Attack, Pilot},
     flight::{Crashed, Player, Shown},
     missile::{Impact, Missile},
@@ -24,6 +25,10 @@ pub enum Cue {
     Cannon,
     EnemyCannon,
     Launch,
+    /// Somebody releases flares and chaff.
+    Flares,
+    /// A missile is on its way to the player. Heard again and again until that is over.
+    Incoming,
     Locked,
     LockLost,
     /// Somebody else was hit.
@@ -38,10 +43,12 @@ pub enum Cue {
     Explosion,
 }
 
-const CUES: [Cue; 10] = [
+const CUES: [Cue; 12] = [
     Cue::Cannon,
     Cue::EnemyCannon,
     Cue::Launch,
+    Cue::Flares,
+    Cue::Incoming,
     Cue::Locked,
     Cue::LockLost,
     Cue::Hit,
@@ -64,6 +71,8 @@ impl Cue {
             Cue::Cannon => ("cannon", 0.20, 0.42),
             Cue::EnemyCannon => ("enemy_cannon", 0.26, 0.90),
             Cue::Launch => ("launch", 1.30, 0.55),
+            Cue::Flares => ("flares", 0.80, 0.55),
+            Cue::Incoming => ("incoming", 0.44, 0.34),
             Cue::Locked => ("locked", 0.22, 0.34),
             Cue::LockLost => ("lock_lost", 0.22, 0.28),
             Cue::Hit => ("hit", 0.14, 0.55),
@@ -99,7 +108,9 @@ pub fn play(
     player: Single<(Entity, &Shown), With<Player>>,
     news: (
         Query<&Shot, Added<Shot>>,
-        Query<(), Added<Missile>>,
+        Query<&Missile>,
+        Query<&Missile, Added<Missile>>,
+        Query<&Decoy, Added<Decoy>>,
         Query<(Entity, &Pilot)>,
     ),
     targeting: Res<Targeting>,
@@ -118,7 +129,7 @@ pub fn play(
     };
     let (player, aircraft) = *player;
     let from = |place: Vec3| HALF / (HALF + place.distance(aircraft.position));
-    let (shots, missiles, pilots) = news;
+    let (shots, missiles, launched, decoys, pilots) = news;
 
     for shot in &shots {
         match shot.team {
@@ -126,8 +137,23 @@ pub fn play(
             Team::Enemy => hear(Cue::EnemyCannon, from(shot.position).max(0.5)),
         }
     }
-    if !missiles.is_empty() {
-        hear(Cue::Launch, 1.0);
+    for missile in &launched {
+        match missile.team() {
+            Team::Player => hear(Cue::Launch, 1.0),
+            Team::Enemy => hear(Cue::Launch, from(missile.position).max(0.5)),
+        }
+    }
+    for decoy in &decoys {
+        match decoy.team {
+            Team::Player => hear(Cue::Flares, 1.0),
+            Team::Enemy => hear(Cue::Flares, from(decoy.position)),
+        }
+    }
+    // One after the other, never two at once.
+    if missiles.iter().any(|missile| missile.chases(player))
+        && !voices.iter().any(|voice| voice.cue == Cue::Incoming)
+    {
+        hear(Cue::Incoming, 1.0);
     }
     for hit in hits.read() {
         match (hit.target == player, hit.destroyed()) {
@@ -416,6 +442,38 @@ mod tests {
         assert_eq!(warnings, aims);
         let first = |cue| heard.iter().position(|heard| *heard == cue).unwrap();
         assert!(first(Cue::Warning) < first(Cue::EnemyCannon));
+    }
+
+    #[test]
+    fn a_missile_on_its_way_is_heard_until_it_is_fooled() {
+        for fps in [240.0, 60.0, 20.0] {
+            let mut fight = listen();
+            fight.game.fps = fps;
+            fight.chased_from(1500.0);
+            let mut heard = Vec::new();
+            for _ in 0..(3.0 * fps) as usize {
+                fight.game.frames(1);
+                heard.extend(fight.heard());
+                let world = fight.game.app.world_mut();
+                let mut voices = world.query::<&Voice>();
+                let voices = voices.iter(world);
+                let beeps = voices.filter(|voice| voice.cue == Cue::Incoming).count();
+                assert!(beeps <= 1, "one after the other");
+            }
+            // Nothing else, and never silent for long.
+            assert_eq!(heard.remove(0), Cue::Launch, "{fps}");
+            assert!(heard.iter().all(|cue| *cue == Cue::Incoming), "{heard:?}");
+            assert!((3..=5).contains(&heard.len()), "{fps}: {}", heard.len());
+
+            fight.game.tap(KeyCode::KeyM);
+            fight.game.fly(4.0);
+            let heard = fight.heard();
+            assert_eq!(heard.iter().filter(|cue| **cue == Cue::Flares).count(), 1);
+            assert_eq!(heard.last(), Some(&Cue::Impact), "{fps}: {heard:?}");
+            assert_eq!(fight.voices(), 0);
+            fight.game.fly(2.0);
+            assert!(fight.heard().is_empty());
+        }
     }
 
     #[test]

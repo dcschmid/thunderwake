@@ -17,9 +17,10 @@ use crate::{
     cannon::Shot,
     combat::{self, DamageRequest, Health, Hit, HitRadius, Team, TestTargets},
     config::Tuning,
+    decoy::{Decoy, Dispenser},
     effects,
     encounter::{Encounter, Profile, Stage},
-    enemy::{Attack, Phase, Pilot, Squadron},
+    enemy::{Attack, Phase, Pilot, Squadron, Weapon},
     flight::{FlightState, Player},
     input::{self, Actions, Controls},
     missile::{Impact, Missile, Rack},
@@ -189,10 +190,12 @@ fn print_enemies(
 ) {
     for (entity, pilot, flight) in &enemies {
         let phase = pilot.phase();
-        let attack = match pilot.attack() {
-            Attack::Rest(_) | Attack::Watch(_) => "",
-            Attack::Aim(_) => ", aims",
-            Attack::Fire(_) => ", fires",
+        let attack = match (pilot.attack(), pilot.weapon()) {
+            (Attack::Rest(_) | Attack::Watch(_), _) => "",
+            (Attack::Aim(_), Weapon::Cannon) => ", aims",
+            (Attack::Aim(_), Weapon::Missile) => ", aims a missile",
+            (Attack::Fire(_), Weapon::Cannon) => ", fires",
+            (Attack::Fire(_), Weapon::Missile) => ", launches",
         };
         if last.insert(entity, (phase, attack)) != Some((phase, attack)) {
             println!(
@@ -213,13 +216,24 @@ fn print_enemies(
 }
 
 fn print_missiles(
-    launched: Query<(), Added<Missile>>,
+    launched: Query<&Missile, Added<Missile>>,
+    released: Query<&Decoy, Added<Decoy>>,
     mut gone: RemovedComponents<Missile>,
     mut impacts: MessageReader<Impact>,
-    rack: Single<&Rack, With<Player>>,
+    player: Single<(&Rack, &Dispenser), With<Player>>,
 ) {
-    for _ in &launched {
-        println!("         missile launched, {} left", rack.left());
+    let (rack, dispenser) = *player;
+    for missile in &launched {
+        match missile.team() {
+            Team::Player => println!("         missile launched, {} left", rack.left()),
+            Team::Enemy => println!("         enemy missile launched"),
+        }
+    }
+    for decoy in &released {
+        match decoy.team {
+            Team::Player => println!("         flares released, {} left", dispenser.left()),
+            Team::Enemy => println!("         enemy flares released"),
+        }
     }
     for impact in impacts.read() {
         println!("         missile impact at {:.0}", impact.position);
@@ -291,7 +305,7 @@ fn run_script(
         Query<()>,
         Query<(), With<Shot>>,
         Query<(), With<Missile>>,
-        Single<&Rack, With<Player>>,
+        Single<(&Rack, &Dispenser), With<Player>>,
     ),
     combatants: Query<(Entity, &Team, &Health, &HitRadius)>,
     mut targets: (
@@ -381,6 +395,7 @@ fn run_script(
             "camera" => actions.camera = true,
             "next_target" => actions.next_target = true,
             "launch" => actions.launch = true,
+            "flares" => actions.flares = true,
             "pause" => actions.pause = true,
             "restart" => actions.restart = true,
             "confirm" => actions.confirm = true,
@@ -397,7 +412,7 @@ fn run_script(
             }
             // state LABEL: print where the aircraft is
             "state" => println!(
-                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {} missiles {} + {} {}{}{}",
+                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {} missiles {} + {} flares {} {}{}{}",
                 kind.id(),
                 words.get(1).map_or("", String::as_str),
                 aircraft.position,
@@ -410,8 +425,9 @@ fn run_script(
                 state.get(),
                 counts.0.iter().count(),
                 counts.1.iter().count(),
-                counts.3.left(),
+                counts.3.0.left(),
                 counts.2.iter().count(),
+                counts.3.1.left(),
                 lock_line(&targets.1, &targets.2),
                 combatants
                     .iter()

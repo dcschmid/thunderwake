@@ -3,7 +3,8 @@
 //!
 //! `think` looks at the last tick and writes the `Stick` of every enemy, `fly` then moves them all. Both
 //! run in every tick between `flight::fly` and the weapons. A pilot only ever moves its stick, and the
-//! trigger is a part of it: shots, hits and damage are those of `cannon`, the same as for the player.
+//! trigger is a part of it: shots, hits and damage are those of `cannon`, the same as for the player. Its
+//! missiles leave in `missile::enemies_launch`.
 //!
 //! An attack is always the same short sequence, see `Attack`: it is announced first, and when it is over
 //! there is a pause for everybody.
@@ -17,6 +18,7 @@ use crate::{
     flight::{self, FlightState, Player, Shown, max_turn_rate, wrap_angle},
     input::Controls,
     landmarks::Obstacle,
+    missile::{Missile, Rack},
     terrain::Terrain,
 };
 
@@ -46,7 +48,8 @@ pub enum Phase {
     Recover,
 }
 
-/// How far an attack has come. Only in `Phase::Engage` it gets further than `Watch`.
+/// How far an attack has come. With the cannon it gets further than `Watch` only in `Phase::Engage`, with a
+/// missile in `Phase::Approach` as well.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Attack {
     /// None for this many seconds.
@@ -57,6 +60,13 @@ pub enum Attack {
     Aim(f32),
     /// Holds the trigger.
     Fire(f32),
+}
+
+/// What an attack is made with. Chosen when it begins, so the warning can name it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Weapon {
+    Cannon,
+    Missile,
 }
 
 /// Decides where an enemy flies and when it fires.
@@ -73,6 +83,9 @@ pub struct Pilot {
     closest: f32,
     stuck: f32,
     attack: Attack,
+    weapon: Weapon,
+    /// Whether it has missiles left. `think` looks after that.
+    armed: bool,
     /// Seconds since the start. Its hand is never quite steady, and this moves it.
     clock: f32,
 }
@@ -108,6 +121,8 @@ const BEHIND: f32 = 200.0;
 const TURNING: f32 = 4.0;
 /// The first shot waits until its nose is this close to the aim, in degrees.
 const ALIGNED: f32 = 4.0;
+/// The same for a missile, which finds the rest of the way itself.
+const POINTING: f32 = 20.0;
 /// How hard it turns towards its aim, share of the stick per radian.
 const AIMING: f32 = 6.0;
 
@@ -120,15 +135,6 @@ impl Attack {
     /// The player has to know about it.
     pub fn threat(self) -> bool {
         matches!(self, Self::Aim(_) | Self::Fire(_))
-    }
-
-    /// How far the warning is, from 0 (none) to 1, when the first shot may leave.
-    pub fn warning(self, t: &EnemyTuning) -> f32 {
-        match self {
-            Self::Rest(_) | Self::Watch(_) => 0.0,
-            Self::Aim(time) => (time / t.warning_time).clamp(0.01, 1.0),
-            Self::Fire(_) => 1.0,
-        }
     }
 
     /// Nothing new for at least this long. What goes on already is not touched.
@@ -151,6 +157,8 @@ impl Pilot {
             closest: f32::MAX,
             stuck: 0.0,
             attack: Attack::Rest(t.attack_grace),
+            weapon: Weapon::Cannon,
+            armed: false,
             clock: 0.0,
         }
     }
@@ -165,6 +173,45 @@ impl Pilot {
 
     pub fn attack(&self) -> Attack {
         self.attack
+    }
+
+    /// What it attacks with, as long as it does.
+    pub fn weapon(&self) -> Weapon {
+        self.weapon
+    }
+
+    /// True in the one tick in which its missile leaves.
+    pub fn launches(&self) -> bool {
+        self.weapon == Weapon::Missile && matches!(self.attack, Attack::Fire(_))
+    }
+
+    /// Seconds between the first warning and the first shot, at least.
+    fn warning_time(&self, t: &EnemyTuning) -> f32 {
+        match self.weapon {
+            Weapon::Cannon => t.warning_time,
+            Weapon::Missile => t.launch_warning,
+        }
+    }
+
+    /// How far the warning is, from 0 (none) to 1, when the first shot may leave.
+    pub fn warning(&self, t: &EnemyTuning) -> f32 {
+        match self.attack {
+            Attack::Rest(_) | Attack::Watch(_) => 0.0,
+            Attack::Aim(time) => (time / self.warning_time(t)).clamp(0.01, 1.0),
+            Attack::Fire(_) => 1.0,
+        }
+    }
+
+    /// What it would attack with now. A missile only if the player will still have enough time when it leaves.
+    fn choice(&self, me: &FlightState, player: Contact, t: &EnemyTuning) -> Weapon {
+        let way = player.position - me.position;
+        let closing = way.normalize_or_zero().dot(me.velocity() - player.velocity);
+        let left = way.length() - closing.max(0.0) * (t.launch_warning + 0.2);
+        if self.armed && arrival(way, left, player, t) > t.launch_time {
+            Weapon::Missile
+        } else {
+            Weapon::Cannon
+        }
     }
 
     /// Everyone has a rhythm of its own, so that several do not move and fire as one.
@@ -242,7 +289,7 @@ impl Pilot {
             climb: (angle / steepest.to_radians()).clamp(-1.0, 1.0),
             throttle: ((lever.clamp(0.0, 1.0) - me.throttle) * 8.0).clamp(-1.0, 1.0),
             afterburner: speed > f.max_speed,
-            fire: matches!(self.attack, Attack::Fire(_)),
+            fire: self.weapon == Weapon::Cannon && matches!(self.attack, Attack::Fire(_)),
             ..default()
         }
     }
@@ -340,9 +387,15 @@ impl Pilot {
     ) {
         let (t, shot_speed) = (&tuning.enemy, tuning.combat.shot_speed);
         let chance = player.is_some_and(|player| self.chance(me, player, ground, tuning));
+        let (near_enough, burst) = match self.weapon {
+            Weapon::Cannon => (ALIGNED, t.burst_time),
+            // One tick, in which it leaves.
+            Weapon::Missile => (POINTING, 0.0),
+        };
         let aligned = player.is_some_and(|player| {
-            me.forward().angle_between(lead(me, player, shot_speed)) < ALIGNED.to_radians()
+            me.forward().angle_between(lead(me, player, shot_speed)) < near_enough.to_radians()
         });
+        let warning = self.warning_time(t);
         let rest = Attack::Rest(t.attack_pause * self.rhythm());
         self.attack = match self.attack {
             Attack::Rest(left) if left > dt => Attack::Rest(left - dt),
@@ -350,11 +403,11 @@ impl Pilot {
             Attack::Watch(time) => Attack::Watch(if chance { time + dt } else { 0.0 }),
             // The player has got away.
             _ if !chance => rest,
-            Attack::Aim(time) if time + dt < t.warning_time => Attack::Aim(time + dt),
+            Attack::Aim(time) if time + dt < warning => Attack::Aim(time + dt),
             Attack::Aim(_) if aligned => Attack::Fire(0.0),
             // Still turning in, but not for ever.
-            Attack::Aim(time) if time < t.warning_time + 1.5 => Attack::Aim(time + dt),
-            Attack::Fire(time) if time + dt < t.burst_time => Attack::Fire(time + dt),
+            Attack::Aim(time) if time < warning + 1.5 => Attack::Aim(time + dt),
+            Attack::Fire(time) if time + dt < burst => Attack::Fire(time + dt),
             Attack::Aim(_) | Attack::Fire(_) => rest,
         };
     }
@@ -375,6 +428,11 @@ impl Pilot {
             .forward()
             .angle_between(lead(me, player, tuning.combat.shot_speed));
         let begun = self.attack.threat();
+        let weapon = if begun {
+            self.weapon
+        } else {
+            self.choice(me, player, t)
+        };
         // Once begun it does not end because of a small movement.
         let (angle, seconds) = if begun {
             (1.5 * t.attack_angle, 0.8)
@@ -386,10 +444,19 @@ impl Pilot {
                 turn.max(t.warning_time) + 0.5 * t.burst_time,
             )
         };
+        let engages = self.phase == Phase::Engage
+            && (begun || self.time + seconds < t.engage_time * self.rhythm());
+        let (fits, range) = match weapon {
+            Weapon::Cannon => (engages, t.attack_range),
+            // It breaks off rather than launch from too close.
+            Weapon::Missile => (
+                (engages || self.phase == Phase::Approach)
+                    && arrival(way, way.length(), player, t) > t.launch_time,
+                t.launch_range,
+            ),
+        };
         let steps = (way.length() / 20.0).ceil();
-        self.phase == Phase::Engage
-            && (begun || self.time + seconds < t.engage_time * self.rhythm())
-            && way.length() < t.attack_range
+        fits && way.length() < range
             && way.length() - closing * seconds > t.separation
             && off < angle.to_radians()
             && (1..steps as u32).all(|i| {
@@ -457,9 +524,12 @@ impl Pilot {
                 )
             }
             Phase::Approach | Phase::Recover => {
-                let speed = if way.length() > 1.5 * t.engage_range {
+                let facing = me.forward().dot(way) > 0.5 * way.length();
+                // Whoever has missiles need not hurry towards a player who is coming anyway.
+                let waits = self.armed && facing && player.velocity.dot(way) < 0.0;
+                let speed = if way.length() > 1.5 * t.engage_range && !waits {
                     f.afterburner_speed
-                } else if me.forward().dot(way) > 0.5 * way.length() {
+                } else if facing {
                     f.max_speed
                 } else {
                     // Slower it turns tighter.
@@ -515,6 +585,13 @@ impl Pilot {
             }
         }
     }
+}
+
+/// Seconds a missile would need to the player from this far away. From behind it needs much longer than from
+/// the front, so this and not the distance says whether there is time for an answer.
+fn arrival(way: Vec3, distance: f32, player: Contact, t: &EnemyTuning) -> f32 {
+    let runs = player.velocity.dot(way.normalize_or_zero());
+    distance / (t.launch_speed - runs).max(1.0)
 }
 
 /// The way a shot has to take to meet the player, as long as nobody changes course.
@@ -612,8 +689,9 @@ pub fn think(
     time: Res<Time>,
     tuning: Res<Tuning>,
     terrain: Res<Terrain>,
-    player: Option<Single<(&FlightState, &Health), With<Player>>>,
-    mut enemies: Query<(&FlightState, &mut Pilot, &mut Stick), Without<Player>>,
+    player: Option<Single<(Entity, &FlightState, &Health), With<Player>>>,
+    mut enemies: Query<(&FlightState, &mut Pilot, &mut Stick, &Rack), Without<Player>>,
+    missiles: Query<&Missile>,
     // How many attacked after the last tick.
     mut attacking: Local<u32>,
 ) {
@@ -622,16 +700,19 @@ pub fn think(
         position: flight.position,
         velocity: flight.velocity(),
     };
-    let player = player
-        .filter(|player| player.1.alive())
-        .map(|player| contact(None, player.0));
+    let player = player.filter(|player| player.2.alive());
+    // The attack of a missile goes on until it has hit or lost the player.
+    let mut active = player.as_ref().map_or(0, |player| {
+        missiles.iter().filter(|m| m.chases(player.0)).count() as u32
+    });
+    let player = player.map(|player| contact(None, player.1));
     let all: Vec<_> = enemies
         .iter()
-        .map(|(flight, pilot, _)| contact(Some(pilot.number), flight))
+        .map(|(flight, pilot, ..)| contact(Some(pilot.number), flight))
         .collect();
     let ground = |p: Vec3| terrain.height(p.x, p.z).max(0.0);
-    let mut active = 0;
-    for (flight, mut pilot, mut stick) in &mut enemies {
+    for (flight, mut pilot, mut stick, rack) in &mut enemies {
+        pilot.armed = rack.left() > 0;
         let mut others = all.clone();
         others.retain(|other| other.number != Some(pilot.number));
         stick.0 = pilot.decide(flight, player, &others, ground, &tuning, time.delta_secs());
@@ -644,7 +725,7 @@ pub fn think(
     let t = &tuning.enemy;
     let ready = enemies
         .iter()
-        .filter_map(|(_, pilot, _)| match pilot.attack {
+        .filter_map(|(_, pilot, ..)| match pilot.attack {
             Attack::Watch(time) if time >= t.reaction_time => Some((time, pilot.number)),
             _ => None,
         })
@@ -653,8 +734,11 @@ pub fn think(
     // Whenever one begins or ends, the others hold back for a while.
     *attacking = active + ready.is_some() as u32;
     if ended || ready.is_some() {
-        for (_, mut pilot, _) in &mut enemies {
-            if ready.is_some_and(|(_, number)| number == pilot.number) {
+        for (flight, mut pilot, ..) in &mut enemies {
+            if let Some(player) = player
+                && ready.is_some_and(|(_, number)| number == pilot.number)
+            {
+                pilot.weapon = pilot.choice(flight, player, t);
                 pilot.attack = Attack::Aim(0.0);
             } else {
                 pilot.attack.hold_back(t.attack_gap);
@@ -685,7 +769,7 @@ pub fn fly(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::time::Duration;
 
     use bevy::ecs::system::RunSystemOnce;
@@ -697,6 +781,7 @@ mod tests {
         combat::{DamageRequest, TestTargets, tests::Fight},
         config, effects,
         hud::AttackWarning,
+        missile::{self, Impact},
     };
 
     const TICK: f32 = 1.0 / 120.0;
@@ -705,6 +790,13 @@ mod tests {
 
     /// The player and enemies in the air, without the rest of the game. After every tick it is checked
     /// that no enemy did what its aircraft cannot do.
+    /// Enemies without missiles, for everything about the cannon.
+    fn guns_only() -> Tuning {
+        let mut tuning = Tuning::default();
+        tuning.combat.enemy_missiles = 0;
+        tuning
+    }
+
     struct Air {
         world: World,
         ticks: Schedule,
@@ -716,11 +808,22 @@ mod tests {
             let mut world = World::new();
             world.init_resource::<Time>();
             world.insert_resource(terrain);
-            world.insert_resource(Tuning::built_in(Aircraft::F14));
+            world.insert_resource(guns_only());
             world.init_resource::<Controls>();
             world.init_resource::<Messages<DamageRequest>>();
+            world.init_resource::<Messages<Impact>>();
             let mut ticks = Schedule::default();
-            ticks.add_systems((think, fly, cannon::fire, cannon::fly_shots).chain());
+            ticks.add_systems(
+                (
+                    think,
+                    fly,
+                    cannon::fire,
+                    cannon::fly_shots,
+                    missile::enemies_launch,
+                    missile::fly,
+                )
+                    .chain(),
+            );
             let mut air = Self {
                 world,
                 ticks,
@@ -737,7 +840,7 @@ mod tests {
         fn start(&mut self, player: Vec3, places: &[(Vec3, f32)]) {
             let mut before = self
                 .world
-                .query_filtered::<Entity, Or<(With<FlightState>, With<Shot>)>>();
+                .query_filtered::<Entity, Or<(With<FlightState>, With<Shot>, With<Missile>)>>();
             for entity in before.iter(&self.world).collect::<Vec<_>>() {
                 self.world.despawn(entity);
             }
@@ -803,6 +906,15 @@ mod tests {
 
         fn player(&self) -> &FlightState {
             self.world.get::<FlightState>(self.player).unwrap()
+        }
+
+        /// The missiles that are after the player, and where they are.
+        fn chasing(&mut self) -> Vec<(Entity, Vec3)> {
+            let mut all = self.world.query::<(Entity, &Missile)>();
+            let all = all.iter(&self.world);
+            all.filter(|(_, missile)| missile.chases(self.player))
+                .map(|(entity, missile)| (entity, missile.position))
+                .collect()
         }
 
         fn ground(&self, p: Vec3) -> f32 {
@@ -1157,8 +1269,18 @@ mod tests {
         }
     }
 
+    /// The same, but without missiles. A restart brings them back.
+    pub fn scramble(places: &[(Vec3, f32)]) -> Fight {
+        let mut fight = scramble_armed(places);
+        let world = fight.game.app.world_mut();
+        for (mut rack, _) in world.query::<(&mut Rack, &Pilot)>().iter_mut(world) {
+            *rack = Rack::new(0);
+        }
+        fight
+    }
+
     /// The whole game with these enemies in the air, just restarted.
-    fn scramble(places: &[(Vec3, f32)]) -> Fight {
+    pub fn scramble_armed(places: &[(Vec3, f32)]) -> Fight {
         let mut fight = Fight::new();
         let world = fight.game.app.world_mut();
         world.insert_resource(TestTargets::default());
@@ -1503,10 +1625,22 @@ mod tests {
         to: f32,
     }
 
+    /// A missile after the player, from the launch to its end.
+    #[derive(Clone, Copy, Debug)]
+    struct Launch {
+        missile: Entity,
+        run: u64,
+        at: f32,
+        distance: f32,
+        to: f32,
+        hit: bool,
+    }
+
     /// Everything that happened in some fights over the sea.
     #[derive(Default)]
     struct Record {
         attacks: Vec<Seen>,
+        launches: Vec<Launch>,
         /// Run and second of every hit.
         hits: Vec<(u64, f32)>,
         /// Share of the time in which an enemy is in front of the player, and in reach of its cannon.
@@ -1547,7 +1681,8 @@ mod tests {
                     record.reach += share * (off < 20.0 && way.length() < 1200.0) as u32 as f32;
                 }
                 let threat = all.iter().any(|(pilot, _)| pilot.attack.threat());
-                let (nearest, threat) = eyes.look(&me, (nearest, threat));
+                let chased = air.chasing();
+                let (nearest, threat) = eyes.look(&me, (nearest, threat || !chased.is_empty()));
                 let before = air.shots();
                 air.tick(hands(s, &me, nearest, threat));
                 let mut fresh = air.shots();
@@ -1557,7 +1692,11 @@ mod tests {
                 for (pilot, state) in air.enemies() {
                     let running = open.iter().position(|seen| seen.number == pilot.number);
                     if pilot.attack.threat() {
-                        assert_eq!(pilot.phase, Phase::Engage);
+                        let missile = pilot.weapon == Weapon::Missile;
+                        assert!(
+                            pilot.phase == Phase::Engage
+                                || (missile && pilot.phase == Phase::Approach)
+                        );
                         if running.is_none() {
                             assert_eq!(pilot.attack, Attack::Aim(0.0), "always a warning first");
                             let mut last = all.iter().filter(|(p, _)| p.number == pilot.number);
@@ -1600,15 +1739,42 @@ mod tests {
                             let aim = lead(&state, player, tuning.combat.shot_speed);
                             let off = state.forward().angle_between(aim).to_degrees();
                             // One degree for the tick in between.
-                            assert!(off < ALIGNED + 1.0, "fires {off} degrees beside: {pilot:?}");
+                            let most = match pilot.weapon {
+                                Weapon::Cannon => ALIGNED,
+                                Weapon::Missile => POINTING,
+                            };
+                            assert!(off < most + 1.0, "fires {off} degrees beside: {pilot:?}");
                         }
                         open[i].shots += fresh.len();
                     }
                 }
                 assert!(fresh.len() <= firing, "somebody fires without the trigger");
-                assert!(open.len() <= tuning.enemy.attackers as usize, "{open:?}");
+                // A missile on its way counts like an enemy that attacks.
+                let now = air.chasing();
+                let attacks = open.len() + chased.iter().filter(|m| now.contains(m)).count();
+                assert!(attacks <= tuning.enemy.attackers as usize, "{open:?}");
                 let mut requests = air.world.resource_mut::<Messages<DamageRequest>>();
-                record.hits.extend(requests.drain().map(|_| (run, s)));
+                let hits: Vec<_> = requests.drain().map(|request| request.amount).collect();
+                let hit = hits.contains(&tuning.enemy.launch_damage);
+                record.hits.extend(hits.iter().map(|_| (run, s)));
+                for (missile, position) in now.iter().copied() {
+                    if !chased.iter().any(|(before, _)| *before == missile) {
+                        record.launches.push(Launch {
+                            missile,
+                            run,
+                            at: s,
+                            distance: position.distance(me.position),
+                            to: f32::MAX,
+                            hit: false,
+                        });
+                    }
+                }
+                for launch in &mut record.launches {
+                    let over = !now.iter().any(|(missile, _)| *missile == launch.missile);
+                    if launch.run == run && launch.to == f32::MAX && over {
+                        (launch.to, launch.hit) = (s, hit);
+                    }
+                }
             }
         }
         record
@@ -1653,7 +1819,7 @@ mod tests {
 
     #[test]
     fn every_attack_is_announced_and_short_and_a_pause_follows() {
-        let tuning = Tuning::default();
+        let tuning = guns_only();
         let fights = [
             (1, "straight"),
             (1, "circling"),
@@ -1685,7 +1851,7 @@ mod tests {
     /// Also when somebody else is already waiting for its turn.
     #[test]
     fn nobody_begins_in_the_moment_another_one_ends() {
-        let mut tuning = Tuning::default();
+        let mut tuning = guns_only();
         // Shorter than an attack, so that the pause after it counts and not the one after its beginning.
         tuning.enemy.attack_gap = 1.5;
         for name in ["circling", "weaving"] {
@@ -1741,7 +1907,7 @@ mod tests {
     #[test]
     fn never_more_than_allowed_attack_at_once() {
         // Eager enemies, so that they would like to attack together.
-        let mut tuning = Tuning::default();
+        let mut tuning = guns_only();
         tuning.enemy.attackers = 2;
         tuning.enemy.attack_grace = 0.0;
         tuning.enemy.attack_pause = 1.0;
@@ -1761,7 +1927,7 @@ mod tests {
 
     #[test]
     fn who_ignores_the_warning_is_hit_and_who_turns_away_is_not() {
-        let tuning = Tuning::default();
+        let tuning = guns_only();
         let count = |name| {
             let record = duel(&tuning, 1, hands(name), 3, 70);
             let shots: usize = record.attacks.iter().map(|a| a.shots).sum();
@@ -1945,6 +2111,100 @@ mod tests {
                 self.game.frames(1);
             }
             panic!("no attack within a minute");
+        }
+    }
+
+    #[test]
+    fn every_missile_is_announced_and_leaves_time_for_an_answer() {
+        let few = Tuning::default();
+        let mut many = Tuning::default();
+        many.combat.enemy_missiles = 20;
+        let fights = [
+            (1, "straight", &few),
+            (3, "weaving", &few),
+            (1, "straight", &many),
+            (1, "weaving", &many),
+            (3, "straight", &many),
+            (3, "hunting", &many),
+            (3, "evading", &many),
+        ];
+        let seen: Vec<_> = std::thread::scope(|scope| {
+            let threads = fights.map(|(count, name, tuning)| {
+                scope.spawn(move || {
+                    let how = format!("{count} against {name}");
+                    let record = duel(tuning, count, hands(name), 2, 60);
+                    let t = &tuning.enemy;
+                    for launch in &record.launches {
+                        assert!(launch.at > t.attack_grace + t.launch_warning - 0.015);
+                        let mut attacks = record.attacks.iter().filter(|a| a.run == launch.run);
+                        let attack = attacks
+                            .find(|a| a.fires.is_some_and(|(at, _)| (at - launch.at).abs() < 0.02));
+                        let attack = attack.unwrap_or_else(|| panic!("{how}: {launch:?}"));
+                        let warning = launch.at - attack.from;
+                        assert!(warning > t.launch_warning - 0.015, "{how}: {warning} s");
+                        assert!(launch.distance < t.launch_range, "{how}: {launch:?}");
+                        let flight = launch.to - launch.at;
+                        assert!(
+                            !launch.hit || flight > 0.9 * t.launch_time,
+                            "{how}: {flight}"
+                        );
+                    }
+                    for run in 0..2 {
+                        let launches = record.launches.iter().filter(|l| l.run == run);
+                        let most = count * tuning.combat.enemy_missiles as usize;
+                        assert!(launches.count() <= most, "{how}");
+                    }
+                    record
+                        .launches
+                        .iter()
+                        .map(|launch| launch.hit)
+                        .collect::<Vec<_>>()
+                })
+            });
+            threads
+                .into_iter()
+                .flat_map(|t| t.join().unwrap())
+                .collect()
+        });
+        let hits = seen.iter().filter(|hit| **hit).count();
+        println!("{} launches, {hits} hit", seen.len());
+        // Who flies straight on is hit, who turns away hard mostly is not.
+        assert!(seen.len() >= 20 && hits > 0 && hits < seen.len());
+    }
+
+    #[test]
+    fn the_player_can_read_that_a_missile_comes_and_that_it_is_gone() {
+        let far = [(Vec3::new(START.x, 450.0, -100.0), 3.1)];
+        for answer in [false, true] {
+            let mut fight = scramble_armed(&far);
+            let mut words = Vec::new();
+            let mut seconds = std::collections::BTreeMap::new();
+            for _ in 0..14 * 60 {
+                fight.game.frames(1);
+                let chased = !fight.log().hits.is_empty();
+                let warning = fight.warning();
+                let word = warning.map(|line| line.split("  ").next().unwrap().to_string());
+                *seconds.entry(word.clone()).or_insert(0.0) += 1.0 / 60.0;
+                let flares = answer && word.as_deref() == Some("MISSILE");
+                if words.last() != Some(&word) {
+                    words.push(word);
+                }
+                if chased || words.len() == 4 {
+                    break;
+                }
+                // A second later, as somebody would who has to read it first.
+                if flares && seconds[&Some("MISSILE".to_string())] > 1.0 {
+                    fight.game.tap(KeyCode::KeyM);
+                }
+            }
+            let word = |word: &str| Some(word.to_string());
+            let expected = [None, word("MISSILE LOCK"), word("MISSILE")];
+            assert_eq!(words[..3], expected, "{answer}");
+            let warned = seconds[&expected[1]];
+            assert!((1.45..1.8).contains(&warned), "{warned} s");
+            fight.game.fly(3.0);
+            let health = if answer { 100.0 } else { 70.0 };
+            assert_eq!(fight.health(fight.player), Some(health));
         }
     }
 
@@ -2143,6 +2403,60 @@ mod tests {
         std::thread::scope(|scope| {
             let measure = &measure;
             let threads: Vec<_> = [1, 2, 3]
+                .into_iter()
+                .flat_map(|count| HANDS.map(|(name, hands)| (count, name, hands)))
+                .map(|(count, name, hands)| scope.spawn(move || measure(count, name, hands)))
+                .collect();
+            for thread in threads {
+                println!("{}", thread.join().unwrap());
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "prints how missiles of enemies are launched and dodged, for tuning"]
+    fn look_at_the_missiles() {
+        const RUNS: u64 = 8;
+        let mut tuning = Tuning::default();
+        // Enough of them for a clear picture.
+        tuning.combat.enemy_missiles = 20;
+        if let Ok(changes) = std::env::var("MISSILES") {
+            for change in changes.split(',') {
+                let (name, value) = change.split_once('=').unwrap();
+                let value: f32 = value.parse().unwrap();
+                match name {
+                    "speed" => tuning.enemy.launch_speed = value,
+                    "turn" => tuning.enemy.launch_turn_rate = value,
+                    "time" => tuning.enemy.launch_time = value,
+                    "warning" => tuning.enemy.launch_warning = value,
+                    _ => panic!("{name}"),
+                }
+            }
+        }
+        let measure = |count: usize, name: &str, hands: Hands| -> String {
+            let record = duel(&tuning, count, hands, RUNS, 90);
+            let sorted = |of: fn(&Launch) -> f32| {
+                let ended = record.launches.iter().filter(|l| l.to < f32::MAX);
+                let mut all: Vec<_> = ended.map(of).collect();
+                all.sort_by(f32::total_cmp);
+                match all.len() {
+                    0 => "none".into(),
+                    n => format!("{:.1} / {:.1} / {:.1}", all[0], all[n / 2], all[n - 1]),
+                }
+            };
+            let hits: Vec<_> = record.launches.iter().filter(|l| l.hit).collect();
+            let soonest = hits.iter().map(|l| l.to - l.at).fold(f32::MAX, f32::min);
+            format!(
+                "{count} {name:9} {:2} launches, {:2} hit, soonest after {soonest:.1} s; in the air {} s; from {} m",
+                record.launches.len(),
+                hits.len(),
+                sorted(|l| l.to - l.at),
+                sorted(|l| l.distance),
+            )
+        };
+        std::thread::scope(|scope| {
+            let measure = &measure;
+            let threads: Vec<_> = [1, 3]
                 .into_iter()
                 .flat_map(|count| HANDS.map(|(name, hands)| (count, name, hands)))
                 .map(|(count, name, hands)| scope.spawn(move || measure(count, name, hands)))

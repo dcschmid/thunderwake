@@ -98,6 +98,14 @@ SOUNDS = {
         (1.0, fade(noise(1.30, 4, 900, 4200), 2.6, 0.05)),
         (0.8, fade(noise(1.30, 5, 500, 120), 3.2, 0.02)),
     ),
+    # Four small pops and a hiss that dies away.
+    "flares": lambda: mix(
+        (0.7, fade(noise(0.80, 11, 5200, 1500), 4.5, 0.01)),
+        *((0.9, [0.0] * int(at * RATE) + fade(noise(0.10, 12 + i, 1400, 300), 45))
+          for i, at in enumerate((0.0, 0.08, 0.17, 0.27))),
+    ),
+    # A missile is coming: higher and faster than the warning, and all on one note.
+    "incoming": lambda: beeps((1174.7,) * 4, 0.07, 0.04, 3.0),
     # Rising and clear: something good.
     "locked": lambda: beeps((1318.5, 1760.0), 0.09, 0.02, 0.5),
     # Falling: it is gone.
