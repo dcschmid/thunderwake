@@ -14,7 +14,7 @@ serde = { version = "1", features = ["derive"] }
 [dependencies.bevy]
 version = "0.20.1"
 default-features = false
-# Only what the prototype uses. No audio, 2D or picking.
+# Only what the prototype uses. No 2D or picking.
 features = [
     "default_app",
     "default_platform",
@@ -22,6 +22,8 @@ features = [
     "ui_bevy_render",
     "scene",
     "jpeg",
+    "bevy_audio",
+    "wav",
 ]
 
 # Playable frame rates in debug builds: optimise dependencies, keep own code quick to compile.

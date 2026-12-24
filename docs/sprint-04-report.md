@@ -4,8 +4,8 @@ Status: **04.1 done** (teams, health, damage) and **04.2 done** (cannon). Daniel
 ("das passt erstmal"). There was no separate word on 04.1, which 04.2 builds on. **04.3 done** (choosing a target and locking on),
 flown by Daniel on 2026-12-24 and accepted ("danke das passt"). **04.4 done** (guided missiles), flown
 by Daniel on 2026-12-24 and accepted ("danke das passt"). **04.5 done** (enemies that fly), flown
-by Daniel on 2026-12-24 against one enemy and accepted ("fühlt sich gut an"). **04.6 done** (enemies that attack), checked by tests and in the
-running game, **not flown by a person yet**.
+by Daniel on 2026-12-24 against one enemy and accepted ("fühlt sich gut an"). **04.6 done** (enemies that attack) and **04.7 done**
+(health display, effects and sound), flown together by Daniel on 2026-12-24 against one enemy, with sound, and accepted ("passt alles").
 
 ## 04.1 Combat foundation, teams and damage
 
@@ -855,7 +855,7 @@ Repeat the measurements: `cargo test look_at_the_attacks -- --ignored --nocaptur
 | Room to evade with two or three enemies, no unreadable crossfire | PASS in the simulation: never more than one attack at once, 2.5 s between two, and turning away avoids about nine of ten hits. Whether a person sees it that way: **open** |
 | Tests for a player who is destroyed or gone, destroyed enemies, pauses between attacks, protection of the own side, pause and restart | PASS |
 | Conditions for winning and losing | PASS: the player can be shot down (`AIRCRAFT LOST`), enemies never hit each other, nobody who is destroyed fires. The flow of an encounter is 04.8 |
-| Fairness judged by hand and written down | **open**, nobody has flown against enemies that shoot yet |
+| Fairness judged by hand and written down | PASS for one enemy: flown by Daniel together with 04.7 on 2026-12-24 and accepted ("passt alles"), 3 hits in 7 attacks with shots. Three enemies: **open** |
 
 ### Open points
 
@@ -864,3 +864,131 @@ Repeat the measurements: `cargo test look_at_the_attacks -- --ignored --nocaptur
 3. A player who always stays behind a single enemy is attacked only about once a minute.
 4. An enemy that attacks from far away is only a few pixels wide. The light helps, but against bright snow or clouds it is hard to see.
 5. An attack from behind is only announced by the line at the top. A sound (04.7) would help.
+
+## 04.7 Combat HUD, feedback, effects and audio
+
+Start: `main` at `7892f14`, working tree clean, 179 tests passing.
+
+The fight can now be followed without the terminal: health of the player and of the target, sparks and explosions, a short red edge after a hit, and
+sound for the first time.
+
+### Try it by hand
+
+    cargo run --release -- --script tools/enemy.txt             # one enemy
+    cargo run --release -- --script tools/enemies.txt           # three
+    cargo run --release -- --script tools/target_practice.txt   # motionless targets
+
+There are no new controls. To build the game, Linux now also needs `alsa-lib-devel` (Fedora) or `libasound2-dev` (Debian, Ubuntu).
+
+### What was added
+
+| File | Change |
+|---|---|
+| `src/sound.rs` | New: `Cue` (what can be heard), `play` (outcomes to cues), `Voice` (one sound that plays), `update` (end and pause), 9 tests |
+| `tools/build_sounds.py`, `assets/sounds/*.wav` | New: ten own sounds, 580 KB together, and the script that calculates them |
+| `src/hud.rs` | `HEALTH` with number, bar and the word `LOW`; bar of the chosen target; red edge after a hit (`show_health`), 1 test |
+| `src/effects.rs` | Sparks for every hit, explosions for destroyed enemies, jolt and red edge for the player, 4 tests |
+| `src/config.rs`, `assets/config/tuning.ron` | Section `sound` with `volume` |
+| `src/main.rs`, `src/tests.rs`, `src/combat.rs` | The new systems; the test session now also runs effects and sound; `combat.rs` only got a helper for tests |
+| `Cargo.toml`, `Cargo.lock` | Bevy features `bevy_audio` and `wav`. One new library: `hound` 3.5.1 (Apache-2.0), which reads WAV files. Agreed with Daniel before |
+| `tools/combat_feedback.txt` | New: scripted check with 16 pictures (14 s) |
+| `tools/package_linux.sh`, `README.md`, `AGENTS.md`, `assets/CREDITS.md` | Build package for sound, documents, origin of the sounds |
+
+### What tells what
+
+| Outcome | Seen | Heard |
+|---|---|---|
+| Own shot | orange tracer (04.2) | `cannon` |
+| Shot of an enemy | pink tracer (04.6) | `enemy_cannon`, duller; quieter from far away, but never below half |
+| Lock builds up, is complete, is lost | bracket closes, closed frame, words (04.3) | nothing, `locked` rising, `lock_lost` falling |
+| Missile leaves, hits | flame and trail, flash (04.4) | `launch`, `impact` |
+| Somebody else is hit | spark, bar of the target | `hit`, a tick |
+| Somebody else is destroyed | explosion with debris and smoke, target gone | `explosion` |
+| The player is hit | spark, jolt, red edge for 0.6 s, `HEALTH` | `damage` |
+| The player is lost | explosion, `AIRCRAFT LOST` | `explosion` |
+| An enemy aims | `ENEMY AIMING` with the side, light (04.6) | `warning`, low and rough |
+
+- **Once per outcome.** Effects and sound read `Hit`, `Impact` and `Crashed` and never write anything of the fight. The last hit on an enemy is only an explosion, the end of the player
+  is only a `Crashed`.
+- **Everything ends.** Sparks 0.18 s, flashes 0.4 s, explosions at most 9 s. A sound ends after its own length, at most four of the same kind play at once, and
+  two of the same kind in one frame are one.
+- **Pause** holds effects and sounds in the middle, and they go on afterwards. **Restart** removes both.
+- **Without a sound device** the game runs silently with one warning in the log. Voices end there too.
+- **Not only colour:** `LOW`, the length of the bars, the words of lock and warning, the frame of the bracket.
+
+### Values
+
+| Value | Setting | Where |
+|---|---|---|
+| `volume` | 0.8, allowed 0 to 1; 0 is silent. Applied by a restart | `tuning.ron`, section `sound` |
+| Loudness of each cue against the others | 0.28 to 1.0 | `Cue::sound` in `src/sound.rs` |
+| Low health | 30 % | `LOW_HEALTH` in `src/hud.rs` |
+| Red edge | 0.6 s, strongest in the corners | `RECOVERY` in `src/effects.rs`, `HURT_EDGE` in `src/hud.rs` |
+| Jolt of the camera | 0.22 of that of a crash | `JOLT` in `src/effects.rs`; `shake` in the section `camera` scales it like every shake |
+
+All of them are **own estimates**. No value of flight, camera, weapons or enemies was changed.
+
+### Interfaces for 04.8
+
+| Name | Use |
+|---|---|
+| `sound::Cue` | a new sound needs a cue, a line in `Cue::sound`, a file from `tools/build_sounds.py`, and a line in `play` that says when |
+| `hud::show_health` | health of the player and of the target |
+| `Hit::destroyed()` with `hit.target != player` | an enemy is destroyed, exactly once each. This is what the count of an encounter needs |
+| `effects::reset` | also ends sparks, explosions and sounds. Whoever begins an encounter anew has to run it with `combat::reset`, as `game_flow` does |
+
+### Deviations
+
+- **No arrow at the edge of the picture** for a target out of sight. The line already says `LEFT`, `RIGHT`, `BEHIND` or `AHEAD`, also for attacks.
+- **No warning of enemy missiles**, because enemies have none (04.6).
+- **Effects are not scaled with a quality setting.** There is none in the game.
+- **Only the fight can be heard.** Engine, wind and music are not part of this package.
+- **Sound does not come from a side**, only its loudness depends on the distance. The side is in the line of the warning.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --all-targets --locked -- -D warnings` | PASS |
+| `cargo test --locked` | PASS, 193 passed, 4 ignored (three print measurements, one is the long search); before 179 and 4 |
+| `cargo build --release --locked` | PASS |
+| Search for losses, 8 hours of enemy flight low over mountains | PASS, none lost. `cargo test nobody_ever -- --ignored` |
+| Do the tests notice faults? 30 rules broken one at a time in a copy | PASS after a correction. Two were missed at first (the bar of the player showing the target, trails behind the wreck), there are checks for both now |
+| `tools/combat_feedback.txt`, hidden KWin window, log read and pictures viewed | PASS with the F-14 at 1280x720 on Radeon 890M and the F-16 at 1920x1080 on RTX 5070, in both views. Same number of entities during the pause and after each restart. No errors in the log |
+| Faults found in these pictures and corrected | The red edge coloured almost the whole picture; sparks hid the target; on the RTX 5070 the edge was missing at the first hit, because the graphics card only then got ready for it. It is now prepared behind the title |
+| What the game plays, recorded from a private output without speakers | PASS: every sound begins with its outcome, silence during the pause, the explosion goes on afterwards, silence after a restart. Peak 0.65 of 1, nothing clipped |
+| A real attack of an enemy, same way (`tools/enemy_attack.txt`) | PASS: warning, then the shots. In the first version the warning was the loudest sound of all and the enemy cannon could hardly be found; corrected |
+| No sound device at all | PASS: one warning in the log, same flight, same number of entities |
+| `tools/missiles.txt`, `tools/target_lock.txt`, `tools/cannon.txt`, `tools/combat_damage.txt` | PASS, no errors in the log |
+| Real key events, X11, RTX 5070, with recording | PASS: K, L, J held, Esc in the middle of the shots and on again, R in the middle of the explosion |
+| Frame rate, 1920x1080, VSync off, Radeon 890M, over the sea, the same stretch twice each | PASS: 105 to 118 FPS without and 109 to 117 FPS with three explosions, slowest single frame 14 ms in both cases |
+| Flown and listened to by Daniel, F-14 on RTX 5070, against one enemy (`tools/enemy.txt`), together with 04.6 | PASS, "passt alles". From the log: 8 attacks announced, 7 with shots, 3 hits on the player (76 of 100 health left), 2 missiles launched and both hit, enemy destroyed. No errors |
+| Three enemies and the F-16, flown by a person | **NOT RUN** |
+| `tools/package_linux.sh` with the new build package | **NOT RUN**, belongs to the release |
+| Physical gamepad, Radeon 780M, Windows | **NOT RUN** |
+
+Repeat in the running game:
+
+    cargo run --release -- --size 1280x720 --script tools/combat_feedback.txt --out screenshots/feedback
+
+By hand, with the sound on: start `tools/enemy.txt`, wait for the warning and find out from the sound alone when it aims and when it fires; let it hit you and look at `HEALTH`; press K, wait for the rising
+sound, launch with L; pause during an explosion; press R during another one. Then set `volume: 0.0` in `tuning.ron`, press R, and nothing may be heard.
+
+### Acceptance of 04.7
+
+| Point | Result |
+|---|---|
+| Weapons, target, lock, hits, damage, warnings and kills can be understood without the debug console | PASS in pictures and recordings: each of them has a line, a shape or an effect, and a sound. Accepted by Daniel after the flight |
+| Readable at 1080p and in a window, nothing covers the flight instruments, no faults off the screen | PASS in pictures at 1920x1080 and 1280x720. Targets outside the picture have no bracket and are named by side, as tested since 04.3 |
+| Effects exactly once per outcome, with a limited life, gone after a restart, held by a pause | PASS, tests at 8, 60 and 240 FPS, script and log |
+| Sounds checked separately, no piling up, no leak | PASS for events, limits and clean-up (tests, recording, run without a device). Accepted by Daniel by ear |
+| Tests for invalid references and several outcomes at once | PASS: targets that are gone or never existed, six hits in one frame, a friend that is hit |
+
+### Open points
+
+1. The sounds are simple placeholders and their loudness is set by calculation. Daniel accepted them after one flight; how they are after an hour is not known.
+2. Red edge, jolt and sparks are estimates too, accepted in the same flight.
+3. A restart after **all** enemies are destroyed stops the picture once for about 0.11 s. With an enemy left it does not. Probably the model of the enemy is loaded again. This is not new
+   and not changed here, but 04.8 lets enemies appear during a flight and should keep the model loaded.
+4. Building the game on Linux needs one more system package. Without it the build stops with a message about `alsa`.

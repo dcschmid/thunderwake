@@ -12,16 +12,17 @@ use bevy::{
 };
 
 use crate::{
-    Random,
+    GameState, Random,
     aircraft::{Aircraft, Pose},
     camera::Rig,
     cannon::Shot,
-    combat::Team,
+    combat::{Hit, Team},
     config::Tuning,
     enemy::{AimLight, Pilot},
     environment::{PuffMaterial, PuffSettings, puff_mesh},
     flight::{Crashed, FlightState, Player, SPEED_OF_SOUND, Shown},
     missile::{Impact, Missile},
+    sound::Voice,
     terrain::noise,
     textures::NoiseTexture,
 };
@@ -71,6 +72,8 @@ pub struct EffectAssets {
     cone: Handle<PuffMaterial>,
     /// 1 right after passing Mach 1, fades out.
     boom: f32,
+    /// How fresh the last hit on the player is, 1 to 0. The instruments show it.
+    pub hurt: f32,
     was_supersonic: bool,
 }
 
@@ -181,6 +184,7 @@ pub fn setup(
         wings: puffs.add(vapour(0.0)),
         cone: puffs.add(vapour(0.0)),
         boom: 0.0,
+        hurt: 0.0,
         was_supersonic: false,
     };
 
@@ -561,7 +565,7 @@ pub fn update_trails(
     state: Single<&Shown, With<Player>>,
     places: TransformHelper,
     camera: Single<&Transform, With<Rig>>,
-    crashed: Option<Single<(), With<Blast>>>,
+    flight: Res<State<GameState>>,
     mut trails: Query<(Entity, &mut Trail, &Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
@@ -613,7 +617,8 @@ pub fn update_trails(
             continue;
         }
         if let Some(source) = source
-            && crashed.is_none()
+            // The wreck of the player leaves none.
+            && *flight.get() != GameState::Crashed
         {
             // Fixed spacing keeps the ribbon smooth at any frame rate; the newest point sticks to the jet.
             let spacing = (speed * life / (TRAIL_POINTS as f32 - 12.0)).max(1.5);
@@ -825,16 +830,27 @@ pub fn draw_aim_lights(
 }
 
 // ------------------------------------------------------------------------------------------------
-// Missiles
+// Missiles and hits
 
 const MISSILE_LENGTH: f32 = 4.5;
-/// Seconds a flash lasts, and its largest radius in metres.
+/// Seconds a flash lasts, and its largest radius in metres: where a missile has hit, where a shot has
+/// hit, and the same on the aircraft of the player, which is close to the camera.
 const FLASH: (f32, f32) = (0.4, 13.0);
+const SPARK: (f32, f32) = (0.18, 2.6);
+const OWN_SPARK: (f32, f32) = (0.18, 1.3);
+/// How much a hit shakes the picture. A crash is 1.
+const JOLT: f32 = 0.22;
+/// Seconds until the picture has recovered from a hit.
+const RECOVERY: f32 = 0.6;
 
-/// Shows where a missile has hit.
-#[derive(Component, Default)]
+/// Shows where something has hit.
+#[derive(Component)]
 pub struct Flash {
     age: f32,
+    life: f32,
+    radius: f32,
+    /// It stays with what was hit.
+    velocity: Vec3,
 }
 
 /// Gives new missiles a body, a flame and a trail, and moves them evenly like `draw_shots`.
@@ -874,29 +890,59 @@ pub fn draw_missiles(
     }
 }
 
+/// One flash for every impact and every hit. A hit on the player also gives the camera a small jolt.
 pub fn flash(
     mut commands: Commands,
     time: Res<Time>,
-    effects: Res<EffectAssets>,
+    mut effects: ResMut<EffectAssets>,
     mut impacts: MessageReader<Impact>,
+    mut hits: MessageReader<Hit>,
+    player: Single<Entity, With<Player>>,
+    camera: Single<(&mut Rig, &Transform), Without<Flash>>,
     mut flashes: Query<(Entity, &mut Flash, &mut Transform)>,
 ) {
+    let dt = time.delta_secs();
+    effects.hurt = (effects.hurt - dt / RECOVERY).max(0.0);
     for (entity, mut flash, mut transform) in &mut flashes {
-        flash.age += time.delta_secs() / FLASH.0;
+        flash.age += dt / flash.life;
         if flash.age >= 1.0 {
             commands.entity(entity).despawn();
         }
+        transform.translation += flash.velocity * dt;
         // Opens at once and closes slowly.
-        transform.scale = Vec3::splat(2.0 * FLASH.1 * (1.0 - flash.age).max(0.01));
+        transform.scale = Vec3::splat(2.0 * flash.radius * (1.0 - flash.age).max(0.01));
     }
-    for impact in impacts.read() {
+    let (mesh, material) = (effects.tracer.clone(), effects.tracer_material.clone());
+    let mut spawn = |position: Vec3, velocity: Vec3, (life, radius): (f32, f32)| {
         commands.spawn((
-            Flash::default(),
-            Mesh3d(effects.tracer.clone()),
-            MeshMaterial3d(effects.tracer_material.clone()),
-            Transform::from_translation(impact.position).with_scale(Vec3::splat(2.0 * FLASH.1)),
+            Flash {
+                age: 0.0,
+                life,
+                radius,
+                velocity,
+            },
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            Transform::from_translation(position).with_scale(Vec3::splat(2.0 * radius)),
             NotShadowCaster,
         ));
+    };
+    let (mut rig, eye) = camera.into_inner();
+    for impact in impacts.read() {
+        spawn(impact.position, Vec3::ZERO, FLASH);
+    }
+    // Whoever is destroyed explodes instead, see `explode`.
+    for hit in hits.read().filter(|hit| !hit.destroyed()) {
+        let (life, radius) = if hit.target == *player {
+            effects.hurt = 1.0;
+            rig.trauma = rig.trauma.max(JOLT);
+            OWN_SPARK
+        } else {
+            // Far away never smaller than about ten pixels at 1080 lines.
+            let distance = hit.position.distance(eye.translation);
+            (SPARK.0, SPARK.1.max(0.0055 * distance))
+        };
+        spawn(hit.position, hit.velocity, (life, radius));
     }
 }
 
@@ -914,21 +960,41 @@ pub struct Blast {
     puff: Option<(Handle<PuffMaterial>, PuffSettings)>,
 }
 
+/// The end of an aircraft. That of the player is always a `Crashed`, whatever has caused it, so its last
+/// `Hit` does not count here.
 pub fn explode(
     mut commands: Commands,
     mut crashes: MessageReader<Crashed>,
+    mut hits: MessageReader<Hit>,
     effects: Res<EffectAssets>,
     mut puffs: ResMut<Assets<PuffMaterial>>,
     mut rig: Single<&mut Rig>,
-    mut aircraft: Single<&mut Visibility, With<Player>>,
+    aircraft: Single<(Entity, &mut Visibility), With<Player>>,
 ) {
-    let Some(crash) = crashes.read().last() else {
-        return;
-    };
-    let mut random = Random::new(crash.position.x.to_bits() as u64);
-    rig.trauma = 1.0;
-    **aircraft = Visibility::Hidden;
+    let (player, mut visibility) = aircraft.into_inner();
+    let others = hits.read().filter(|hit| hit.target != player);
+    for hit in others.filter(|hit| hit.destroyed()) {
+        let end = Crashed {
+            position: hit.position,
+            velocity: hit.velocity,
+            on_water: false,
+        };
+        blow_up(&mut commands, &effects, &mut puffs, &end);
+    }
+    if let Some(crash) = crashes.read().last() {
+        rig.trauma = 1.0;
+        *visibility = Visibility::Hidden;
+        blow_up(&mut commands, &effects, &mut puffs, crash);
+    }
+}
 
+fn blow_up(
+    commands: &mut Commands,
+    effects: &EffectAssets,
+    puffs: &mut Assets<PuffMaterial>,
+    crash: &Crashed,
+) {
+    let mut random = Random::new(crash.position.x.to_bits() as u64);
     let fire = PuffSettings::new(Vec3::new(20.0, 8.5, 2.0), Vec3::new(7.0, 1.6, 0.25), 1.0);
     let smoke = PuffSettings::new(
         Vec3::new(0.34, 0.31, 0.28),
@@ -1060,10 +1126,10 @@ pub fn update_explosions(
     }
 }
 
-/// Clears the impact and old trails for a fresh start.
+/// Clears explosions, sounds and old trails for a fresh start.
 pub fn reset(
     mut commands: Commands,
-    blasts: Query<Entity, Or<(With<Blast>, With<Flash>)>>,
+    leftovers: Query<Entity, Or<(With<Blast>, With<Flash>, With<Voice>)>>,
     mut trails: Query<(Entity, &mut Trail)>,
     mut effects: ResMut<EffectAssets>,
     kind: Res<Aircraft>,
@@ -1074,8 +1140,9 @@ pub fn reset(
     *pose = Pose::neutral(*kind, state.speed);
     effects.was_supersonic = state.speed > SPEED_OF_SOUND;
     effects.boom = 0.0;
-    for blast in &blasts {
-        commands.entity(blast).despawn();
+    effects.hurt = 0.0;
+    for leftover in &leftovers {
+        commands.entity(leftover).despawn();
     }
     for (entity, mut trail) in &mut trails {
         match trail.kind {
@@ -1091,6 +1158,121 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
+    use crate::combat::tests::{Fight, PLACE};
+
+    impl Fight {
+        fn count<C: Component>(&mut self) -> usize {
+            let world = self.game.app.world_mut();
+            world.query::<&C>().iter(world).count()
+        }
+
+        fn trauma(&mut self) -> f32 {
+            let world = self.game.app.world_mut();
+            world.query::<&Rig>().single(world).unwrap().trauma
+        }
+
+        fn hurt_left(&self) -> f32 {
+            self.game.app.world().resource::<EffectAssets>().hurt
+        }
+    }
+
+    #[test]
+    fn a_hit_sparks_once_and_a_destroyed_enemy_explodes_once() {
+        for fps in [240.0, 60.0, 8.0] {
+            let mut fight = Fight::new();
+            fight.game.fps = fps;
+            let (player, enemy) = (fight.player, fight.enemy());
+            fight.request(player, Team::Player, enemy, 8.0);
+            fight.tick();
+            assert_eq!((fight.count::<Flash>(), fight.count::<Blast>()), (1, 0));
+            assert_eq!(
+                (fight.trauma(), fight.hurt_left()),
+                (0.0, 0.0),
+                "not the player"
+            );
+            fight.game.fly(0.5);
+            assert_eq!(fight.count::<Flash>(), 0);
+
+            // Several in the same tick, and late ones at what is no longer there.
+            for _ in 0..5 {
+                fight.request(player, Team::Player, enemy, 60.0);
+            }
+            fight.tick();
+            let pieces = fight.count::<Blast>();
+            assert_eq!(fight.count::<Flash>(), 1, "of the hit before the last");
+            assert!((5..60).contains(&pieces), "{pieces}");
+            let world = fight.game.app.world_mut();
+            let mut lights = world.query::<(&Blast, &PointLight, &Transform)>();
+            let (_, _, place) = lights.single(world).expect("one explosion");
+            assert!(place.translation.distance(PLACE) < 20.0);
+            fight.request(player, Team::Player, enemy, 60.0);
+            fight.game.fly(1.0);
+            assert!(fight.count::<Blast>() <= pieces);
+            assert_eq!(fight.trauma(), 0.0, "far away");
+            let world = fight.game.app.world();
+            assert_ne!(world.get::<Visibility>(player), Some(&Visibility::Hidden));
+            fight.game.fly(12.0);
+            assert_eq!(fight.count::<Blast>(), 0);
+        }
+    }
+
+    #[test]
+    fn a_hit_on_the_player_is_felt_for_a_moment() {
+        let mut fight = Fight::new();
+        let (player, enemy) = (fight.player, fight.enemy());
+        let before = fight.game.flight();
+        fight.request(enemy, Team::Enemy, player, 8.0);
+        fight.game.frames(1);
+        assert_eq!((fight.count::<Flash>(), fight.count::<Blast>()), (1, 0));
+        assert_eq!((fight.trauma(), fight.hurt_left()), (JOLT, 1.0));
+        // The spark stays on the aircraft.
+        let world = fight.game.app.world_mut();
+        let spark = world.query_filtered::<&Transform, With<Flash>>();
+        let spark = { spark }.single(world).unwrap().translation;
+        assert!(spark.distance(before.position) < 5.0);
+
+        // A pause holds it.
+        fight.game.tap(KeyCode::Escape);
+        let held = fight.hurt_left();
+        fight.game.fly(5.0);
+        assert_eq!((fight.hurt_left(), fight.count::<Flash>()), (held, 1));
+        fight.game.tap(KeyCode::Escape);
+        fight.game.fly(0.7);
+        assert_eq!((fight.hurt_left(), fight.count::<Flash>()), (0.0, 0));
+
+        // A friend that is hit is not the player.
+        let friend = fight.spawn_at(Team::Player, PLACE);
+        fight.game.fly(3.0);
+        let calm = fight.trauma();
+        fight.request(enemy, Team::Enemy, friend, 8.0);
+        fight.game.frames(1);
+        assert!(fight.trauma() <= calm && fight.hurt_left() == 0.0);
+
+        // Nothing of it is left after a restart.
+        fight.request(enemy, Team::Enemy, player, 8.0);
+        fight.game.frames(1);
+        assert_eq!(fight.hurt_left(), 1.0);
+        fight.game.tap(KeyCode::KeyR);
+        assert_eq!((fight.hurt_left(), fight.trauma()), (0.0, 0.0));
+        assert_eq!(fight.count::<Flash>(), 0);
+    }
+
+    #[test]
+    fn the_end_of_the_player_is_one_explosion() {
+        let mut fight = Fight::new();
+        let (player, enemy) = (fight.player, fight.enemy());
+        for _ in 0..3 {
+            fight.request(enemy, Team::Enemy, player, 60.0);
+        }
+        fight.game.frames(1);
+        let world = fight.game.app.world_mut();
+        let lights = world.query_filtered::<(), (With<Blast>, With<PointLight>)>();
+        assert_eq!({ lights }.iter(world).count(), 1);
+        assert_eq!(world.get::<Visibility>(player), Some(&Visibility::Hidden));
+        assert_eq!(fight.trauma(), 1.0);
+        fight.game.tap(KeyCode::KeyR);
+        assert_eq!((fight.count::<Blast>(), fight.count::<Flash>()), (0, 0));
+    }
 
     #[test]
     fn a_tracer_grows_out_of_the_nose_and_stays_visible_far_away() {
@@ -1128,6 +1310,8 @@ mod tests {
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<EffectAssets>();
         world.init_resource::<Messages<Impact>>();
+        world.init_resource::<Messages<Hit>>();
+        world.insert_resource(State::new(GameState::Flying));
         let start = FlightState::start(&Tuning::default().flight);
         world.spawn((Player, Shown::new(&start)));
         // An enemy: a second aircraft in the picture.
@@ -1169,6 +1353,38 @@ mod tests {
     }
 
     #[test]
+    fn only_the_end_of_the_player_ends_the_trails() {
+        let (mut world, _) = sky();
+        let node = world.spawn(Transform::from_xyz(0.0, 500.0, 0.0)).id();
+        let trail = Trail {
+            kind: TrailKind::Engine,
+            anchor: node,
+            points: default(),
+        };
+        let mesh = Mesh3d(world.resource_mut::<Assets<Mesh>>().add(empty_ribbon(4)));
+        let trail = world.spawn((trail, mesh)).id();
+        let newest = |world: &mut World| {
+            world.get_mut::<Transform>(node).unwrap().translation.z -= 50.0;
+            pass(world, 0.02);
+            let points = &world.get::<Trail>(trail).unwrap().points;
+            points.front().unwrap().position.z
+        };
+        assert_eq!(newest(&mut world), -49.0, "a metre behind the node");
+        // Somebody else explodes.
+        world.spawn(Blast {
+            age: 0.0,
+            life: 9.0,
+            velocity: Vec3::ZERO,
+            gravity: 0.0,
+            scale: (1.0, 1.0),
+            puff: None,
+        });
+        assert_eq!(newest(&mut world), -99.0);
+        world.insert_resource(State::new(GameState::Crashed));
+        assert_eq!(newest(&mut world), -99.0, "nothing new behind a wreck");
+    }
+
+    #[test]
     fn an_impact_flashes_once() {
         let (mut world, _) = sky();
         let flashes = |world: &mut World| world.query::<&Flash>().iter(world).count();
@@ -1190,6 +1406,7 @@ mod tests {
         world.insert_resource(Aircraft::F14);
         world.insert_resource(EffectAssets {
             boom: 0.8,
+            hurt: 0.8,
             was_supersonic: true,
             ..default()
         });
@@ -1224,11 +1441,16 @@ mod tests {
             points: default(),
         });
         let smoke = smoke.id();
-        world.spawn(Flash::default());
+        world.spawn(Flash {
+            age: 0.0,
+            life: 1.0,
+            radius: 1.0,
+            velocity: Vec3::ZERO,
+        });
         world.run_system_once(reset).unwrap();
 
         let effects = world.resource::<EffectAssets>();
-        assert!(effects.boom == 0.0 && !effects.was_supersonic);
+        assert!(effects.boom == 0.0 && effects.hurt == 0.0 && !effects.was_supersonic);
         assert_eq!(world.get::<Visibility>(jet), Some(&Visibility::Inherited));
         assert_eq!(world.get::<Pose>(jet), Some(&neutral));
         assert!(world.get::<Trail>(trail).unwrap().points.is_empty());

@@ -51,6 +51,7 @@ is not part of the repository.
 | `src/enemy.rs` | enemies: the pilot, its phases, its attacks and its `Stick`, their start places and colour |
 | `src/missile.rs` | missiles left on an aircraft (`Rack`), launch, flight, hits |
 | `src/camera.rs`, `src/hud.rs`, `src/effects.rs` | what is seen; they only read the simulation |
+| `src/sound.rs`, `tools/build_sounds.py` | what is heard: outcomes become a `Cue`, a cue becomes a `Voice`; and where the files come from |
 | `src/aircraft.rs` | the F-14 and F-16 models and their moving parts |
 | `src/terrain.rs`, `src/environment.rs`, `src/landmarks.rs` | the world |
 | `src/config.rs`, `assets/config/tuning.ron` | all tuning values, with limits |
@@ -68,6 +69,10 @@ is not part of the repository.
 - **No attack without a warning.** An enemy goes through `Attack::Aim` before `Attack::Fire`, and `think` decides who may begin. New enemy
   weapons use the same way, so that the limit of attackers and the pauses count for them too.
 - **One way to do damage:** write a `DamageRequest`. `Hit` is the answer. Effects, sound and instruments read `Hit` and never change health.
+- **One outcome, one effect, one sound.** The last `Hit` of an enemy is its explosion; the end of the player is always `Crashed`, never a `Hit`. Ask for
+  `hit.target`, not for the team, to know whether it was the player.
+- **Every sound ends by itself.** A `Voice` counts its own time and there are at most four of a kind, because without a sound device Bevy plays and
+  removes nothing. Keep the length in `Cue::sound` and in the file the same.
 - **The end of a flight** always goes through `flight::crash`. After it nothing counts any more, not even in the rest of the frame.
 - **A pause stops virtual time**, and the fight with it. Use `Time`, not `Time<Real>`.
 - **A restart leaves nothing behind.** Whatever a feature creates is removed in `combat::reset` or `effects::reset`. A test counts the entities.

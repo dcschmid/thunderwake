@@ -14,16 +14,17 @@ lists the build, the tests and what is still open.
 
 - Linux (Wayland or X11) or Windows 10/11, 64 bit
 - A GPU with an up-to-date Vulkan driver (Windows can also use DirectX 12)
+- For sound on Linux: ALSA (`alsa-lib` or `libasound2`, part of every usual desktop). Without a sound device the game runs silently
 - To build: Rust 1.97.1 or newer; a full build needs several GB of disk space
 
 Linux build packages:
 
 ```sh
-# Fedora (verified in a clean Fedora 45 container)
-sudo dnf install gcc pkgconf-pkg-config systemd-devel wayland-devel libxkbcommon-devel
+# Fedora (verified in a clean Fedora 45 container, before alsa-lib-devel was needed)
+sudo dnf install gcc pkgconf-pkg-config systemd-devel wayland-devel libxkbcommon-devel alsa-lib-devel
 
 # Debian / Ubuntu (not verified)
-sudo apt install gcc pkg-config libudev-dev libwayland-dev libxkbcommon-dev
+sudo apt install gcc pkg-config libudev-dev libwayland-dev libxkbcommon-dev libasound2-dev
 ```
 
 Windows needs the Visual Studio Build Tools with the "Desktop development with C++" workload.
@@ -45,7 +46,7 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 | `--windowed`, `--size 1600x900` | window instead of borderless fullscreen |
 | `--no-vsync` | uncapped frame rate |
 | `--aircraft f16` | fly the F-16 instead of the F-14 |
-| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack |
+| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one. Under X11 this only works with the GPU that
 draws the desktop; with the other one the game stops at the start. Wayland has no such limit.
@@ -86,7 +87,8 @@ cargo run --release -- --script tools/target_practice.txt
 
 Three motionless enemies hang ahead of the start, the nearest one 1500 m away, and a friend who cannot be hit. The cannon reaches about 1500 m at cruising speed and never runs out of
 ammunition. Shots go exactly where the aircraft flies, not where its nose seems to point in a climb or turn. Thirteen hits bring a
-target down, R brings everybody back. There is no hit effect yet: the terminal prints a line for every hit.
+target down, R brings everybody back. Every hit sparks and ticks, and an aircraft that is destroyed explodes. The bar under the name of the
+target shows how much health it has left.
 
 K or G chooses a target, those ahead first and the nearest of them before the others. Each further press moves on to the next one. Keep
 the target within 20 degrees of your flight path and 3000 m (1.6 NM), and the bracket closes in on it. After 0.8 seconds it is locked: the
@@ -112,7 +114,8 @@ from side to side in front of you for a few seconds and comes back. It stays abo
 Enemies attack with the same cannon as yours, but always with a warning. `ENEMY AIMING` at the top says from where, and a light grows at the
 nose of the enemy. About a second later it says `UNDER FIRE`, and pink shots come for less than a second. Turn hard as soon as you see the warning, and
 nearly all of them miss. Only one enemy attacks at a time, there is a pause after every attack, and none in the first six seconds. Each hit takes 8 of
-your 100 health, so the thirteenth ends the flight. There is no health display yet: the terminal prints a line for every hit.
+your 100 health, so the thirteenth ends the flight. `HEALTH` above the speed shows what is left and turns red at 30 % or less. After a hit the edge of the
+picture is red for half a second. The warning, the shots and every hit can also be heard.
 
 Choosing, locking, cannon and missiles work as in target practice. R brings everybody back. The terminal prints a line whenever an enemy
 begins with something else. How hard they are to fight is set by the attack values in the section `enemy` of `assets/config/tuning.ron`.
@@ -131,11 +134,12 @@ flight model: [docs/aircraft/flight-values.md](docs/aircraft/flight-values.md).
 
 ## Tuning
 
-All flight, combat, gamepad, camera and graphics values are in `assets/config/tuning.ron`, with comments. The flight
+All flight, combat, gamepad, camera, graphics and sound values are in `assets/config/tuning.ron`, with comments. The flight
 values exist twice, as `f14` and `f16`.
 Edit the file while the game runs and press R to apply everything except the `graphics` section,
 which is read at start-up. If the file contains an impossible value, the game keeps the values in use
-and names the reason on the screen and in the terminal. For slower GPUs, set `antialiasing: 1` first.
+and names the reason on the screen and in the terminal. For slower GPUs, set `antialiasing: 1` first. `volume` in the section `sound` sets
+the loudness of everything, 0.0 is silent.
 
 ## Assets and licences
 
@@ -146,6 +150,7 @@ and names the reason on the screen and in the terminal. For slower GPUs, set `an
 | Gerald Ford aircraft carrier (rescaled) | [Uxman](https://sketchfab.com/Usman1684) | CC BY 4.0 |
 | Ground textures | [Poly Haven](https://polyhaven.com) | CC0 |
 | B612 Mono font | The B612 Project Authors | SIL OFL 1.1 |
+| Sounds | made for this project by `tools/build_sounds.py` | - |
 
 All of these allow commercial use. CC BY requires the attribution in
 [`assets/CREDITS.md`](assets/CREDITS.md), which lists sources, links and changes. Everything else
@@ -171,7 +176,7 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 167 passed (2026-12-24) |
+| `cargo test` | 193 passed (2026-12-24) |
 | Keyboard: every control in the running game | 12 of 12 passed; the cannon keys J and F, the target keys K and G and the missile keys L and V on 2026-12-24 |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |
@@ -187,7 +192,7 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
   mountains may need `antialiasing: 1`.
 - Only one person has flown the game so far, in short sessions on the RTX 5070. The flight values of the F-16 are
   calculated from data of the real aircraft; no detailed feedback on them yet. No physical gamepad was tested.
-- No sound.
+- Only the fight can be heard. There is no engine sound, no wind and no music.
 - Trees and town houses have no collision.
 - You cannot land; touching the runway or the carrier deck counts as a crash.
 - Aircraft names, markings and trademarks were not legally reviewed for a commercial release.

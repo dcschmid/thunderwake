@@ -350,6 +350,11 @@ pub mod tests {
             });
         }
 
+        /// At least one tick at every frame rate, and at least one frame.
+        pub fn tick(&mut self) {
+            self.game.frames((self.game.fps / 60.0).ceil() as usize);
+        }
+
         /// The player hits the target, which is over in the next frame.
         fn shoot(&mut self, target: Entity, amount: f32) {
             self.request(self.player, Team::Player, target, amount);

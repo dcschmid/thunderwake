@@ -10,7 +10,9 @@ use crate::{
     GameState,
     aircraft::ModelProblem,
     camera::{CameraMode, Rig},
+    combat::Health,
     config::Tuning,
+    effects::EffectAssets,
     enemy::{Attack, Pilot},
     flight::{FEET, FlightState, KNOTS, Player, SPEED_OF_SOUND, Shown, wrap_angle},
     input::Actions,
@@ -33,6 +35,10 @@ const BRACKET: f32 = 52.0;
 /// Its size when the lock begins to build up. It closes in on the target from there.
 const BRACKET_OPEN: f32 = 2.0;
 const METRES_PER_MILE: f32 = 1852.0;
+/// With so much health or less, in percent, the instruments call it low.
+const LOW_HEALTH: f32 = 30.0;
+/// The edge of the picture right after a hit. Dark, because light red glares above dark water.
+const HURT_EDGE: Color = Color::srgba(0.62, 0.05, 0.03, 0.4);
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Readout {
@@ -62,6 +68,21 @@ pub struct AttackWarning;
 /// How many missiles are left, and whether one can leave now.
 #[derive(Component)]
 pub struct MissileStatus;
+/// Health of the player as a number, with a word when it is low.
+#[derive(Component)]
+pub struct HealthStatus;
+/// A bar that shows how much health is left.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum HealthBar {
+    Player,
+    Target,
+}
+/// The groove of the bar of the target. It is only there while a target is chosen.
+#[derive(Component)]
+pub struct TargetHealth;
+/// Red edge of the picture after a hit on the player.
+#[derive(Component)]
+pub struct HurtEdge;
 /// Follows the target through the picture.
 #[derive(Component)]
 pub struct Bracket;
@@ -102,6 +123,19 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
         position_type: PositionType::Absolute,
         ..node
     };
+
+    // Under everything else, and clear in the middle.
+    commands.spawn((
+        HurtEdge,
+        corner(Node {
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        }),
+        BackgroundGradient::default(),
+        GlobalZIndex(-2),
+        Visibility::Hidden,
+    ));
 
     // Compass tape
     commands
@@ -242,6 +276,45 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                 });
         });
 
+    // Health, above the speed
+    let groove = BackgroundColor(Color::srgba(0.86, 0.96, 0.90, 0.16));
+    let bar = |kind: HealthBar| {
+        (
+            kind,
+            Node {
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            },
+            BackgroundColor(INK),
+        )
+    };
+    commands
+        .spawn(corner(Node {
+            left: px(34),
+            bottom: px(166),
+            width: px(240),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(5),
+            padding: UiRect::axes(px(16), px(8)),
+            border_radius: BorderRadius::all(px(4)),
+            ..default()
+        }))
+        .insert(BackgroundColor(PLATE))
+        .with_children(|panel| {
+            panel.spawn((HealthStatus, text("", 15.0, true, INK)));
+            panel
+                .spawn((
+                    Node {
+                        width: percent(100),
+                        height: px(7),
+                        ..default()
+                    },
+                    groove,
+                ))
+                .with_child(bar(HealthBar::Player));
+        });
+
     // Altitude, bottom right
     commands
         .spawn(corner(Node {
@@ -286,6 +359,19 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                 ))
                 .with_children(|plate| {
                     plate.spawn((TargetStatus, text("", 15.0, true, FAINT)));
+                    plate
+                        .spawn((
+                            TargetHealth,
+                            Node {
+                                width: px(150),
+                                height: px(5),
+                                margin: UiRect::vertical(px(3)),
+                                display: Display::None,
+                                ..default()
+                            },
+                            groove,
+                        ))
+                        .with_child(bar(HealthBar::Target));
                     plate.spawn((MissileStatus, text("", 15.0, true, FAINT)));
                 });
             bottom.spawn((
@@ -689,6 +775,80 @@ pub fn warn_of_attack(
     visibility.set_if_neq(Visibility::Inherited);
 }
 
+/// Health of the player and of the chosen target, and the red edge after a hit. A target that is gone has
+/// no health any more, and its bar disappears with it.
+pub fn show_health(
+    state: Res<State<GameState>>,
+    tuning: Res<Tuning>,
+    targeting: Res<Targeting>,
+    effects: Res<EffectAssets>,
+    player: Single<&Health, With<Player>>,
+    others: Query<&Health, Without<Player>>,
+    status: Single<(&mut Text, &mut TextColor), With<HealthStatus>>,
+    mut groove: Single<&mut Node, (With<TargetHealth>, Without<HealthBar>)>,
+    mut bars: Query<(&HealthBar, &mut Node, &mut BackgroundColor)>,
+    edge: Single<(&mut BackgroundGradient, &mut Visibility), With<HurtEdge>>,
+) {
+    // In percent.
+    let own = player.left() * 100.0 / tuning.combat.player_health;
+    let target = targeting
+        .state()
+        .and_then(|(target, _)| others.get(target).ok())
+        .map(|health| health.left() * 100.0 / tuning.combat.enemy_health);
+
+    let (mut text, mut color) = status.into_inner();
+    // Never 0 as long as the aircraft flies.
+    let left = own.ceil();
+    let word = if own <= LOW_HEALTH { "  LOW" } else { "" };
+    let line = format!("HEALTH {left:.0} %{word}");
+    if text.0 != line {
+        text.0 = line;
+    }
+    let tint = |left: f32| if left <= LOW_HEALTH { RED } else { INK };
+    color.set_if_neq(TextColor(tint(own)));
+
+    let display = if target.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if groove.display != display {
+        groove.display = display;
+    }
+    for (kind, mut node, mut color) in &mut bars {
+        let (left, tint) = match kind {
+            HealthBar::Player => (own, tint(own)),
+            // Little left of an enemy is no reason for an alarm.
+            HealthBar::Target => (target.unwrap_or(0.0), INK),
+        };
+        let width = percent(left.clamp(0.0, 100.0));
+        if node.width != width {
+            node.width = width;
+        }
+        color.set_if_neq(BackgroundColor(tint));
+    }
+
+    let (mut gradient, mut visibility) = edge.into_inner();
+    // Drawn once behind the title, without any colour. Otherwise the graphics card only gets ready for it at
+    // the first hit, and is too late for that one.
+    if effects.hurt <= 0.0 && *state.get() != GameState::Loading {
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    }
+    visibility.set_if_neq(Visibility::Inherited);
+    let red = |share: f32| HURT_EDGE.with_alpha(share * HURT_EDGE.alpha() * effects.hurt);
+    *gradient = RadialGradient::new(
+        UiPosition::CENTER,
+        RadialGradientShape::FarthestCorner,
+        vec![
+            ColorStop::new(red(0.0), percent(78)),
+            // 100 are the sides of the picture, so this is almost in the corners.
+            ColorStop::new(red(1.0), percent(135)),
+        ],
+    )
+    .into();
+}
+
 /// The line under the target. `READY` means that the button launches one now.
 pub fn count_missiles(
     targeting: Res<Targeting>,
@@ -760,7 +920,10 @@ mod tests {
     use bevy::camera::ScalingMode;
 
     use super::*;
-    use crate::combat::tests::{Fight, PLACE};
+    use crate::combat::{
+        Team,
+        tests::{Fight, PLACE},
+    };
 
     #[test]
     fn layout_keeps_its_size_in_common_windows_and_follows_others() {
@@ -885,6 +1048,95 @@ mod tests {
             let mut frames = world.query_filtered::<&Visibility, With<BracketFrame>>();
             *frames.single(world).unwrap() != Visibility::Hidden
         }
+    }
+
+    impl Fight {
+        /// The line of the player, and the length of both bars in percent. `None` for a hidden one.
+        fn health_shown(&mut self) -> (String, f32, Option<f32>) {
+            let world = self.game.app.world_mut();
+            let mut line = world.query_filtered::<&Text, With<HealthStatus>>();
+            let line = line.single(world).unwrap().0.clone();
+            let mut bars = world.query::<(&HealthBar, &Node)>();
+            let mut length = |wanted: HealthBar| {
+                let mut found = bars.iter(world).filter(|(kind, _)| **kind == wanted);
+                match found.next().unwrap().1.width {
+                    Val::Percent(share) => share,
+                    other => panic!("{other:?}"),
+                }
+            };
+            let (own, target) = (length(HealthBar::Player), length(HealthBar::Target));
+            let mut groove = world.query_filtered::<&Node, With<TargetHealth>>();
+            let there = groove.single(world).unwrap().display != Display::None;
+            (line, own, there.then_some(target))
+        }
+
+        fn edge(&mut self) -> bool {
+            let world = self.game.app.world_mut();
+            let mut edge = world.query_filtered::<&Visibility, With<HurtEdge>>();
+            *edge.single(world).unwrap() != Visibility::Hidden
+        }
+    }
+
+    #[test]
+    fn health_of_the_player_and_of_the_target_are_shown() {
+        let mut fight = Fight::new();
+        let (player, enemy) = (fight.player, fight.enemy());
+        let shown = |line: &str, own, target| (line.to_string(), own, target);
+        assert_eq!(fight.health_shown(), shown("HEALTH 100 %", 100.0, None));
+        assert!(!fight.edge());
+        fight.request(enemy, Team::Enemy, player, 8.0);
+        fight.game.frames(1);
+        assert_eq!(fight.health_shown(), shown("HEALTH 92 %", 92.0, None));
+        assert!(fight.edge());
+        fight.game.fly(1.0);
+        assert!(!fight.edge());
+        fight.request(enemy, Team::Enemy, player, 62.0);
+        fight.game.frames(1);
+        assert_eq!(fight.health_shown(), shown("HEALTH 30 %  LOW", 30.0, None));
+        // Alive is never zero.
+        fight.request(enemy, Team::Enemy, player, 29.9);
+        fight.game.frames(1);
+        assert_eq!(fight.health_shown().0, "HEALTH 1 %  LOW");
+
+        fight.game.place(PLACE + Vec3::Z * 1500.0, 0.0, 190.0);
+        fight.game.tap(KeyCode::KeyK);
+        fight.game.frames(1);
+        assert_eq!(fight.health_shown().2, Some(100.0));
+        fight.request(player, Team::Player, enemy, 40.0);
+        fight.game.frames(1);
+        let (_, own, target) = fight.health_shown();
+        assert!(own < 1.0 && target == Some(60.0), "{own}, {target:?}");
+        // Gone, by a shot and by somebody else.
+        fight.request(player, Team::Player, enemy, 60.0);
+        fight.game.frames(1);
+        assert_eq!(fight.health_shown().2, None);
+        fight.game.tap(KeyCode::KeyR);
+        assert_eq!(fight.health_shown(), shown("HEALTH 100 %", 100.0, None));
+        fight.game.place(PLACE + Vec3::Z * 1500.0, 0.0, 190.0);
+        fight.game.tap(KeyCode::KeyK);
+        assert_eq!(fight.health_shown().2, Some(100.0));
+        let enemy = fight.enemy();
+        fight.game.app.world_mut().despawn(enemy);
+        fight.game.frames(1);
+        assert_eq!(fight.health_shown().2, None);
+
+        fight.request(Entity::PLACEHOLDER, Team::Enemy, player, 500.0);
+        fight.game.frames(1);
+        assert_eq!(fight.health_shown(), shown("HEALTH 0 %  LOW", 0.0, None));
+        fight.game.tap(KeyCode::KeyR);
+        assert!(!fight.edge());
+
+        // Behind the title it is drawn without any colour, so that the first hit finds it ready.
+        let mut next = fight.game.app.world_mut().resource_mut::<NextState<_>>();
+        next.set(GameState::Loading);
+        fight.game.frames(1);
+        assert!(fight.edge());
+        let world = fight.game.app.world_mut();
+        let mut edge = world.query_filtered::<&BackgroundGradient, With<HurtEdge>>();
+        let Gradient::Radial(edge) = &edge.single(world).unwrap().0[0] else {
+            panic!("a radial gradient");
+        };
+        assert!(edge.stops.iter().all(|stop| stop.color.alpha() == 0.0));
     }
 
     #[test]

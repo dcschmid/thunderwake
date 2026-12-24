@@ -56,7 +56,10 @@ impl Session {
             AssetPlugin::default(),
         ))
         .init_asset::<Font>()
-        .init_asset::<WorldAsset>();
+        .init_asset::<WorldAsset>()
+        .init_asset::<Mesh>()
+        .init_asset::<environment::PuffMaterial>()
+        .init_asset::<AudioSource>();
         states(&mut app);
         flight::plugin(&mut app);
         combat::plugin(&mut app);
@@ -69,7 +72,7 @@ impl Session {
             .init_resource::<DiagnosticsStore>()
             .init_resource::<effects::EffectAssets>()
             .insert_resource(Terrain::flat(0.0))
-            .add_systems(Startup, (camera::setup, hud::setup))
+            .add_systems(Startup, (camera::setup, hud::setup, sound::setup))
             .add_systems(
                 PreUpdate,
                 input::read_input.after(bevy::input::InputSystems),
@@ -80,10 +83,18 @@ impl Session {
                     camera::toggle_mode,
                     flight::show,
                     camera::follow,
+                    effects::explode,
+                    effects::draw_missiles,
+                    effects::update_trails,
+                    effects::flash,
+                    effects::update_explosions,
                     hud::update,
                     hud::mark_target,
                     hud::count_missiles,
                     hud::warn_of_attack,
+                    hud::show_health,
+                    sound::update,
+                    sound::play,
                 )
                     .chain()
                     .after(change_state),

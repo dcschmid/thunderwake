@@ -21,6 +21,7 @@ pub struct Tuning {
     pub input: InputTuning,
     pub camera: CameraTuning,
     pub graphics: GraphicsTuning,
+    pub sound: SoundTuning,
     /// Why the file could not be used the last time it was read.
     pub problem: Option<String>,
 }
@@ -35,6 +36,7 @@ struct TuningFile {
     input: InputTuning,
     camera: CameraTuning,
     graphics: GraphicsTuning,
+    sound: SoundTuning,
 }
 
 /// One complete set of flight values per aircraft.
@@ -194,6 +196,12 @@ pub struct GraphicsTuning {
     pub motion_blur: bool,
 }
 
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SoundTuning {
+    pub volume: f32,
+}
+
 impl Tuning {
     pub fn built_in(aircraft: Aircraft) -> Self {
         Self::parse(DEFAULTS, aircraft).expect("built-in tuning.ron is valid")
@@ -230,6 +238,7 @@ impl Tuning {
             ("", file.combat.limits()),
             ("enemy: ", file.enemy.limits()),
             ("", file.input.limits()),
+            ("", file.sound.limits()),
         ];
         for (set, limits) in sets {
             for (name, value, allowed) in limits {
@@ -253,6 +262,7 @@ impl Tuning {
             input: file.input,
             camera: file.camera,
             graphics: file.graphics,
+            sound: file.sound,
             problem: None,
         })
     }
@@ -320,6 +330,12 @@ impl EnemyTuning {
             ("attack_gap", self.attack_gap, 0.0..=60.0),
             ("aim_error", self.aim_error, 0.0..=500.0),
         ]
+    }
+}
+
+impl SoundTuning {
+    fn limits(&self) -> Limits {
+        vec![("volume", self.volume, 0.0..=1.0)]
     }
 }
 
@@ -475,6 +491,7 @@ pub mod tests {
             ("attack_pause", "0.0"),
             ("attack_gap", "-1.0"),
             ("aim_error", "-1.0"),
+            ("volume", "11.0"),
         ] {
             let error = with(Aircraft::F14, name, value).expect_err(name);
             assert!(error.contains(name) || name == "min_speed", "{error}");

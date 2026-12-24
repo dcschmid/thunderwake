@@ -20,7 +20,8 @@ podman run --rm --security-opt label=disable \
     docker.io/library/ubuntu:22.04 bash -euc '
         apt-get -qq update
         DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends \
-            gcc libc6-dev pkg-config libudev-dev libwayland-dev libxkbcommon-dev >/dev/null
+            gcc libc6-dev pkg-config libudev-dev libwayland-dev libxkbcommon-dev \
+            libasound2-dev >/dev/null
         PATH=/rust/bin:$PATH cargo build --release --locked --offline'
 
 stage=$(mktemp -d)

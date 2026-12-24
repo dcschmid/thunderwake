@@ -15,6 +15,7 @@ mod input;
 mod landmarks;
 mod loading;
 mod missile;
+mod sound;
 mod target;
 mod terrain;
 #[cfg(test)]
@@ -102,6 +103,7 @@ fn main() {
                 (aircraft::setup, effects::setup).chain(),
                 camera::setup,
                 hud::setup,
+                sound::setup,
             ),
         )
             .chain(),
@@ -135,8 +137,10 @@ fn main() {
                 hud::mark_target,
                 hud::count_missiles,
                 hud::warn_of_attack,
+                hud::show_health,
             )
                 .chain(),
+            (sound::update, sound::play).chain(),
         )
             .chain()
             .after(change_state),

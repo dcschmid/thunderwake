@@ -188,4 +188,7 @@
         shadow_map_size: 2048,
         motion_blur: true,
     ),
+    sound: (
+        volume: 0.8,                // of everything, 0.0 = silent, 1.0 = loudest
+    ),
 )
