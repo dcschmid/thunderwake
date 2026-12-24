@@ -5,7 +5,7 @@ islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 
 This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
 [step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles, flares and chaff, enemies that attack and a [test encounter](#test-encounters) with victory and defeat work. A normal flight has neither enemies nor missions
-yet. To shoot at something without a fight, see [target practice](#target-practice). Current version: 0.0.3, an internal pre-alpha. Its [release record](docs/release/0.0.3.md)
+yet. To shoot at something without a fight, see [target practice](#target-practice). Current version: 0.0.4, an internal pre-alpha. Its [release record](docs/release/0.0.4.md)
 lists the build, the tests and what is still open.
 
 ![The F-14 flying into the fjord, and the F-16 turning over the islands](docs/screenshot.jpg)

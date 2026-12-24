@@ -11,7 +11,8 @@ after 04.8. Flown by Daniel on 2026-12-24 in encounter A with the F-14 and accep
 **04.9 done** (integration, balancing, QA): three defects corrected, two values changed. The sprint is **CONDITIONAL**: encounter B and the last changes still have to be flown by a person, see
 [04.9](#049-integration-balancing-and-sprint-qa), which also describes the sprint as a whole. After it Daniel asked for
 [flares and chaff](#flares-and-chaff-and-missiles-of-enemies) for both sides, so enemies launch missiles now as well. Flown by Daniel on 2026-12-24 in encounter A with the F-16, won, and accepted ("danke passt").
-What keeps the sprint CONDITIONAL is encounter B, which **no person has flown yet**.
+What kept the sprint CONDITIONAL is encounter B, for which **no flight of a person is on record**. **04.10 done**: Daniel accepted
+[`v0.0.4`](#0410-mini-release-v004) on 2026-12-24. Sprint 04 is finished.
 
 ## 04.1 Combat foundation, teams and damage
 
@@ -1455,3 +1456,14 @@ All 288 fights were won.
 - Flares of an enemy were not released in that flight either.
 - With two enemies left and no missiles, only the cannon remains, as before.
 - For 04.10: `docs/release/README-player.md` has to name flares and chaff as well.
+
+## 04.10 Mini-release v0.0.4
+
+Start: `main` at `73adb9b`, working tree clean. No code, value or asset was changed; only the version number, the README of the archive and the documents of the release.
+
+- Build, archive, hashes, all checks and open points: [release record](release/0.0.4.md). Draft for the devlog: [0.0.4-devlog.md](release/0.0.4-devlog.md).
+- `docs/release/README-player.md` now names the weapons, flares and chaff, the encounters and the loop without a button. The open points of 04.1 to 04.9 about it are settled.
+- `tools/package_linux.sh` ran for the first time since the game has sound, without a change.
+
+**Status: released internally.** Everything that can be checked here without a person is PASS, and Daniel accepted rc.1 on 2026-12-24. There was no separate word on encounter B, so how it plays for a person
+stays an open point for the balancing in Sprint 11.
