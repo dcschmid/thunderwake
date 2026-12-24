@@ -51,6 +51,8 @@ impl Aircraft {
                 "body",
                 "wing_l",
                 "wing_r",
+                "spoiler_l",
+                "spoiler_r",
                 "stab_l",
                 "stab_r",
                 "rudder_l",
@@ -69,6 +71,8 @@ impl Aircraft {
                 "stab_r",
                 "flaperon_l",
                 "flaperon_r",
+                "slat_l",
+                "slat_r",
                 "rudder",
                 "anchor_nozzle",
                 "anchor_wingtip_l",
@@ -147,6 +151,10 @@ enum Surface {
     Stabilator,
     Rudder,
     Flaperon,
+    /// Flap on top of the F-14's wing, brakes the wing that goes down in a roll.
+    Spoiler,
+    /// Leading edge of the F-16's wing, sinks when the nose is pulled up.
+    Slat,
 }
 
 /// A moving part of the model.
@@ -169,6 +177,10 @@ impl Part {
             "rudder" | "rudder_l" | "rudder_r" => (Surface::Rudder, 1.0),
             "flaperon_l" => (Surface::Flaperon, -1.0),
             "flaperon_r" => (Surface::Flaperon, 1.0),
+            "spoiler_l" => (Surface::Spoiler, -1.0),
+            "spoiler_r" => (Surface::Spoiler, 1.0),
+            "slat_l" => (Surface::Slat, -1.0),
+            "slat_r" => (Surface::Slat, 1.0),
             _ => return None,
         };
         Some(Self {
@@ -195,6 +207,10 @@ impl Part {
                 ),
                 Surface::Rudder => Quat::from_rotation_y(0.35 * yaw),
                 Surface::Flaperon => Quat::from_rotation_x(-self.side * 0.35 * roll),
+                Surface::Spoiler => {
+                    Quat::from_rotation_x(-0.8 * (self.side * roll).max(0.0) * (1.0 - sweep))
+                }
+                Surface::Slat => Quat::from_rotation_x(-0.44 * pitch.max(0.0)),
             }
     }
 }
@@ -390,7 +406,7 @@ mod tests {
 
     #[test]
     fn both_models_load_complete_and_only_once() {
-        for (aircraft, parts, engines) in [(Aircraft::F14, 6, 2), (Aircraft::F16, 5, 1)] {
+        for (aircraft, parts, engines) in [(Aircraft::F14, 8, 2), (Aircraft::F16, 7, 1)] {
             let mut app = game(aircraft, asset_dir());
             assert_eq!(app.world().resource::<ModelProblem>().0, None);
             assert_eq!(count::<Part>(&mut app), parts);
@@ -440,17 +456,32 @@ mod tests {
                 "rudder"
             };
             let rest = rear(&mut app, rudder).x;
+            let wing_part = if aircraft == Aircraft::F14 {
+                "spoiler_r"
+            } else {
+                "slat_r"
+            };
+            let closed = rear(&mut app, wing_part).y;
             // Rolling into a right turn: right edges up, left ones down, rudder to the right.
             fly(&mut app, |s| (s.turn, s.turn_velocity) = (0.1, 3.0), 60);
             assert!(rear(&mut app, "stab_r").y > rear(&mut app, "stab_l").y + 0.1);
             if aircraft == Aircraft::F16 {
                 assert!(rear(&mut app, "flaperon_r").y > rear(&mut app, "flaperon_l").y + 0.3);
+            } else {
+                // Only the spoiler on the wing that goes down opens.
+                assert!(rear(&mut app, "spoiler_r").y > closed + 0.3);
+                assert!((rear(&mut app, "spoiler_l").y - closed).abs() < 0.01);
             }
             fly(&mut app, |s| s.turn = 1.0, 60);
             assert!(rear(&mut app, rudder).x > rest + 0.03);
             // Pulling up: both edges up.
             fly(&mut app, |s| s.climb_velocity = 0.8, 60);
             assert!(rear(&mut app, "stab_l").y > 0.1 && rear(&mut app, "stab_r").y > 0.1);
+            if aircraft == Aircraft::F16 {
+                // The leading edge sinks: seen from the hinge, the rear side rises.
+                assert!(rear(&mut app, "slat_l").y > closed + 0.2);
+                assert!(rear(&mut app, "slat_r").y > closed + 0.2);
+            }
         }
     }
 
@@ -477,10 +508,11 @@ mod tests {
             }
             // Never beyond the angles that were checked for clearance.
             for (node, neutral) in nodes.iter().zip(&neutral) {
-                let limit = if node.starts_with("wing") {
-                    48.0
-                } else {
-                    0.4f32.to_degrees()
+                let limit = match node.split('_').next() {
+                    Some("wing") => 48.0,
+                    Some("spoiler") => 0.8f32.to_degrees(),
+                    Some("slat") => 0.44f32.to_degrees(),
+                    _ => 0.4f32.to_degrees(),
                 };
                 let angle = rotation(&mut app, node)
                     .angle_between(*neutral)

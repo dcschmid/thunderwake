@@ -18,8 +18,8 @@ import numpy as np
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from aircraft_kit import (CHARTS, SUNLIT, Canvas, Part, Vector, arc, at, blade, box, chart, chord_points, curve, empty, join, line, mirror, noise,
-                          quarter, rounded, run, surface)
+from aircraft_kit import (CHARTS, SUNLIT, Canvas, Part, Vector, arc, at, blade, box, chart, chord_points, compressor, curve, empty, foil, join, line,
+                          mirror, noise, quarter, rod, rounded, run, segments, surface)
 
 HINGE_X, HINGE_Y = 10.95, 2.72
 STAB_PIVOT = (16.6, 2.0, -0.42)
@@ -64,7 +64,7 @@ def hull(part):
             s = arc(pts)
             rows.append(pts)
             uvs.append([(x, v - s[low]) for v in s])
-        part.grid(rows, chart("hull"), uvs, flip=side > 0)
+        part.grid(rows, chart("hull" if side > 0 else "hull_l"), uvs, flip=side > 0)
 
 
 CANOPY_W = curve((2.8, 0.02), (2.87, 0.14), (3.0, 0.25), (3.2, 0.34), (3.6, 0.43), (4.5, 0.51), (5.5, 0.535), (6.5, 0.515), (7.35, 0.47),
@@ -107,6 +107,9 @@ DECK_BORDER = curve((6.15, 0.05), (6.6, 0.12), (7.2, 0.3), (8, 0.55), (8.6, 0.65
                     (16.2, 0.45), (17.4, 0.32), (18.5, 0.2), (18.86, 0.12))            # width of the rounded border
 
 
+FAIRING = curve((10.7, 0), (11.4, 0.05), (12.2, 0.11), (13.0, 0.115), (13.8, 0.08), (14.9, 0.0), (18.86, 0))   # raised covers above the wing roots
+
+
 def deck_section(x, side):
     """Points of the upper and the lower half, from the edge to the centre line."""
     w, border, edge = DECK_W(x), DECK_BORDER(x), DECK_EDGE(x)
@@ -116,7 +119,8 @@ def deck_section(x, side):
     wide = float(np.interp(x, (9.5, 11.5), (0.25, 1.1)))
 
     def upper(y):
-        return top + (shoulder - top) * (y / flat) ** 2
+        bulge = min(max((0.72 - abs(y - 1.48)) / 0.34, 0), 1)
+        return top + (shoulder - top) * (y / flat) ** 2 + FAIRING(x) * bulge * bulge * (3 - 2 * bulge)
 
     def lower(y):
         mix = min(max((start - y) / wide, 0), 1)
@@ -127,7 +131,7 @@ def deck_section(x, side):
         y = flat + a * border
         up.append(at(x, side * y, edge + b * (upper(flat) - edge)))
         down.append(at(x, side * y, edge + b * (lower(flat) - edge)))
-    for k in (0.9, 0.78, 0.64, 0.5, 0.36, 0.22, 0.1, 0):                        # flat part
+    for k in (0.95, 0.89, 0.82, 0.74, 0.65, 0.56, 0.47, 0.38, 0.29, 0.2, 0.1, 0):                        # flat part
         up.append(at(x, side * flat * k, upper(flat * k)))
         down.append(at(x, side * flat * k, lower(flat * k)))
     return up, down
@@ -139,7 +143,7 @@ def deck(part):
     for side in (1, -1):
         tops, lows = zip(*(deck_section(x, side) for x in stations))
         tuv, luv = ([[(x, abs(p.x)) for p in row] for x, row in zip(stations, rows)] for rows in (tops, lows))
-        part.grid(tops, chart("deck_top"), tuv, flip=side > 0)
+        part.grid(tops, chart("deck_top" if side > 0 else "deck_top_l"), tuv, flip=side > 0)
         part.grid(lows, chart("deck_low"), luv, flip=side < 0)
         part.grid([tops[0], lows[0]], chart("deck_low"), [tuv[0], luv[0]], flip=side < 0)
         part.grid([tops[-1], lows[-1]], chart("tail_end"), [[(abs(q.x), q.z) for q in row] for row in (tops[-1], lows[-1])], flip=side > 0)
@@ -186,7 +190,7 @@ def nacelle(part):
     inner = [(8.6, 0.0, 0.0), (8.6, 0.022, -0.01), (8.6, 0.05, 0.03), (8.9, 0.085, 0.05), (9.6, 0.145, 0.1), (10.5, 0.24, 0.1), (11.6, 0.3, 0.1)]
     duct = [nacelle_ring(x, shrink=s, push=p) for x, s, p in inner]
     part.grid(duct, chart("duct"), unrolled(duct, inner), loop=True)
-    part.fan(duct[-1], chart("duct"), [(11.7 + p.x * 0.2, p.z * 0.2) for p in duct[-1]], flip=True)
+    compressor(part, duct[-1], Vector((0, 0.42, 0)))
 
 
 NOZZLE_X, NOZZLE_Y, NOZZLE_H = 18.3, 1.40, -0.43
@@ -212,6 +216,28 @@ def nozzle(part):
     part.grid(rings, chart("burner"), uvs, loop=True, flip=True)
 
 
+def details(part):
+    """Small parts on the centre line."""
+    # camera pod below the nose
+    rod(part, "pod", 0, [(1.93, 0.035, -1.055, 0.035), (1.96, 0.085, -1.055, 0.085), (2.02, 0.12, -1.055, 0.12), (2.12, 0.135, -1.05, 0.135), (2.6, 0.135, -1.04, 0.13), (2.95, 0.11, -1.02, 0.10),
+                         (3.3, 0.06, -0.98, 0.06), (3.5, 0.02, -0.95, 0.02)], n=16, corner=2.1)
+    # arresting hook between the engines
+    rod(part, "hook", 0, [(15.75, 0.02, -0.52, 0.02), (15.85, 0.055, -0.55, 0.05), (16.6, 0.05, -0.525, 0.045), (17.4, 0.045, -0.465, 0.04), (17.5, 0.08, -0.455, 0.045), (17.72, 0.08, -0.43, 0.045),
+                          (17.8, 0.04, -0.41, 0.03)])
+    blade(part, 8.6, 0.78, 0.16, 0.24)
+    blade(part, 12.35, 0.53, 0.13, 0.2)
+    blade(part, 4.3, 0.94, 0.15, 0.22, down=True)
+    blade(part, 6.4, 0.95, 0.13, 0.2, down=True)
+
+
+def probe(part):
+    """Air data probe beside the nose, right side."""
+    x = 2.45
+    rod(part, "probe", HULL_W(x) + 0.075, [(2.12, 0.006, -0.42, 0.006), (2.18, 0.016, -0.42, 0.016), (2.5, 0.018, -0.42, 0.018), (2.56, 0.008, -0.42, 0.008)], n=8, corner=2)
+    sections = [(y, x - 0.10 + d, x + 0.07 + d, 0.16, chord_points(4), (x - 0.10 + d, x + 0.07 + d)) for y, d in ((HULL_W(x) - 0.05, 0.05), (HULL_W(x) + 0.075, 0))]
+    surface(part, sections, lambda px, y, d: at(px, y, -0.42 + d), ("probe", "probe"), turn=True)
+
+
 # ------------------------------------------------------------------------------------- surfaces
 
 WING_LE = rounded(line((1.95, 11.05), (2.3, 10.6), (2.7, 10.45), (3.2, 10.55), (8.9, 12.65)),
@@ -226,13 +252,38 @@ def wing(part):
         x0, x1 = WING_LE(y), WING_TE(y)
         thick = np.interp(y, (1.95, 3.2, 8.9, 9.45, 9.77), (0.095, 0.098, 0.075, 0.07, 0.04))
         sections.append((y, x0, x1, thick, chord_points(14), (x0, x1)))
-    height = line((1.95, 0.235), (9.77, 0.25))
+    surface(part, sections, wing_place, ("wing_top", "wing_low"), turn=True)
 
-    def place(x, y, d):
-        x0, x1 = WING_LE(y), WING_TE(y)
-        c = (x - x0) / (x1 - x0)
-        return at(x, y, height(y) + d + 0.045 * c * (1 - c) * (x1 - x0) * 0.5)
-    surface(part, sections, place, ("wing_top", "wing_low"), turn=True)
+
+WING_H = line((1.95, 0.235), (9.77, 0.25))
+
+
+def wing_place(x, y, d):
+    x0, x1 = WING_LE(y), WING_TE(y)
+    c = (x - x0) / (x1 - x0)
+    return at(x, y, WING_H(y) + d + 0.045 * c * (1 - c) * (x1 - x0) * 0.5)
+
+
+SPOILER = line((3.5, 12.56), (8.2, 13.39))                                      # hinge line; it opens at its rear edge
+SPOILER_END = line((3.5, 12.815), (8.2, 13.565))
+
+
+def on_wing(x, y, lift):
+    x0, x1 = WING_LE(y), WING_TE(y)
+    return wing_place(x, y, foil((x - x0) / (x1 - x0), np.interp(y, (3.2, 8.9), (0.098, 0.075))) * (x1 - x0) + 0.004 + lift)
+
+
+def spoiler(part):
+    """The four spoiler panels of the right wing, moved as one; closed they lie on the wing."""
+    for i in range(4):
+        rows, uvs = [], []
+        for y in np.linspace(3.5 + 1.18 * i, 4.66 + 1.18 * i, 3):
+            a, b = SPOILER(y), SPOILER_END(y)
+            rows.append([on_wing(x, y, d) for x, d in ((a, -0.008), (a, 0.001), (a + 0.035, 0.009), (b - 0.035, 0.009), (b, 0.001), (b, -0.008), ((a + b) / 2, -0.008))])
+            uvs.append([(q, y) for q in (a - 0.012, a, a + 0.035, b - 0.035, b, b + 0.016, b + 0.15, b + 0.28)])
+        part.grid(rows, chart("spoiler"), uvs, loop=True, flip=True)
+        for r, flip in ((rows[0], True), (rows[-1], False)):
+            part.fan(r, chart("spoiler"), [(12.3 + p.y * 0.01, 3.0 + 0.1 * i + (0.05 if flip else 0) + p.z * 0.1) for p in r], flip=flip)
 
 
 STAB_LE = rounded(line((1.98, 14.75), (2.12, 14.75), (4.72, 17.68)), (4.6, 17.545), (4.72, 17.68), (4.86, 17.88), (4.95, 18.15), (4.985, 18.4))
@@ -278,7 +329,7 @@ def fin(part, tag):
 
 def rudder(part, tag):
     sections = []
-    for h in (RUDDER_LOW, 0.6, 1.0, 1.4, 1.9, RUDDER_TOP - 0.01):
+    for h in (RUDDER_LOW, 0.6, 1.0, 1.4, 1.9, RUDDER_TOP - 0.004):
         f, r = HINGE(h), FIN_TE(h)
         sections.append((h, f, r, np.interp(h, (0.05, 2.82), (0.046, 0.036)) * 0.97, chord_points(6), (FIN_LE(h), r)))
     surface(part, sections, fin_place(), (f"fin_{tag}_out", f"fin_{tag}_in"))
@@ -329,18 +380,18 @@ def in_engine(p):
 
 
 def buried(chart_id):
-    name = next(k for k, v in CHARTS.items() if v == chart_id)
+    name = next(k for k, v in CHARTS.items() if v == chart_id).removesuffix("_l")
     return {"hull": (in_deck,), "canopy": (in_hull, in_deck), "deck_top": (in_hull, in_engine), "deck_low": (in_hull, in_engine), "nacelle": (in_deck, in_hull),
-            "ventral": (in_engine,)}.get(name, (in_deck, in_engine) if name.startswith("fin") else ())
+            "ventral": (in_engine,), "pod": (in_hull,), "probe": (in_hull,)}.get(name, (in_deck, in_engine) if name.startswith("fin") else ())
 
 
 # ------------------------------------------------------------------------------------- assembly
 
 def build(fixed, moving, anchors):
     p = Part()
-    hull(p); canopy(p); deck(p); blade(p, 8.6, 0.78, 0.16, 0.24)
+    hull(p); canopy(p); deck(p); details(p)
     centre = p.finish("body", fixed, buried=buried)
-    p = Part(); nacelle(p); nozzle(p); ventral(p); engine_r = p.finish("engine_r", fixed, buried=buried)
+    p = Part(); nacelle(p); nozzle(p); ventral(p); probe(p); engine_r = p.finish("engine_r", fixed, buried=buried)
     p = Part(); fin(p, "r"); fin_r = p.finish("fin_r", fixed, buried=buried)
     p = Part(); fin(p, "l"); fin_l = p.finish("fin_l_source", fixed, buried=buried)
     mirrored = [mirror(engine_r, "engine_l", fixed), mirror(fin_l, "fin_l", fixed)]
@@ -353,10 +404,14 @@ def build(fixed, moving, anchors):
     rudder_axis = fin_place()(HINGE(RUDDER_TOP), RUDDER_TOP, 0) - rudder_foot
     p = Part(); rudder(p, "r"); rudder_r = p.finish("rudder_r", moving, rudder_foot, axis=rudder_axis)
     p = Part(); rudder(p, "l"); tmp = p.finish("rudder_l_source", moving, rudder_foot, axis=rudder_axis)
-    parts = [wing_r, stab_r, rudder_r, mirror(wing_r, "wing_l", moving), mirror(stab_r, "stab_l", moving), mirror(tmp, "rudder_l", moving)]
+    foot, head = on_wing(SPOILER(3.5), 3.5, 0), on_wing(SPOILER(8.2), 8.2, 0)
+    p = Part(); spoiler(p); spoiler_r = p.finish("spoiler_r", moving, foot, axis=head - foot, lateral=True)
+    own = ("wing_top", "stab_top", "spoiler")
+    wing_l, spoiler_l = mirror(wing_r, "wing_l", moving, own), mirror(spoiler_r, "spoiler_l", moving, own)
+    parts = [wing_r, stab_r, rudder_r, spoiler_r, wing_l, mirror(stab_r, "stab_l", moving, own), mirror(tmp, "rudder_l", moving), spoiler_l]
     bpy.data.objects.remove(tmp)
 
-    join(centre, (engine_r, fin_r, *mirrored), parts)
+    join(centre, (engine_r, fin_r, *mirrored), parts, below=((spoiler_r, wing_r), (spoiler_l, wing_l)))
     for side, s in (("r", 1), ("l", -1)):
         wing_obj = bpy.data.objects[f"wing_{side}"]
         empty(f"anchor_nozzle_{side}", at(NOZZLE_X, s * NOZZLE_Y, NOZZLE_H), centre, anchors)
@@ -375,6 +430,7 @@ GLASS, METAL, SOOT = "10161C", "5A5652", "14171A"
 
 SLAT = [(11.13, 3.45), (12.98, 8.85), (12.66, 8.93)]
 FLAP = [(12.62, 2.2), (13.66, 8.72), (14.05, 8.75)]
+STRIP = "7B7F74"                                                                # formation lights, switched off
 # Panel lines per chart: plane ("xy" from above, "xh" from the side) and polylines, taken from the drawing
 LINES = {
     "deck_top": ("xy", [[(6.9, 1.68), (10.5, 1.52)], box(11.3, 0.92, 13.8, 2.03), [(13.4, 0), (13.4, 0.42)], [(11.3, 0.42), (12.7, 0.42), (13.3, 0.62), (13.8, 1.0)], [(15.45, 0.66), (15.45, 2.1)],
@@ -384,12 +440,12 @@ LINES = {
     "deck_low": ("xy", [[(9.8, 0.7), (9.8, 0)], [(11.2, 0.75), (11.2, 0)], [(12.6, 0.75), (12.6, 0)], [(14.2, 0.8), (14.2, 0)], [(15.8, 0.8), (15.8, 0)],
                         [(9.8, 0.35), (16.7, 0.35)], [(16.9, 0.8), (16.9, 0)], [(8.2, 2.1), (10.4, 2.95)], [(10.4, 2.1), (10.4, 2.95)]]),
     "wing_top": ("xy", [SLAT, [(11.87, 5.58), (11.55, 5.7)], FLAP, [(12.38, 2.6), (13.03, 6.02), (13.4, 8.32), (13.6, 8.32)], [(12.5, 3.42), (13.72, 3.27)],
-                        [(13.03, 6.02), (13.95, 5.95)], [(12.7, 4.3), (12.95, 4.26)], [(12.86, 5.15), (13.1, 5.12)], [(13.2, 7.1), (13.42, 7.07)], [(11.5, 3.3), (12.6, 8.6)],
+                        [(13.03, 6.02), (13.95, 5.95)], [(12.7, 4.3), (12.95, 4.26)], [(12.86, 5.15), (13.1, 5.12)], [(13.2, 7.1), (13.42, 7.07)], [(11.46, 3.45), (12.9, 7.66)],
                         [(12.0, 6.6), (13.1, 6.45)]]),
     "wing_low": ("xy", [SLAT, [(11.87, 5.58), (11.55, 5.7)], FLAP, [(12.5, 3.42), (13.72, 3.27)], [(13.03, 6.02), (13.95, 5.95)], [(11.6, 4.5), (12.8, 4.4)], [(12.2, 7.2), (13.35, 7.1)]]),
     "stab_top": ("xy", [[(15.25, 2.0), (17.72, 4.42), (17.86, 4.72)], [(16.2, 2.0), (17.0, 3.1), (18.65, 3.35)], [(17.4, 2.0), (18.0, 3.2)]]),
     "stab_low": ("xy", [[(15.25, 2.0), (17.72, 4.42), (17.86, 4.72)], [(16.2, 2.0), (17.0, 3.1), (18.65, 3.35)]]),
-    "fin": ("xh", [[(15.5, 0.45), (17.78, 2.62), (18.8, 2.62)], [(16.2, 0.58), (17.45, 2.0), (18.0, 2.0)], [(16.6, 0.58), (16.6, 1.02)], [(17.35, 1.4), (18.4, 1.4)]]),
+    "fin": ("xh", [[(15.5, 0.45), (17.78, 2.62), (18.8, 2.62)], [(15.95, 0.80), (18.05, 0.80)], [(17.35, 1.4), (18.4, 1.4)]]),
     "hull": ("xh", [box(4.62, -0.8, 5.2, -0.22), box(4.18, -0.2, 4.34, -0.08), box(5.35, -0.24, 5.62, -0.1), box(2.6, -0.62, 3.6, -0.18), [(2.1, 0.02), (7.8, 0.3)], [(5.2, -0.55), (8.4, -0.5)],
                     box(6.3, -0.42, 7.1, -0.02)]),
     "nacelle": ("xh", [box(12.95, -1.02, 13.6, -0.5), [(9.05, -0.4), (12.3, -0.36), (16.7, -0.42)], box(10.2, -0.95, 11.6, -0.5), box(14.1, -1.0, 15.2, -0.55)]),
@@ -401,15 +457,16 @@ def paint(pos, nor, ids, density, ao):
     c = Canvas(pos, nor, ids, density, ao, SIDE)
     x, y, h, color, rough, metal, soft, on, fill, groove = c.x, c.y, c.h, c.color, c.rough, c.metal, c.soft, c.on, c.fill, c.groove
 
-    # large tone differences between panels and general wear, before the colour areas
-    tone = 0.034 * noise(x * 0.9, y * 0.9 + h * 0.7, 1) + 0.020 * noise(x * 3.1, y * 3.1 + h * 2.3, 2)
-    streak = noise(x * 0.45, (y + h * 0.8) * 9, 3) * 0.028
+    # large tone differences between panels and general wear, before the colour areas; t: sideways position with its sign
+    t = y * c.side
+    tone = 0.055 * noise(x * 0.9, t * 0.9 + h * 0.7, 1) + 0.032 * noise(x * 3.1, t * 3.1 + h * 2.3, 2)
+    streak = c.across(9, 3) * 0.035
 
     # camouflage with sprayed, soft borders
     c.camouflage(on("hull", "nacelle"), UPPER, LOWER, 0.50, -0.30)
     fill(on("nacelle") & (c.nor[..., 2] < 0.3), 1.0, LOWER)
-    fill(on("deck_top", "wing_top", "stab_top", "canopy"), 1.0, UPPER)
-    fill(on("deck_low", "wing_low", "stab_low", "ventral"), 1.0, LOWER)
+    fill(on("deck_top", "wing_top", "stab_top", "spoiler", "canopy"), 1.0, UPPER)
+    fill(on("deck_low", "wing_low", "stab_low", "ventral", "pod"), 1.0, LOWER)
     rough[:] = 0.6
     m = on("hull")
     color[m] *= 1 - 0.07 * soft(2.1 - x)[m][:, None]                              # radome, slightly darker material
@@ -422,6 +479,19 @@ def paint(pos, nor, ids, density, ao):
     glass = np.zeros(ids.shape, np.float32)
     glass[m] = soft(frame)
     fill(m, glass, GLASS, 0.09)
+    # matt field in front of the windscreen
+    m = on("hull")
+    fill(m, c.soft(np.minimum(np.minimum(x - 2.12, 2.98 - x), np.interp(x, (2.1, 2.98), (0.20, 0.42)) - y)) * (h > 0), "4A5056", 0.8)
+    # gun on the left side: opening, gas vents and traces of smoke
+    left = m & (c.side < 0)
+    fill(left, 0.75 * np.clip(1 - np.hypot((x - 4.05) / 1.15, (h + 0.60) / 0.16), 0, 1) ** 0.8 * np.clip((x - 3.25) / 0.2, 0, 1), SOOT, 0.8)
+    fill(left, np.clip((1 - np.hypot((x - 3.42) / 0.20, (h + 0.60) / 0.055)) * 5, 0, 1) * 0.95, SOOT, 0.7)
+    hole = np.clip(1 - np.hypot((x - 3.42) / 0.20, (h + 0.60) / 0.055), 0, 1) * left
+    c.height -= 0.022 * np.sqrt(hole)
+    c.clear = np.maximum(c.clear, np.maximum(c.soft(1 - np.hypot((x - 3.42) / 0.26, (h + 0.60) / 0.10)) * left, np.maximum(c.box(left, 3.74, 4.56, -0.74, -0.46, "xh"), c.box(on("hull"), 3.58, 4.46, 0.09, 0.18, "xh"))))
+    for q in np.arange(3.82, 4.5, 0.11):
+        c.height -= 0.006 * c.box(left, q, q + 0.05, -0.68, -0.52, "xh")
+        fill(left, c.box(left, q, q + 0.05, -0.68, -0.52, "xh") * 0.9, SOOT, 0.8)
     for name, facing in (("fin_r_out", 1), ("fin_l_in", 1), ("fin_r_in", -1), ("fin_l_out", -1)):
         c.number(name, "14", 0.95, 16.99, 1.41, facing, MARK)
     # engine parts
@@ -432,35 +502,81 @@ def paint(pos, nor, ids, density, ao):
     fill(m, depth, SOOT, 0.9)
     m = on("nozzle")
     fill(m, 1.0, METAL, 0.42, 0.75)
-    fill(m, 0.45 * np.clip((x - 17.7) / 0.6, 0, 1), "3A3634", 0.5, 0.7)
+    c.heat(m, (x - 17.4) / 0.9, np.arctan2(h - NOZZLE_H, y - 1.41) + math.pi, 14)
     m = on("nozzle_in", "burner")
     fill(m, 1.0, "4A443F", 0.7, 0.3)
     fill(m & on("nozzle_in"), 0.7 * np.clip((18.0 - x) / 0.8, 0, 1), "1E1B1A", 0.8, 0.2)
+    petal = (np.arctan2(h - NOZZLE_H, y - 1.41) + math.pi) / (2 * math.pi) * 14
+    rib = np.abs(petal - np.floor(petal) - 0.5)                                   # light petals with dark gaps
+    fill(on("nozzle_in"), np.clip((x - 17.5) / 0.5, 0, 1) * np.clip((0.40 - rib) / 0.1, 0, 1) * 0.55, "7D746B", 0.75, 0.2)
     m = on("burner")
     ring = np.abs(np.hypot(y - 1.4, h - NOZZLE_H) - 0.24)
-    fill(m, np.clip(1 - ring / 0.05, 0, 1) * 0.6, METAL, 0.5, 0.6)
+    fill(m, np.clip(1 - ring / 0.05, 0, 1) * 0.8, "8A8078", 0.5, 0.6)
+    spokes = np.abs(np.sin(6 * np.arctan2(h - NOZZLE_H, y - 1.4)))
+    fill(m, np.clip(1 - spokes / 0.12, 0, 1) * (ring > 0.05) * 0.6, "8A8078", 0.5, 0.6)
+    # compressor behind the intake
+    m = on("fan")
+    cy, ch = (float(np.mean(q[m])) for q in (y, h))
+    away = np.hypot(y - cy, h - ch)
+    fill(m, 1.0, "2B2E31", 0.5, 0.6)
+    fill(m, np.clip(np.sin(24 * (np.arctan2(h - ch, y - cy) + 0.9 * away)) * 1.5, 0, 1) * (away > 0.13) * 0.8, "6B7176", 0.4, 0.7)
+    fill(m, soft(0.125 - away), "7F868B", 0.4, 0.5)
+    fill(on("probe"), 1.0, METAL, 0.45, 0.6)
+    fill(on("hook"), 1.0, "4A4B4C", 0.5, 0.5)
+    m = on("pod")
+    fill(m, soft(2.03 - x), GLASS, 0.1)
     m = on("deck_top")                                                            # bleed air door behind the intake
     slot = np.minimum(np.minimum(x - 9.74, 10.30 - x), np.minimum(y - 0.88, 1.38 - y))
     bars = np.minimum.reduce([np.abs(x - q) for q in (9.83, 9.92, 10.01)])
     fill(m, soft(slot) * np.where(x > 10.12, 0.95, 0.1 + 0.6 * soft(0.016 - bars)).astype(np.float32), SOOT, 0.8)
     fill(on("tail_end"), 1.0, METAL, 0.5, 0.6)
+    bay = np.minimum(x - np.interp(y, (3.5, 8.2), (SPOILER(3.5), SPOILER(8.2))), np.interp(y, (3.5, 8.2), (SPOILER_END(3.5), SPOILER_END(8.2))) - x)
+    m = on("wing_top")                                                            # below the spoilers, seen only when they open
+    gap = np.abs((y - 3.5) % 1.18 - 0.58)                                         # not between the panels
+    fill(m, soft(np.minimum(np.minimum(bay - 0.035, 0.54 - gap), np.minimum(y - 3.52, 8.18 - y))), "3C474E", 0.8)
+    fill(on("spoiler") & (c.nor[..., 2] < -0.2), 1.0, "3C474E", 0.8)              # dark below, so that an open spoiler shows in the chase view
+    for q in np.arange(3.75, 8.1, 0.295):                                        # ribs inside
+        fill(m, soft(np.minimum(bay - 0.03, 0.02 - np.abs(y - q))), "2B3135", 0.8)
     c.edges({"wing_": ("xy", [(WING_LE(q), q) for q in np.linspace(3.2, 9.77, 40)]), "stab_": ("xy", [(STAB_LE(q), q) for q in np.linspace(1.98, 4.98, 30)]),
              "fin_": ("xh", [(FIN_LE(q), q) for q in np.linspace(0.3, 2.82, 30)]), "deck_": ("xy", [(q, DECK_W(q)) for q in np.linspace(6.9, 10.6, 30)])})
-    c.plates((("deck_top", 11.3, 0.92, 13.8, 2.03, -0.05), ("deck_top", 6.0, 1.68, 10.35, 3.3, -0.025), ("deck_top", 13.4, 0, 16.7, 0.42, -0.04),
-              ("deck_top", 7.6, 0.7, 9.0, 1.6, 0.025)))
-    c.panel_lines(LINES, RINGS, freehand=("fin",))
+    c.plates((("deck_top", 11.3, 0.92, 13.8, 2.03, -0.05), ("deck_top", 6.0, 1.68, 10.35, 3.3, -0.07), ("deck_top", 13.4, 0, 16.7, 0.42, -0.07),
+              ("deck_top", 7.6, 0.7, 9.0, 1.6, 0.06), ("deck_top", 14.0, 0.7, 15.45, 1.35, 0.05), ("wing_top", 11.6, 5.95, 13.0, 8.4, 0.05), ("wing_top", 13.0, 3.4, 13.7, 6.0, -0.07)))
+    c.panel_lines(LINES, RINGS, freehand=("fin",), calm=("wing_top", "spoiler"))
     m = on("nacelle")
     groove(m & (h < -0.6), np.abs(y - 1.45)[m & (h < -0.6)])
+    m = on("wing_top")                                                            # outline of the closed spoilers
+    groove(m, segments(x[m], y[m], [(12.55, 3.49), (13.38, 8.21), (13.575, 8.21), (12.825, 3.49), (12.55, 3.49)]), shade=0.2)
 
-    # wear: darker towards the engines and along the air flow, only on painted surfaces
-    painted = (metal < 0.3) & ~on("duct", "burner", "nozzle") & (glass < 0.5)
+    # wear, only on painted surfaces
+    painted = (metal < 0.3) & ~on("duct", "burner", "nozzle", "fan", "hook", "probe") & (glass < 0.5)
+    c.touch_ups(painted & ~on("pod", "blade", "canopy") & ~(on("hull") & (x < 2.2)), 130, 21, tone=0.06)
+    c.stains(painted & ~on("pod"), 400, 22, strength=0.26)
+    # the wings slide below the gloves: grease and scratches in arcs around the hinge
+    m = on("wing_top", "wing_low")
+    dx, dy, cs, sn = x - HINGE_X, y - HINGE_Y, math.cos(math.radians(48)), math.sin(math.radians(48))
+    bx, by = HINGE_X + dx * cs + dy * sn, HINGE_Y + dy * cs - dx * sn             # the same place with swept wings
+    limit = np.interp(bx, np.linspace(9, 18, 60), [DECK_W(q) for q in np.linspace(9, 18, 60)])
+    slid = np.clip((limit - by) / 0.45, 0, 1) * m
+    r = np.hypot(dx, dy)
+    turn = np.arctan2(dy, dx) * 3 + c.side * 5
+    arcs = 0.65 + 0.22 * noise(r * 5, turn, 41) + 0.13 * noise(r * 23, turn * 2, 45)
+    color *= (1 - 0.19 * slid * arcs)[..., None]
+    rough[:] = np.where(slid > 0.5, rough - 0.12 * arcs, rough)
+    # soot and heat around the engines, footprints of the crew beside the spine
     aft = np.clip((x - 12.5) / 6, 0, 1)
-    wear = tone + streak * (0.6 + aft) - 0.03 * aft * on("nacelle", "deck_low")
+    smoke = np.clip((x - 15.6) / 1.9, 0, 1) ** 1.5 * (0.65 + 0.35 * noise(x * 1.3, (t + h) * 7, 42)) * on("nacelle", "deck_low", "fin_r_in", "fin_l_in", "stab_low")
+    steps = np.clip(1 - np.abs(y - 1.1) / 0.75, 0, 1) * np.clip((x - 8.6) / 0.8, 0, 1) * np.clip((13.6 - x) / 0.8, 0, 1) * on("deck_top") * (0.6 + 0.4 * noise(x * 4, t * 4, 43))
+    wear = tone + streak * (0.6 + aft) - 0.08 * aft * on("nacelle", "deck_low", "deck_top") - 0.18 * smoke - 0.10 * steps - 0.20 * c.halo * (0.7 + 0.3 * noise(x * 2, t * 2 + h, 44))
     color *= np.where(painted, SUNLIT * (1 + wear), 1)[..., None]
-    rough += np.where(painted, 0.05 * noise(x * 2.3, y * 2.3 + h * 1.9, 5), 0)
+    rough += np.where(painted, 0.05 * noise(x * 2.3, t * 2.3 + h * 1.9, 5) + 0.03 * noise(x * 11, t * 11 + h * 9, 6) + 0.10 * steps, 0)
+    # formation lights
+    for m, x0, x1, a0, a1 in ((on("hull"), 3.62, 4.42, 0.10, 0.17), (on("fin_r_out", "fin_l_out"), 17.05, 17.85, 2.06, 2.14), (on("nacelle"), 14.35, 15.25, -0.33, -0.25)):
+        fill(m, c.box(m, x0, x1, a0, a1, "xh") * (np.abs(c.nor[..., 1]) > 0.4), STRIP, 0.45)
+    m = on("wing_top", "wing_low")
+    fill(m, c.box(m, 13.05, 13.85, 9.50, 9.58), STRIP, 0.45)
     return c.finish(glass)
 
 
 if __name__ == "__main__":
-    run("f14", HINGE_X, build, paint, unique=("fin_l",),
-        density={"duct": 0.35, "nozzle_in": 0.7, "deck_low": 0.8, "wing_low": 0.8, "stab_low": 0.8, "ventral": 0.8})
+    run("f14", HINGE_X, build, paint, unique=("fin_l", "pod", "hook", "hull_l", "deck_top_l", "wing_top_l", "stab_top_l", "spoiler_l"),
+        density={"duct": 0.3, "fan": 0.7, "nozzle_in": 0.8, "deck_low": 0.6, "wing_low": 0.55, "stab_low": 0.55, "ventral": 0.7, "nacelle": 0.9, "pod": 2.0, "probe": 2.0, "hook": 1.5})

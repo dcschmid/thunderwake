@@ -48,7 +48,9 @@ The game finds parts and anchors by node name (`src/aircraft.rs`, `src/effects.r
 | `stab_l`, `stab_r` | yes | yes | F-14 (±2.0, -0.42, 5.65); F-16 (±1.04, -0.02, 4.75) |
 | `rudder_l`, `rudder_r` | yes | - | (±1.461, 0.20, 6.05), local +Y runs along the hinge line |
 | `rudder` | - | yes | (0, 1.205, 4.44), local +Y runs along the hinge line |
-| `flaperon_l`, `flaperon_r` | - | yes | (±1.052, 0.045, 1.302), local +X runs along the hinge line, to the right on both sides |
+| `flaperon_l`, `flaperon_r` | - | yes | (±1.047, 0.045, 1.301), local +X runs along the hinge line, to the right on both sides |
+| `spoiler_l`, `spoiler_r` | child of the wing | - | (±3.50, 0.365, 1.61), front edge of the panels, local +X runs along the hinge line |
+| `slat_l`, `slat_r` | - | yes | (±1.351, 0.044, -0.970), rear edge of the leading-edge flap, local +X runs along the hinge line |
 | `anchor_nozzle_l`, `anchor_nozzle_r` | yes | - | (±1.40, -0.43, 7.35), centre of the nozzle exit |
 | `anchor_nozzle` | - | yes | (0, 0.02, 5.88), centre of the nozzle exit |
 | `anchor_wingtip_l`, `anchor_wingtip_r` | child of the wing | child of `body` | rear corner of the wing tip; F-14 (±9.77, 0.25, 3.15) with spread wings; F-16 (±4.66, 0.05, 2.42), rear end of the rail |
@@ -59,7 +61,7 @@ The game finds parts and anchors by node name (`src/aircraft.rs`, `src/effects.r
 `_l` is the left side seen by the pilot (-X). Anchors are empties. All values are read from the exported
 files. The F-16 has no wing nodes and no sweep.
 
-**Rudders and flaperons have a rest rotation**, because their hinge lines are not parallel to an axis. Setting their
+**Rudders, flaperons, spoilers and slats have a rest rotation**, because their hinge lines are not parallel to an axis. Setting their
 rotation directly would tilt them.
 
 ## Default pose and movement
@@ -74,11 +76,11 @@ contains **no** animation clips and no root motion.
 | | F-14 | F-16 |
 |---|---|---|
 | Triangles, target | up to 35,000 | up to 30,000 |
-| **Finished file** | **21,136** | **16,172** |
+| **Finished file** | **23,476** | **18,344** |
 | Downloaded model, reference only | 165,095 | 109,952 |
 | Materials | 2: `f14_hull` (with canopy and intakes), `f14_nozzle` | 2: `f16_hull`, `f16_nozzle` |
-| Textures | one set of three, 2048 px, about 119 px/m | the same, about 184 px/m |
-| File size | 1.94 MB | 1.73 MB |
+| Textures | one set of three, 2048 px, about 105 px/m on the upper side | the same, about 165 px/m |
+| File size | 2.05 MB | 1.81 MB |
 
 Both stay below their target because the shapes do not need more: outlines are smooth in the chase view and
 in the close-ups. The nozzle material uses the same textures as the hull and is separate only so that the game can make it glow.
@@ -98,7 +100,9 @@ One script per aircraft builds everything: mesh, UVs, textures, `.blend` and GLB
 
 `tools/aircraft_kit.py` holds what both share: mesh and wing helpers, UV packing, paint, baked shadows, export. The scripts
 hold only shapes and paint of their aircraft. After a change in the kit, build **both** and run
-`tools/check_aircraft.py` on both, see the [animation contract](animation-contract.md).
+`tools/check_aircraft.py` on both, see the [animation contract](animation-contract.md). The build prints two
+warnings to watch: "texels painted by two charts" must say `none`, and "UV corners moved to a neighbour" may only name
+`stab_low` (its hinge pin). Anything else tears the texture or puts shadows in the wrong place.
 
 **The scripts overwrite the files in `art/aircraft/<id>/`.** Change shapes and paint in the script, or edit the `.blend`
 by hand and do not run the script again.
@@ -119,8 +123,9 @@ hinge origins, empties and axes were checked in an export and re-import test.
 | File | `assets/models/f14.glb` | `assets/models/f16.glb` |
 | Start | `cargo run --release` | `cargo run --release -- --aircraft f16` |
 | Correction of axes or scale | none | none |
-| Moving nodes | 6 | 5 |
+| Moving nodes | 8 | 7 |
 | Flames, nozzle glow, engine trails | 2 | 1 |
+| Distance of the chase camera (`view_distance`) | 1.0 | 0.72, so that the smaller jet is not lost in the picture |
 | Flight values | `flight.f14` in `tuning.ron` | `flight.f16`, see [flight-values.md](flight-values.md) |
 
 Both can be compared with the same scripted flight, see `tools/baseline_aircraft.txt`.

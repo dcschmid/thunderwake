@@ -60,6 +60,7 @@ pub struct FlightTuning {
     pub turn_response: f32,
     pub max_bank: f32,
     pub max_pitch: f32,
+    pub view_distance: f32,
     pub start_altitude: f32,
     pub max_climb_angle: f32,
     pub max_dive_angle: f32,
@@ -236,6 +237,7 @@ impl FlightTuning {
             ("turn_response", f.turn_response, 0.1..=60.0),
             ("max_bank", f.max_bank, 0.0..=90.0),
             ("max_pitch", f.max_pitch, 0.0..=80.0),
+            ("view_distance", f.view_distance, 0.3..=3.0),
             (
                 "start_altitude",
                 f.start_altitude,

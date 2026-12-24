@@ -170,18 +170,54 @@ def surface(part, sections, place, names, cap_start=True, cap_end=True, turn=Fal
             part.grid([col, mid], chart(name), [cuv, cuv], flip=((sign < 0) == (j == 0)) != turn)
 
 
-def blade(part, x, base, height, length):
-    sections = [(h, x + 0.55 * h, x + length + 0.25 * h, 0.09, chord_points(4), (x + 0.55 * h, x + length + 0.25 * h)) for h in (-0.05, height * 0.9, height)]
-    surface(part, sections, lambda px, h, d: at(px, d, base + h), ("blade", "blade"))
+def blade(part, x, base, height, length, y=0.0, down=False, thick=0.09):
+    """Antenna blade that stands on the surface, or hangs below it."""
+    sections = [(h, x + 0.55 * h, x + length + 0.25 * h, thick, chord_points(4), (x + 0.55 * h, x + length + 0.25 * h)) for h in (-0.05, height * 0.9, height)]
+    surface(part, sections, lambda px, h, d: at(px, y + d, base - h if down else base + h), ("blade", "blade"), turn=down)
 
 
-def mirror(obj, name, collection):
-    """Real mirrored copy (no negative scale)."""
+def rod(part, name, y0, stations, n=12, corner=3):
+    """Rounded bar along the aircraft: (x, half width, height, half height) per station, right side or centre."""
+    def ring(x, w, h, b):
+        out = []
+        for i in range(n):
+            c, s = quarter(4 * (i % (n // 4)) / n, corner)
+            a, d = [(c, s), (-s, c), (-c, -s), (s, -c)][4 * i // n]
+            out.append(at(x, y0 + a * w, h + d * b))
+        return out
+    rows = [ring(*s) for s in stations]
+    part.grid(rows, chart(name), [[(s[0], v) for v in arc(r + r[:1])] for s, r in zip(stations, rows)], loop=True, flip=True)
+    for r, s, flip in ((rows[0], stations[0], True), (rows[-1], stations[-1], False)):
+        part.fan(r, chart(name), [(s[0] + (-0.2 if flip else 0.2) + p.x - y0, p.z) for p in r], flip=flip)
+
+
+def knuckle(part, place, hinge, radius, spans, n=12):
+    """Round core along a hinge line. It fills the gap between wing and flap and stays inside both when the flap turns."""
+    rows = [[place(hinge(y) + radius(y) * math.cos(2 * math.pi * i / n), y, radius(y) * math.sin(2 * math.pi * i / n)) for i in range(n)] for y in spans]
+    part.grid(rows, chart("knuckle"), [[(0.03 * i, y) for i in range(n + 1)] for y in spans], loop=True)
+    for row, y, flip in ((rows[0], spans[0], False), (rows[-1], spans[-1], True)):
+        r = radius(y)
+        part.fan(row, chart("knuckle"), [(0.6 + r * math.cos(2 * math.pi * i / n), y + r * math.sin(2 * math.pi * i / n)) for i in range(n)], flip=flip)
+
+
+def compressor(part, ring, tip, flip=False):
+    """Front of the engine at the end of the intake: a disc with blades (painted) and a round hub. ring: closed row of points."""
+    centre = sum(ring, Vector()) / len(ring)
+    rows = [ring, [centre + (p - centre) * 0.36 for p in ring], [centre + (p - centre) * 0.2 + tip * 0.75 for p in ring], [centre + (p - centre) * 0.02 + tip for p in ring]]
+    part.grid(rows, chart("fan"), [[(p.x, p.z) for p in r + r[:1]] for r in rows], loop=True, flip=flip)
+
+
+def mirror(obj, name, collection, own=()):
+    """Real mirrored copy (no negative scale). own: beginnings of the charts that get their own texture on the left."""
     flip = Matrix.Scale(-1, 4, (1, 0, 0))
     mesh = obj.data.copy()
     mesh.name = name
     mesh.transform(flip)
     mesh.flip_normals()
+    names = {v: k for k, v in CHARTS.items()}
+    for tag in mesh.attributes["chart"].data if own else ():
+        if names[tag.value].startswith(own):
+            tag.value = chart(names[tag.value] + "_l")
     copy = bpy.data.objects.new(name, mesh)
     copy.matrix_world = flip @ obj.matrix_world @ flip
     collection.objects.link(copy)
@@ -203,8 +239,8 @@ def empty(name, position, parent, collection):
     return e
 
 
-def join(first, others, children):
-    """Joins the fixed parts into one body and hangs the moving parts below it."""
+def join(first, others, children, below=()):
+    """Joins the fixed parts into one body and hangs the moving parts below it. below: (part, moving part that carries it)."""
     bpy.ops.object.select_all(action="DESELECT")
     for o in (first, *others):
         o.select_set(True)
@@ -212,6 +248,9 @@ def join(first, others, children):
     bpy.ops.object.join()
     for o in children:
         o.parent = first
+    for o, carrier in below:                                # carriers are only moved, not turned, in the rest pose
+        o.parent = carrier
+        o.location = o.location - carrier.location
 
 
 # -------------------------------------------------------------------------------------------- UV map
@@ -270,25 +309,28 @@ def pack(objects, density, unique):
         x, y, c = mesh.vertices[l.vertex_index].co
         after[(round(c), round(x, 3), round(y, 3))] = tuple(uv[l.index].uv)
     bpy.data.objects.remove(tmp)
-    lost = 0
+    lost = {}
     for o in objects:
         ids, uv = o.data.attributes["chart"].data, o.data.uv_layers.active.data
         for f in o.data.polygons:
             for i in f.loop_indices:
                 key = (ids[f.index].value, round(uv[i].uv.x, 3), round(uv[i].uv.y, 3))
                 if key not in after:                        # corner of a face that is flat in the chart
-                    lost += 1
-                    key = min((k for k in after if k[0] == key[0]), key=lambda k: abs(k[1] - key[1]) + abs(k[2] - key[2]))
+                    away = lambda k: abs(k[1] - key[1]) + abs(k[2] - key[2])
+                    near = min((k for k in after if k[0] == key[0]), key=away)
+                    lost[names[key[0]]] = max(lost.get(names[key[0]], 0), round(away(near), 3))
+                    key = near
                 uv[i].uv = after[key]
-    print("UV corners snapped:", lost)
+    print("UV corners moved to a neighbour, largest distance per chart in metres:", lost)   # more than a few mm tears the texture
 
 
 def rasterise(objects, density, unique):
-    """Position, normal and chart for every texel, and which texels belong to the first object."""
-    pos, nor, ids = np.zeros((SIZE, SIZE, 3), np.float32), np.zeros((SIZE, SIZE, 3), np.float32), np.zeros((SIZE, SIZE), np.int16)
+    """Position (with the side: 1 right, -1 left), normal and chart for every texel, and which texels belong to the first object."""
+    pos, nor, ids = np.zeros((SIZE, SIZE, 4), np.float32), np.zeros((SIZE, SIZE, 3), np.float32), np.zeros((SIZE, SIZE), np.int16)
     fixed = np.zeros((SIZE, SIZE), bool)
     names = {v: k for k, v in CHARTS.items()}
     area_m = area_px = 0
+    clash = {}
     for o in objects:
         m = o.data
         m.calc_loop_triangles()
@@ -315,12 +357,18 @@ def rasterise(objects, density, unique):
             hit = (b0 >= -e) & (b1 >= -e) & (b2 >= -e)
             if not hit.any():
                 continue
+            before = ids[gy[hit], gx[hit]]
+            for other in np.unique(before[(before > 0) & (before != c)]):
+                pair = tuple(sorted((names[c], names[other])))
+                clash[pair] = clash.get(pair, 0) + int(np.count_nonzero(before == other))
             w = np.stack((b0[hit], b1[hit], b2[hit]), 1)
-            pos[gy[hit], gx[hit]] = w @ np.array([(ORIGIN_X - p.y, abs(p.x), p.z) for p in world])
+            side = -1 if sum(p.x for p in world) < 0 else 1
+            pos[gy[hit], gx[hit]] = w @ np.array([(ORIGIN_X - p.y, abs(p.x), p.z, side) for p in world])
             n = np.array([o.matrix_world.to_3x3() @ Vector(normals[i].vector) for i in t.loops])
             nor[gy[hit], gx[hit]] = w @ np.stack((-n[:, 1], np.sign(sum(p.x for p in world)) * n[:, 0], n[:, 2]), 1)
             ids[gy[hit], gx[hit]] = c
             fixed[gy[hit], gx[hit]] = o is objects[0]
+    print("texels painted by two charts:", clash or "none")
     print(f"texel density {math.sqrt(area_px / area_m):.0f} px/m, covered {np.count_nonzero(ids) / SIZE ** 2:.0%}")
     return pos, nor, ids, fixed, math.sqrt(area_px / area_m)
 
@@ -390,10 +438,10 @@ class Canvas:
 
     def __init__(self, pos, nor, ids, density, ao, base):
         self.nor, self.ids, self.ao, self.density, self.px = nor, ids, ao, density, 1 / density
-        self.x, self.y, self.h = pos[..., 0], pos[..., 1], pos[..., 2]
+        self.x, self.y, self.h, self.side = pos[..., 0], pos[..., 1], pos[..., 2], pos[..., 3]
         self.color = np.zeros((SIZE, SIZE, 3), np.float32) + rgb(base)
         self.rough, self.metal = np.full((SIZE, SIZE), 0.5, np.float32), np.zeros((SIZE, SIZE), np.float32)
-        self.height, self.dirt = np.zeros((SIZE, SIZE), np.float32), np.zeros((SIZE, SIZE), np.float32)
+        self.height, self.dirt, self.halo, self.clear = (np.zeros((SIZE, SIZE), np.float32) for _ in range(4))   # clear: no panel lines here
 
     def soft(self, d):
         """One-pixel edge, 1 where d > 0."""
@@ -410,36 +458,46 @@ class Canvas:
         if m is not None:
             self.metal[mask] = self.metal[mask] * (1 - k) + m * k
 
+    def across(self, scale, seed):
+        """Fine streaks along the air flow, with even width on level and on upright surfaces."""
+        level = np.clip((np.abs(self.nor[..., 2]) - 0.45) / 0.2, 0, 1)
+        t = self.y * self.side
+        return noise(self.x * 0.45, t * scale, seed) * level + noise(self.x * 0.45, self.h * scale + 20 * self.side, seed) * (1 - level)
+
     def camouflage(self, mask, upper, lower, above, below, start=None):
         """Upper and lower colour by the slope of the surface, with soft borders; the base colour stays in between.
 
-        start: the upper colour begins at this distance behind the nose, as a function of y.
+        start: the upper colour begins at this distance behind the nose, as a function of y and h.
         """
         up = self.nor[..., 2] / np.maximum(np.linalg.norm(self.nor, axis=-1), 1e-6)
         k = np.clip((up - above) / 0.12 + 0.5, 0, 1)
         if start:
-            k = k * np.clip((self.x - start(self.y)) / 0.15 + 0.5, 0, 1)
+            k = k * np.clip((self.x - start(self.y, self.h)) / 0.25 + 0.5, 0, 1)
         self.fill(mask, k.astype(np.float32), upper)
         self.fill(mask, np.clip((below - up) / 0.12 + 0.5, 0, 1).astype(np.float32), lower)
 
-    def groove(self, mask, d, width=0.007, depth=0.004, shade=0.42):
-        g = np.exp(-(d / max(width, self.px * 0.75)) ** 2)
+    def groove(self, mask, d, width=0.007, depth=0.004, shade=0.40):
+        old = 0.72 + 0.28 * noise(self.x[mask] * 1.7, self.y[mask] * 1.7 + self.h[mask] * 1.3 + self.side[mask] * 9, 33)   # some lines are dirtier than others
+        keep = (1 - self.clear[mask]) * old
+        g = np.exp(-(d / max(width, self.px * 0.75)) ** 2) * keep
         self.height[mask] -= depth * g
         self.dirt[mask] = np.maximum(self.dirt[mask], shade * g)
+        self.halo[mask] = np.maximum(self.halo[mask], np.exp(-(d / 0.055) ** 2) * keep)   # dirt that collects along the line
 
-    def panel_lines(self, lines, rings, freehand=()):
-        """lines: chart -> (plane, polylines); rings: chart -> positions behind the nose."""
+    def panel_lines(self, lines, rings, freehand=(), calm=()):
+        """lines: chart -> (plane, polylines); rings: chart -> positions behind the nose. calm: charts with fine lines close together."""
+        look = lambda name: dict(depth=0.001, shade=0.27) if name in calm else {}
         for name, (plane, polylines) in lines.items():
             m = self.on(name)
             if plane == "xh" and name not in freehand:
                 m &= np.abs(self.nor[..., 1]) > 0.45                              # only where the side is seen
             other = self.y if plane == "xy" else self.h
             for pts in polylines:
-                self.groove(m, segments(self.x[m], other[m], pts))
+                self.groove(m, segments(self.x[m], other[m], pts), **look(name))
         for name, positions in rings.items():
             m = self.on(name)
             for q in positions:
-                self.groove(m, np.abs(self.x[m] - q), 0.009 if q == 2.1 else 0.007)
+                self.groove(m, np.abs(self.x[m] - q), 0.009 if q == 2.1 else 0.007, **look(name))
 
     def number(self, chart_name, text, size, x, h, facing, code):
         """facing 1: the viewer stands right of the aircraft, so reading direction is forward (-x)."""
@@ -452,13 +510,16 @@ class Canvas:
         k = np.zeros(self.ids.shape, np.float32)
         k[m] = mask[j, i]
         self.fill(m, k, code)
+        self.clear[m] = np.maximum(self.clear[m], np.clip(1.25 - 2.2 * np.maximum(np.abs(self.x[m] - x), np.abs(self.h[m] - h)) / size, 0, 1))
 
     def edges(self, fronts, width=0.045):
         """Bare metal along front edges. fronts: chart -> (plane, polyline)."""
         for name, (plane, pts) in fronts.items():
             m = self.on(name)
             k = np.zeros(self.ids.shape, np.float32)
-            k[m] = 0.55 * self.soft(width - segments(self.x[m], (self.y if plane == "xy" else self.h)[m], pts))
+            along = (self.y if plane == "xy" else self.h)[m]
+            chipped = 0.5 * noise(along * 9, self.x[m] * 5 + self.side[m] * 7, 31) + 0.5 * noise(along * 31, self.x[m] * 17, 32)
+            k[m] = 0.55 * self.soft(width * (1 + 0.22 * chipped) - segments(self.x[m], along, pts))
             self.fill(m, k, "6E7072", 0.36, 0.45)
 
     def plates(self, plates):
@@ -467,6 +528,49 @@ class Canvas:
             m = self.on(name)
             inside = np.minimum(np.minimum(self.x - x0, x1 - self.x), np.minimum(self.y - y0, y1 - self.y))
             self.color[m] *= 1 + t * self.soft(inside)[m][:, None]
+
+    def spots(self, mask, count, seed):
+        """Random places on the masked surfaces: (texels of the same chart nearby, distance behind, distance across, random numbers)."""
+        rng = np.random.default_rng(seed)
+        flat = np.flatnonzero(mask)
+        across = np.where(np.abs(self.nor[..., 2]) > 0.55, self.y, self.h)
+        for i in rng.choice(flat, count):
+            j, k = divmod(int(i), SIZE)
+            reach = int(1.7 * self.density)                                       # texels, more than the largest mark
+            part = np.s_[max(j - reach, 0):j + reach, max(k - reach, 0):k + reach]
+            near = mask[part] & (self.ids[part] == self.ids[j, k])
+            yield part, near, self.x[part] - self.x[j, k], across[part] - across[j, k], rng.random(6)
+
+    def touch_ups(self, mask, count, seed, tone=0.08):
+        """Repainted or faded panels."""
+        for part, near, dx, dy, r in self.spots(mask, count, seed):
+            a, b = 0.14 + 0.42 * r[0] ** 1.5, 0.08 + 0.26 * r[1] ** 1.5
+            k = np.clip(np.minimum(a - np.abs(dx), b - np.abs(dy)) / 0.05, 0, 1) * near * tone * (0.35 + 0.65 * r[2]) * (1 if r[3] < 0.45 else -1)
+            self.color[part] *= (1 + k)[..., None]
+            self.rough[part] += 0.6 * k
+
+    def stains(self, mask, count, seed, strength=0.30):
+        """Fluids that the air flow has drawn backwards. They start at panel lines."""
+        for part, near, dx, dy, r in self.spots(mask & (self.dirt > 0.2), count, seed):
+            length, width = 0.25 + 1.25 * r[0] ** 1.5, 0.012 + 0.03 * r[1] ** 2
+            t = dx / length
+            wide = width * (1 + 1.5 * np.clip(t, 0, 1)) + self.px * 0.4
+            k = np.exp(-((dy + 0.02 * noise(self.x[part] * 3, dy * 0 + seed + r[2] * 40, seed)) / wide) ** 2) * np.clip(dx / 0.02 + 0.5, 0, 1) * np.clip(1 - t, 0, 1)
+            self.color[part] *= (1 - strength * (0.35 + 0.65 * r[3]) * k * near)[..., None]
+
+    def box(self, mask, x0, x1, a0, a1, plane="xy"):
+        """Soft-edged rectangle on these surfaces, 1 inside."""
+        a = self.y if plane == "xy" else self.h
+        return self.soft(np.minimum(np.minimum(self.x - x0, x1 - self.x), np.minimum(a - a0, a1 - a))) * mask
+
+    def heat(self, mask, along, around, petals):
+        """Tempering colours of a nozzle. along: 0 front .. 1 rear; around: angle; petals: number of segments."""
+        k = around / (2 * math.pi) * petals
+        tone = np.random.default_rng(5).uniform(-1, 1, petals)[np.floor(k).astype(int) % petals]
+        for code, centre, width, amount in (("46505E", 0.34, 0.16, 0.55), ("7C6748", 0.62, 0.15, 0.50), ("2C2928", 1.0, 0.26, 0.75)):
+            self.fill(mask, (amount * np.exp(-((along + 0.05 * tone - centre) / width) ** 2)).astype(np.float32), code, 0.46, 0.75)
+        self.color[mask] *= (1 + 0.13 * tone)[mask][:, None]
+        self.rough[mask] += 0.06 * tone[mask]
 
     def finish(self, glass):
         """Base colour, ORM and normal map."""
@@ -642,6 +746,8 @@ def angle(node, sweep=0, pitch=0, roll=0, yaw=0):
     """
     side = -1 if node.endswith("_l") else 1
     return {"wing": -side * math.radians(48) * sweep,
+            "spoiler": -0.8 * max(side * roll, 0) * (1 - sweep),
+            "slat": -0.44 * max(pitch, 0),
             "stab": -(0.25 * pitch + side * 0.15 * roll) * (1 - 0.5 * sweep),
             "flaperon": -side * 0.35 * roll,
             "rudder": 0.35 * yaw}[node.split("_")[0]]
@@ -649,7 +755,7 @@ def angle(node, sweep=0, pitch=0, roll=0, yaw=0):
 
 def turn(node, **pose):
     """The same as a matrix. It always follows the rest pose: rest @ turn(...)."""
-    return Matrix.Rotation(angle(node, **pose), 4, "X" if node.startswith(("stab", "flaperon")) else "Z")
+    return Matrix.Rotation(angle(node, **pose), 4, "X" if node.startswith(("stab", "flaperon", "spoiler", "slat")) else "Z")
 
 
 def preview(name, parts):

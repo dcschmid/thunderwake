@@ -46,6 +46,9 @@ Both jets are built 1:1 in metres. The real F-16 has half the span of the F-14. 
 the values of the game camera the F-16 is 197 px wide and the F-14 417 px (1920x1080). If that is too
 small in play, use one uniform scale factor on the visual child, never a changed model.
 
+**Changed in 03.7:** the F-16 was too small in play. Both jets keep their real size; the chase camera flies closer behind the F-16
+(`view_distance: 0.72` in `assets/config/tuning.ron`). The view of the F-14 is unchanged.
+
 | F-14 | Target | Downloaded model | Our model (03.2) |
 |---|---|---|---|
 | Length without probe | 18.86 m | 18.84 m | 18.86 m |
@@ -61,8 +64,7 @@ small in play, use one uniform scale factor on the visual child, never a changed
 | Stabilator span | 5.6 m (drawing) | not measured | 5.60 m |
 
 Deliberate deviations of our F-16: probe 0.12 m longer than in the drawing, so that the table length is met; tip rails
-rounded; gun port, small antennas, sensors and gear doors left out; air brakes fixed; leading-edge flaps
-only painted.
+rounded; gear doors only painted; air brakes fixed.
 
 Outline features that must stay recognisable:
 
@@ -96,7 +98,22 @@ the camouflage of their real service, in greys of the US Federal Standard 595 (F
 
 Sources are in [references.md](references.md).
 
+## Details
+
+**Added in 03.7**, because Daniel asked for a higher quality. Outlines and base colours are unchanged.
+
+| | F-14 | F-16 |
+|---|---|---|
+| Moving parts | spoilers, four panels per wing | leading-edge flaps |
+| Shape | raised covers above the wing roots, camera pod under the chin, arresting hook, antennas, air data probes, compressor in the intake | arresting hook, antennas, angle-of-attack probes, strut and compressor in the intake |
+| Paint | gun port with vents, matt field before the windscreen, formation lights, rub marks of the swing wings, spoiler wells | gun port with vents on the left strake, formation lights |
+| Both | different panels, repairs and streaks on the left and the right side, soot at the engines | nozzles with tempering colours, light petals in the burner |
+
+Fine lines close together (F-16 back, F-14 wing) are painted weaker than the others. At full strength they flickered or looked like
+creases at the distance of the chase camera.
+
 ## Configuration
 
-Gear closed, no weapons, no tanks, no pylons, no sensor pod. The tip rails of the F-16 stay, because
+Gear closed, no weapons, no tanks, no pylons, no sensor pod under the wings. The camera pod under the
+chin of the F-14 is part of the aircraft. The tip rails of the F-16 stay, because
 they belong to its outline.

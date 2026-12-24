@@ -15,7 +15,7 @@ same formulas since 03.5 (`Part::rotation` in `src/aircraft.rs`).
   The GLB files contain no animation clips, so nothing can work against the game.
 - The `.blend` files contain one clip each, `f14_preview` and `f16_preview` (24 frames per second, starts and ends neutral, a
   marker names every pose). They are only for looking at the movement and are not exported.
-- Only the nodes below move, and they only rotate. `body`, the anchors and the aircraft entity are never animated: no root
+- Only the nodes below move, and they only rotate. The spoilers are children of the wings and sweep with them. `body`, the anchors and the aircraft entity are never animated: no root
   motion, no scaling, no effect on flight or collision.
 
 ## Parameters
@@ -38,12 +38,15 @@ They are visual values for an arcade game, not flight data. Clamp them to their 
 | `f14` | `wing_l`, `wing_r` | Y | `-side * 0.8378 * sweep` | 48 degrees |
 | `f14` | `stab_l`, `stab_r` | X | `-(0.25 * pitch + side * 0.15 * roll) * (1 - 0.5 * sweep)` | ±0.40, ±0.20 with swept wings |
 | `f14` | `rudder_l`, `rudder_r` | Y | `0.35 * yaw` | ±0.35 |
+| `f14` | `spoiler_l`, `spoiler_r` | X | `-0.8 * max(side * roll, 0) * (1 - sweep)` | 0.8 upwards, closed with swept wings |
 | `f16` | `stab_l`, `stab_r` | X | `-(0.25 * pitch + side * 0.15 * roll)` | ±0.40 |
 | `f16` | `flaperon_l`, `flaperon_r` | X | `-side * 0.35 * roll` | ±0.35 |
+| `f16` | `slat_l`, `slat_r` | X | `-0.44 * max(pitch, 0)` | 0.44, leading edge down |
 | `f16` | `rudder` | Y | `0.35 * yaw` | ±0.35 |
 
 What must be visible: nose up = both rear edges of the stabilators rise. Roll to the right = rear edges rise on the
-right and sink on the left. Nose to the right = rear edges of the rudders go right.
+right and sink on the left, and the spoiler opens on the right wing only. Nose to the right = rear edges of the rudders go right.
+Nose up = the leading edges of the F-16 wing sink. They never rise.
 
 The factors 0.25, 0.15 and 0.35 may be tuned. The clearance was checked up to the largest angles in the table.
 **Keep the factor `(1 - 0.5 * sweep)`**: without it the F-14 stabilators come within 4 cm of the swept wings, with it the
@@ -59,6 +62,8 @@ start from it. Never turn the current rotation further, that would drift.
 | `f14` `rudder_l` / `rudder_r` | (0.2508, ±0.0109, ±0.0422, 0.9671), + for left |
 | `f16` `rudder` | (0.2970, 0, 0, 0.9549) |
 | `f16` `flaperon_l` / `flaperon_r` | (0.0002, ±0.0850, ±0.0028, 0.9964), + for left |
+| `f14` `spoiler_l` / `spoiler_r` | (0.0005, ±0.0873, ±0.0063, 0.9962), + for left |
+| `f16` `slat_l` / `slat_r` | (0.0007, ±0.3002, ±0.0022, 0.9539), + for left |
 | all others | no rotation |
 
 ## Smoothing and reset
@@ -90,8 +95,8 @@ controls, `shot` saves a picture.
 
 ## Not animated
 
-Slats, flaps and spoilers of the F-14; leading-edge flaps and air brakes of the F-16; nozzle petals, landing gear, canopy.
-They are painted or fixed. The spoilers would be the real roll control of the F-14, here the stabilators do that alone.
+Slats and flaps of the F-14, air brakes of the F-16, nozzle petals, landing gear, canopy. They are painted or fixed.
+The spoilers of the F-14 and the leading-edge flaps of the F-16 move since the polish in 03.7.
 
 ## Check
 

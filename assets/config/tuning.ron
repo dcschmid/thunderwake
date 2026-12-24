@@ -44,6 +44,7 @@
             // --- Looks only, no effect on the flight path ---
             max_bank: 45.0,             // degrees the aircraft leans in a full turn
             max_pitch: 20.0,            // degrees the nose rises or drops at the steepest climb or dive
+            view_distance: 1.0,         // distance of the chase camera, multiplies the camera values below
 
             // --- Safety ---
             crash_clearance: 2.6,       // aircraft centre above ground that counts as impact
@@ -86,6 +87,7 @@
             // --- Looks only, no effect on the flight path ---
             max_bank: 45.0,
             max_pitch: 20.0,
+            view_distance: 0.72,        // half the span of the F-14: closer, or it is too small in the picture
 
             // --- Safety ---
             crash_clearance: 2.6,

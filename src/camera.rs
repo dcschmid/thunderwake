@@ -168,13 +168,17 @@ pub fn follow(
     let (distance, fov, visible, lead, base_elevation, climb_share) = match *mode {
         CameraMode::Perspective => {
             let p = &t.perspective;
-            let behind = p.distance + p.distance_fast * rig.fast + p.distance_high * rig.high;
+            // Aircraft of different size fill a similar part of the picture.
+            let size = tuning.flight.view_distance;
+            let behind =
+                size * (p.distance + p.distance_fast * rig.fast + p.distance_high * rig.high);
+            let look_ahead = size * p.look_ahead;
             let fov = (p.fov + p.fov_fast * rig.fast * rig.fast).to_radians();
             (
-                behind + p.look_ahead,
+                behind + look_ahead,
                 fov,
                 2.0 * behind * (fov * 0.5).tan(),
-                p.look_ahead,
+                look_ahead,
                 p.elevation,
                 p.climb_share,
             )
@@ -314,7 +318,7 @@ fn line_of_sight_elevation(terrain: &Terrain, focus: Vec3, yaw: f32, distance: f
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{flight::FlightState, input::Controls};
+    use crate::{aircraft::Aircraft, flight::FlightState, input::Controls};
     use bevy::ecs::system::RunSystemOnce;
     use std::time::Duration;
 
@@ -328,7 +332,11 @@ mod tests {
 
     impl Scene {
         fn new(speed: f32, altitude: f32) -> Self {
-            let tuning = Tuning::default();
+            Self::with(Aircraft::default(), speed, altitude)
+        }
+
+        fn with(aircraft: Aircraft, speed: f32, altitude: f32) -> Self {
+            let tuning = Tuning::built_in(aircraft);
             let aircraft = FlightState::at(Vec3::Y * altitude, 0.6, speed, &tuning.flight);
             let mut world = World::new();
             world.insert_resource(tuning);
@@ -385,7 +393,7 @@ mod tests {
             };
             let seen = camera.rotation.inverse() * (self.aircraft.position - camera.translation);
             assert!(
-                (35.0..110.0).contains(&-seen.z),
+                (22.0..110.0).contains(&-seen.z),
                 "aircraft {} m in front of the camera",
                 -seen.z
             );
@@ -407,8 +415,12 @@ mod tests {
             climb,
             ..default()
         };
-        for speed in [105.0, 190.0, 285.0, 470.0] {
-            let afterburner = speed > 285.0;
+        let flights = Aircraft::ALL.into_iter().flat_map(|aircraft| {
+            let t = Tuning::built_in(aircraft).flight;
+            [t.min_speed, t.start_speed, t.max_speed, t.afterburner_speed]
+                .map(|speed| (aircraft, speed, speed > t.max_speed))
+        });
+        for (aircraft, speed, afterburner) in flights {
             for (name, input) in [
                 ("level", full(0.0, 0.0)),
                 ("turn", full(1.0, 0.0)),
@@ -429,7 +441,7 @@ mod tests {
                     },
                 ),
             ] {
-                let mut scene = Scene::new(speed, 1500.0);
+                let mut scene = Scene::with(aircraft, speed, 1500.0);
                 let input = Controls {
                     afterburner,
                     ..input
@@ -452,8 +464,11 @@ mod tests {
                         ..input
                     },
                 );
-                assert_framed(&there, &format!("{name} at {speed} m/s"));
-                assert_framed(&back, &format!("reversed {name} at {speed} m/s"));
+                assert_framed(&there, &format!("{aircraft:?}: {name} at {speed} m/s"));
+                assert_framed(
+                    &back,
+                    &format!("{aircraft:?}: reversed {name} at {speed} m/s"),
+                );
             }
         }
     }

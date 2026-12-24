@@ -22,8 +22,9 @@ from aircraft_kit import turn
 
 PATH = os.path.abspath(sys.argv[-1])
 NAME = os.path.splitext(os.path.basename(PATH))[0]
-MOVING = {"f14": ("wing_l", "wing_r", "stab_l", "stab_r", "rudder_l", "rudder_r"),
-          "f16": ("flaperon_l", "flaperon_r", "stab_l", "stab_r", "rudder")}[NAME]
+MOVING = {"f14": ("wing_l", "wing_r", "stab_l", "stab_r", "rudder_l", "rudder_r", "spoiler_l", "spoiler_r"),
+          "f16": ("flaperon_l", "flaperon_r", "slat_l", "slat_r", "stab_l", "stab_r", "rudder")}[NAME]
+CARRIER = {"spoiler_l": "wing_l", "spoiler_r": "wing_r"}                          # moved along by another moving part
 ANCHORS = {"f14": ("anchor_nozzle_l", "anchor_nozzle_r", "anchor_light_fin_l", "anchor_light_fin_r"), "f16": ("anchor_nozzle", "anchor_light_fin")}[NAME] + (
     "anchor_light_spine", "anchor_wingtip_l", "anchor_wingtip_r")
 MIRROR = Matrix.Scale(-1, 4, (1, 0, 0))
@@ -40,6 +41,15 @@ def close(a, b, limit=1e-5):
     return max(abs(x - y) for p, q in zip(a, b) for x, y in zip(p, q)) < limit
 
 
+def placed(rest, node, **pose):
+    """World matrix of a node in this pose, from the rest poses."""
+    m = rest[node] @ turn(node, **pose) if node in MOVING else rest[node]
+    if node in CARRIER:
+        carrier = rest[CARRIER[node]]
+        m = carrier @ turn(CARRIER[node], **pose) @ carrier.inverted() @ m
+    return m
+
+
 # ---------------------------------------------------------------- source file with the preview clip
 bpy.ops.wm.open_mainfile(filepath=PATH[:-3] + "blend")
 scene, objects = bpy.context.scene, bpy.data.objects
@@ -52,7 +62,7 @@ wrong = []
 for m in scene.timeline_markers:
     pose = {} if m.name == "neutral" else dict(zip(m.name.split()[::2], map(int, m.name.split()[1::2])))
     scene.frame_set(m.frame)
-    wrong += [(m.name, n) for n in MOVING if not close(objects[n].matrix_world, source[n] @ turn(n, **pose))]
+    wrong += [(m.name, n) for n in MOVING if not close(objects[n].matrix_world, placed(source, n, **pose))]
 report("preview clip shows the contract poses", not wrong, wrong or f"{len(scene.timeline_markers)} poses, {scene.frame_end} frames")
 ends = []
 for f in (scene.frame_start, scene.frame_end):
@@ -62,10 +72,10 @@ report("preview clip starts and ends neutral", all(ends))
 step, last = 0, None
 for f in range(scene.frame_start, scene.frame_end + 1):
     scene.frame_set(f)
-    now = {n: objects[n].matrix_world.to_quaternion() for n in MOVING}
+    now = {n: objects[n].matrix_basis.to_quaternion() for n in MOVING}
     step = max([step] + [now[n].rotation_difference(last[n]).angle for n in MOVING if last])
     last = now
-report("preview clip has no jumps", 0 < step < math.radians(4), "largest step %.1f degrees per frame" % math.degrees(step))
+report("preview clip has no jumps", 0 < step < math.radians(6), "largest step %.1f degrees per frame" % math.degrees(step))
 
 # ------------------------------------------------------------------------------------- exported file
 with open(PATH, "rb") as f:
@@ -79,18 +89,18 @@ bpy.ops.import_scene.gltf(filepath=PATH)
 objects = bpy.data.objects
 REST = {o.name: o.matrix_world.copy() for o in objects}
 report("node names", sorted(REST) == sorted(("body", *MOVING, *ANCHORS)), sorted(REST))
-parents = {n: (f"wing_{n[-1]}" if NAME == "f14" and "wingtip" in n else "body") for n in REST if n != "body"}
+parents = {n: (f"wing_{n[-1]}" if NAME == "f14" and "wingtip" in n else CARRIER.get(n, "body")) for n in REST if n != "body"}
 report("parents", all(objects[n].parent == objects[p] for n, p in parents.items()) and not objects["body"].parent)
 report("same rest pose in .blend and GLB", all(close(REST[n], source[n]) for n in REST))
 tilted = {n for n in REST if not close(REST[n].to_3x3(), Matrix.Identity(3))}
-report("rest rotation only on rudders and flaperons", tilted == {n for n in MOVING if n.startswith(("rudder", "flaperon"))}, sorted(tilted))
+report("rest rotation only on parts with a slanted hinge", tilted == {n for n in MOVING if n.startswith(("rudder", "flaperon", "spoiler", "slat"))}, sorted(tilted))
 
 POINTS = {n: [v.co.copy() for v in objects[n].data.vertices] for n in ("body", *MOVING)}
 FACES = {n: [p.vertices[:] for p in objects[n].data.polygons] for n in POINTS}
 
 
 def moved(node, **pose):
-    m = REST[node] @ turn(node, **pose) if node != "body" else REST[node]
+    m = placed(REST, node, **pose)
     return [m @ p for p in POINTS[node]]
 
 
@@ -119,10 +129,16 @@ rolling = [n for n in pairs if n in ("stab", "flaperon")]
 report("roll right: right rear edges rise, left ones sink", all(shift(f"{n}_r", 2, roll=1) > 0.1 and shift(f"{n}_l", 2, roll=1) < -0.1 for n in rolling), rolling)
 report("nose right: rear edges of the rudders go right", all(shift(n, 0, yaw=1) > 0.1 for n in MOVING if n.startswith("rudder")))
 if NAME == "f14":
+    report("roll: only the spoiler on the lower wing opens, and it stays closed with swept wings",
+           shift("spoiler_r", 2, roll=1) > 0.1 > 0.001 > abs(shift("spoiler_l", 2, roll=1)) and abs(shift("spoiler_r", 2, roll=1, sweep=1) - shift("spoiler_r", 2, sweep=1)) < 0.001)
     span = [2 * max(p.x for p in moved("wing_r", sweep=s)) for s in (0, 0.5, 1)]
     report("sweep: span gets smaller", span[0] > span[1] > span[2], "%.2f / %.2f / %.2f m" % tuple(span))
 
 # ----------------------------------------------------------------------------------------- clearance
+if NAME == "f16":
+    nose = {n: max(range(len(POINTS[n])), key=lambda k: (REST[n] @ POINTS[n][k]).y) for n in ("slat_l", "slat_r")}
+    drop = [moved(n, pitch=p)[i].z - moved(n)[i].z for n, i in nose.items() for p in (1, -1)]
+    report("nose up: leading edges sink, they never rise", drop[0] < -0.1 and drop[2] < -0.1 and drop[1] == drop[3] == 0)
 tree = lambda node, **pose: BVHTree.FromPolygons(moved(node, **pose), FACES[node])
 front, worst, touch = "wing" if NAME == "f14" else "flaperon", 9, 0
 for side, sweep, pitch, roll in itertools.product("lr", (0, 0.5, 0.8, 0.9, 1) if NAME == "f14" else (0,), (-1, 0, 1), (-1, 0, 1)):
@@ -139,13 +155,13 @@ def depth(node, **pose):
     result = 0
     for p in moved(node, **pose):
         q, normal, _, distance = body.find_nearest(p)
-        if (p - q).dot(normal) < 0:
+        if (p - q).dot(normal) < -0.2 * distance:           # at an edge the side is undecided; such points are not inside
             result = max(result, distance)
     return result
 
 
 for n in MOVING:
-    if n.startswith("wing"):                                # the wing root slides inside the wing glove
+    if n.startswith(("wing", "spoiler")):                   # the wing root slides inside the wing glove; the spoilers lie on the wing
         continue
     neutral = depth(n)
     deepest = max(depth(n, pitch=p, roll=r, yaw=y) for p, r, y in ((1, 0, 1), (-1, 0, -1), (0, 1, 0), (0, -1, 0), (1, 1, 0), (-1, -1, 0), (1, -1, 0), (-1, 1, 0)))

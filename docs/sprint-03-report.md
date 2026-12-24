@@ -4,7 +4,9 @@ Status: **03.1 done** (baseline, art direction, design lock), accepted by Daniel
 **03.2 done** (F-14 model), accepted by Daniel on 2026-12-23.
 **03.3 done** (F-16 model), accepted by Daniel on 2026-12-23.
 **03.4 done** (moving parts), accepted by Daniel on 2026-12-23.
-**03.5 done** (both jets in the game, own flight values), not yet flown or accepted by Daniel. 03.6 not started.
+**03.5 done** (both jets in the game, own flight values), accepted by Daniel on 2026-12-23.
+**03.6** not run on its own; its checklist was worked through in 03.7.
+**03.7 done** (aircraft improved at Daniel's request, mini-release), `v0.0.3` accepted by Daniel on 2026-12-24. Sprint 03 is finished.
 
 ## 03.1 Repository, aircraft art direction and design lock
 
@@ -449,4 +451,61 @@ Own estimate, not an approval. The other criteria are rated in 03.2 and 03.3.
 1. Nobody has flown the F-16 by hand yet. Its values are calculated; how they feel is for Daniel to judge.
 2. The jets no longer have signal colours. Against bright mountains they stand out better than before, against dark sea a little less.
 3. The 13 parked F-14s still use the old model and paint. No package covers this yet.
-4. The picture in `README.md` still shows the old F-14.
+4. The picture in `README.md` still shows the old F-14. (Replaced in 03.7.)
+
+## 03.6 and 03.7 Final check and mini-release v0.0.3
+
+Start: `main` at `facd61d`, working tree clean. Build, archive, tests and open points are in the [release record](release/0.0.3.md).
+
+The first candidates (`rc.1`, `rc.2`) contained the aircraft of 03.5 unchanged. Their quality was estimated at 87 (F-14) and 84 (F-16) of 100, below the
+proposed 90. On 2026-12-24 Daniel asked whether more could be done. The aircraft were improved; outlines, base colours and flight values stayed.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| F-14 | spoilers that open on the lower wing in a roll, raised covers above the wing roots, camera pod under the chin, hook, antennas, probes, compressor in the intake |
+| F-16 | leading-edge flaps that sink with nose up, hook, antennas, probes, strut and compressor in the intake, closed gaps at the hinges |
+| Both | different paint on the left and the right side, wear, soot, repairs, formation lights, gun port, nozzles with tempering colours |
+| Camera | the F-16 is followed at 72 percent of the F-14 distance: `view_distance` in `assets/config/tuning.ron`. The F-14 view is unchanged |
+| Build scripts | warn when two parts paint the same texels or when a texture corner had to be moved |
+| `tools/check_aircraft.py` | knows the new parts: 32 checks for the F-14, 28 for the F-16, all PASS |
+
+Triangles: F-14 23,476 (before 21,136), F-16 18,344 (before 16,172). Files: 2.05 and 1.81 MB.
+
+### Quality rating
+
+Three blind reviews, each by a fresh AI reviewer. Every reviewer got pictures of the version of 03.5 and of the new one with neutral letters, plus the
+drawings, and was not told which one was new or that 90 was the target. The reviewers judged from pictures only; one of them put the accuracy at
+about 3 points.
+
+| Review | F-14 of 03.5 | F-14 new | F-16 of 03.5 | F-16 new |
+|---|---|---|---|---|
+| 1 | 80 | 85 | 79 | 82 |
+| 2, after fixing the findings of 1 | 74 | 82 | 74 | 83 |
+| 3, after fixing the findings of 2 | 80 | 86 | 79 | 87 |
+
+| Criterion, review 3 | F-14 | F-16 |
+|---|---|---|
+| Silhouette and proportions (35) | 32 | 32 |
+| Geometry and shading (20) | 17 | 17 |
+| Materials (15) | 12 | 12 |
+| Movement (15) | 13 | 13 |
+| Readability in the game (15) | 12 | 13 |
+| **Total** | **86** | **87** |
+
+- **The proposed 90 is still not reached.** The improvement over 03.5 is 5 to 8 points for the F-14 and 3 to 9 for the F-16.
+- The old estimate of 87 and 84 was too friendly: the reviewers gave the same models 74 to 80. Old and new numbers must not be compared directly.
+- Much of the better readability of the F-16 comes from the closer camera, not from the model.
+- After review 3, two more findings were fixed and not rated again: small panels on the back of the F-16 looked like ribs from behind; the
+  undersides of the F-14 spoilers are now dark, so that they show from the chase camera.
+- What still costs points: plain areas at game distance, notches beside the drooped leading edge of the F-16, a broken dark line between glove and wing
+  of the F-14.
+
+### Found on the way, not changed
+
+- Under X11 with two graphics cards, the game stops at the start when it is told to use the card that does not draw the desktop. Also in
+  `v0.0.2`. Written down in both READMEs.
+- A thin, faint yellow line can show in front of the distant mountains. It was already there in 03.5 and has nothing to do with the aircraft.
+- Both `.blend` files still contain an unused link to the number font with a path of the build machine. The textures are linked correctly, and the
+  release archive does not contain these files.
