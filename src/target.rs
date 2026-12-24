@@ -11,7 +11,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use crate::{
     combat::{self, Health, Team},
     config::{CombatTuning, Tuning},
-    flight::{FlightState, first_contact},
+    flight::{FlightState, Player, first_contact},
     input::Actions,
     terrain::Terrain,
 };
@@ -107,7 +107,7 @@ impl Targeting {
 #[derive(SystemParam)]
 pub struct Field<'w, 's> {
     tuning: Res<'w, Tuning>,
-    player: Single<'w, 's, (&'static FlightState, &'static Team, &'static Health)>,
+    player: Single<'w, 's, (&'static FlightState, &'static Team, &'static Health), With<Player>>,
     others: Query<
         'w,
         's,

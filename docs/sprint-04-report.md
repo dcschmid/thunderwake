@@ -3,7 +3,8 @@
 Status: **04.1 done** (teams, health, damage) and **04.2 done** (cannon). Daniel flew 04.2 on 2026-12-24 and accepted it for now
 ("das passt erstmal"). There was no separate word on 04.1, which 04.2 builds on. **04.3 done** (choosing a target and locking on),
 flown by Daniel on 2026-12-24 and accepted ("danke das passt"). **04.4 done** (guided missiles), flown
-by Daniel on 2026-12-24 and accepted ("danke das passt").
+by Daniel on 2026-12-24 and accepted ("danke das passt"). **04.5 done** (enemies that fly), flown
+by Daniel on 2026-12-24 against one enemy and accepted ("fühlt sich gut an").
 
 ## 04.1 Combat foundation, teams and damage
 
@@ -548,3 +549,145 @@ Repeat in the running game:
 3. A hit shows a flash, but not how much health is left. That display comes with 04.7.
 4. The trail starts below the aircraft and passes under the camera for about a second, also behind the instruments. Final effects belong to 04.7.
 5. There is no sound yet (04.7).
+
+## 04.5 Enemy flight and dogfight movement
+
+Start: `main` at `bdfac3d`, working tree clean, 152 tests passing.
+
+Enemies fly now. They come, pass beside the player, swing from side to side in front and come back. They do not shoot. A normal flight still has none, test
+scripts add them.
+
+### Try it by hand
+
+    cargo run --release -- --script tools/enemy.txt      # one
+    cargo run --release -- --script tools/enemies.txt    # three
+
+All controls as before. The terminal prints a line whenever an enemy begins with something else.
+
+### What was added
+
+| File | Change |
+|---|---|
+| `src/enemy.rs` | New: `Pilot`, `Phase`, `Stick`, `Squadron`, `think`, `fly`, `spawn`, `paint`, 13 tests and 2 more to run by hand after changes |
+| `src/flight.rs` | New marker `Player`. Ground and obstacle contact is a function, `collision`, used by both sides. `show` draws every aircraft. `step` is **unchanged** |
+| `src/aircraft.rs` | Each moving part knows its aircraft, so every aircraft moves its own surfaces. 1 test |
+| `src/combat.rs` | Enemies move between `flight::fly` and `cannon::fire`; a restart brings them back. Test targets of the other side wear its colour as well |
+| `src/config.rs`, `assets/config/tuning.ron` | New section `enemy` with 12 values and limits; `Tuning::enemy_flight` |
+| `src/camera.rs`, `src/cannon.rs`, `src/effects.rs`, `src/environment.rs`, `src/hud.rs`, `src/loading.rs`, `src/main.rs`, `src/missile.rs`, `src/target.rs` | Only `With<Player>` where the aircraft of the player is meant |
+| `src/capture.rs`, `tools/tour.txt` | Script command `enemy`, one line per change of phase. The lock prints a line per stage, no longer per place |
+| `src/tests.rs` | 1 test: enemies change neither the flight nor the picture of the player |
+| `tools/enemy.txt`, `tools/enemies.txt`, `tools/enemy_flight.txt` | One and three enemies by hand; scripted check with pictures (30 s) |
+
+No new dependency, no new asset.
+
+### How an enemy flies
+
+An enemy has the same `FlightState` as the player and is moved by the same `FlightState::step`, with the values of the F-16. So speed, turning, climbing, ceiling, map
+edge, bank, control surfaces and the end at a mountain are those of the player. A `Pilot` only decides where to push the stick.
+
+| Phase | What it does | Ends |
+|---|---|---|
+| `Approach` | flies to a point beside the player, with afterburner from far away | within `engage_range`; or after `patience` without getting closer, then `Reposition` |
+| `Engage` | flies at the player in a slight curve and passes `passing` metres beside. From behind it is `overtaking` faster | when it has passed, or after `engage_time` |
+| `Reposition` | swings from side to side `station` metres in front of the player | after `reposition_time`, then `Approach` on the other side |
+| `Recover` | climbs, and turns to the side where the ground is lower | when the way ahead is free and it is back inside the area |
+
+- **Stable changes:** a phase lasts at least 1.5 s. Only `Recover` may interrupt at once.
+- **No `Destroyed` phase:** a destroyed enemy is removed in the same tick, and its pilot with it. Nothing is left that could steer.
+- **Several:** the first flies as high as the player, the second `level` metres above and the third below. Each has its own side and rhythm. Whoever comes closer than `separation`
+  to anybody, now or in 0.8 s, turns away and goes towards its own altitude.
+- **No player** (destroyed or gone): straight and level on. Enemies also fly on while the crash screen is shown.
+- **Pause** stops them. **Restart** puts all back to their start, with full health.
+
+### Values
+
+In the section `enemy` of `assets/config/tuning.ron`, applied by a restart. All of them are **own estimates**, found by simulation.
+
+| Value | Setting | Allowed |
+|---|---|---|
+| `agility` | 0.8 of the full stick in turns | 0.1 to 1 |
+| `cruise_speed` | 200 m/s | 10 to 2000 |
+| `engage_range` | 1500 m | 200 to 10,000 |
+| `engage_time` | 12 s | 2 to 60 |
+| `overtaking` | 110 m/s | 0 to 300 |
+| `passing` | 110 m | 0 to 2000 |
+| `station` | 450 m | 200 to 5000 |
+| `reposition_time` | 9 s | 2 to 60 |
+| `patience` | 8 s | 1 to 60 |
+| `level` | 40 m | 0 to 500 |
+| `clearance` | 120 m | 60 to 1000 |
+| `separation` | 160 m | 20 to 1000 |
+
+Simulated for 90 s over the real map. "In front" means within 35 degrees and 3000 m, "in reach" within 20 degrees and 1200 m, both as the average per enemy.
+
+| Player | One: in front / in reach | Three: in front / in reach | Three: closest to each other |
+|---|---|---|---|
+| hunts the nearest one | 93 % / 64 % | 23 % / 12 % | 96 m |
+| flies straight on | 11 % / 4 % | 15 % / 6 % | 99 m |
+| weaves | 15 % / 1 % | 12 % / 2 % | 98 m |
+| circles | 11 % / 6 % | 3 % / 1 % | 101 m |
+| flies away with the afterburner | 3 % / 0 % | 3 % / 0 % | 111 m |
+
+The hunter is a program with perfect reactions. A person will have an enemy in reach less often.
+
+### Interfaces for 04.6
+
+| Name | Use |
+|---|---|
+| `enemy::Stick(Controls)` | what an enemy does with its controls, written once per tick by `think`. **`fire` is always false.** This is the place for the attack |
+| `Pilot::phase()` | attack only in `Engage`, the only phase in which it flies at the player. In `Reposition` it shows its back |
+| `Pilot::number()` | different for each, for example so that they do not fire at the same time |
+| `Cannon` | every enemy has one already, unused, with its own rate of fire |
+| `flight::Player` | marks the aircraft of the player. A `Single` without it finds several aircraft, and the system silently stops |
+| `enemy::Squadron` | start places for the encounter of 04.8. `combat::reset` creates them. Keep the space ahead free of mountains |
+
+- `cannon::fire` still fires for the player only, from the resource `Controls`. It needs a second source, the `Stick`. Shots, sides and damage already treat both alike.
+- **Order in a tick:** `flight::fly`, `enemy::think`, `enemy::fly`, `cannon::fire`, `cannon::fly_shots`, `missile::fly`, `apply_damage`, `remove_destroyed`, `target::track`.
+- After the end of the flight `think` and `fly` still run, the weapons do not.
+
+### Deviations
+
+- **Side marking by colour:** dark desert brown instead of grey. It is a tint of our own model, without insignia. In front of a dark forest it is hard to see; the bracket helps there.
+- **Enemies have no flame, lights or trails.** These effects follow the throttle of the player. They belong to 04.7.
+- **Aircraft do not collide with each other**, as before.
+- **An enemy that flies into something disappears without an explosion.** That did not happen in the search below, but can if a script starts one right in front of a cliff.
+- Enemies fly neither loops nor rolls.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --all-targets --locked -- -D warnings` | PASS |
+| `cargo test --locked` | PASS, 167 passed, 3 ignored (two print measurements, one is the long search); before 152 |
+| `cargo build --release --locked` | PASS |
+| Search for losses: 160 places all over the map, three enemies each, 60 s, behind a player who flies low through mountains and valleys | PASS, none lost in 8 hours of enemy flight. `cargo test nobody_ever -- --ignored` |
+| Do the tests notice faults? 24 rules broken one at a time in a copy | PASS after a correction. Five were missed at first, the tests are stricter now. One of them then found a real fault: the third enemy was pushed up instead of down |
+| `tools/enemy_flight.txt`, hidden KWin window, 1280x720, log read and pictures viewed | PASS with the F-14 on Radeon 890M and the F-16 on RTX 5070: approach, passing, swinging, lock, pause, one destroyed, restart with the same number of entities. No errors in the log |
+| `tools/missiles.txt`, `tools/target_lock.txt`, `tools/cannon.txt`, `tools/combat_damage.txt` | PASS, as before |
+| Real key events with one flying enemy, X11, RTX 5070 | PASS: K, lock, L (one hit, health 60), J, Esc (everybody stands still), D, R |
+| Frame rate, 1920x1080, VSync off, Radeon 890M, over the sea | 96 FPS alone, 99 FPS with three enemies, so no measurable difference |
+| Longest frame at a restart after all enemies were destroyed | 115 ms at first, because the model was loaded again; 18 ms now. The very first time it still takes about 120 ms |
+| Flown by Daniel, one enemy, F-14, RTX 5070, 2026-12-24 | About 3.5 minutes: the enemy went through approach, engage and reposition three times and mostly stayed 300 to 600 m away. Two missiles and three cannon hits destroyed it. No errors. Accepted, no remarks on single values. Three enemies, the F-16 and a restart did not occur in this flight |
+| Physical gamepad, Radeon 780M, Windows | **NOT RUN** |
+
+Repeat in the running game:
+
+    cargo run --release -- --size 1280x720 --script tools/enemy_flight.txt --out screenshots/enemies
+
+### Acceptance of 04.5
+
+| Point | Result |
+|---|---|
+| One enemy flies, banks with the existing animation, changes its phases and stays in the area | PASS, tests, script and pictures |
+| Two or three move differently, without permanent clipping, NaN or teleportation | PASS. Position, speed, turn rate and altitude are checked in every tick of every simulated flight, also with every tuning value at its limits. From the very same start place they separate and are closer than 40 m in less than 2 % of the time |
+| Tests for phases, limits, destroyed, restart, pause, missing player | PASS |
+| Flight and camera of the player are intact | PASS, identical in every frame of a 15 s flight with and without enemies |
+| Enemies can be chosen and shot | PASS, test with key presses (missiles and cannon each destroy one), key events in the running game |
+| Whether it is fun, readable and fair | One enemy: accepted by Daniel ("fühlt sich gut an"), no separate word on how well it can be seen. Several enemies: **open**, not flown by a person |
+
+### Open points
+
+1. All values are estimates. Daniel had no objection after one flight against one enemy. The balancing comes with 04.9.
+2. At more than about 600 m an enemy is only a few pixels wide. Trails or lights (04.7) would help.
+3. A player who flies away with the afterburner cannot be caught by an F-16, only by turning back.

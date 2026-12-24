@@ -1,0 +1,8 @@
+# One enemy that flies, to fight by hand:
+#   cargo run --release -- --script tools/enemy.txt
+# It comes from the front, passes, swings from side to side ahead of you and comes back. It does not shoot yet.
+# Next target: K, G or a press of the right stick. Fire: J, F or B. Missile at a locked target: L, V or D-pad right.
+# R brings it back. Every change of what it does prints a line in the terminal. There is no `input` line, so
+# keyboard and gamepad stay in charge.
+
+0     enemy -1385 450 2200 180

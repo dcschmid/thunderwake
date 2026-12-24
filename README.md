@@ -4,8 +4,8 @@ A cinematic 2.5D arcade flight prototype. You fly an F-14 Tomcat or an F-16 Figh
 islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 
 This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
-[step by step](docs/sprint-04-report.md): cannon, target lock and guided missiles work, but a normal flight has no enemies or missions yet. To shoot at something, see
-[target practice](#target-practice). Current version: 0.0.3, an internal pre-alpha. Its [release record](docs/release/0.0.3.md)
+[step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles and flying enemies work, but the enemies do not shoot yet, and a normal flight has neither enemies nor missions. To shoot at something, see
+[target practice](#target-practice) and [flying enemies](#flying-enemies). Current version: 0.0.3, an internal pre-alpha. Its [release record](docs/release/0.0.3.md)
 lists the build, the tests and what is still open.
 
 ![The F-14 flying into the fjord, and the F-16 turning over the islands](docs/screenshot.jpg)
@@ -45,7 +45,7 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 | `--windowed`, `--size 1600x900` | window instead of borderless fullscreen |
 | `--no-vsync` | uncapped frame rate |
 | `--aircraft f16` | fly the F-16 instead of the F-14 |
-| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles |
+| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/enemy_flight.txt` the enemies |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one. Under X11 this only works with the GPU that
 draws the desktop; with the other one the game stops at the start. Wayland has no such limit.
@@ -98,6 +98,18 @@ L or V launches a guided missile, but only at a locked target. You have four of 
 press launches one, and a press that cannot launch anything costs nothing. The line `MISSILES` at the bottom says what is missing: `NO LOCK`,
 `RELOADING` or `EMPTY`. A hit takes 40 of 100 health, so three missiles bring a target down, or fewer together with the cannon. A
 missile stays with the target it was launched at, even if you choose another one. R brings all four back.
+
+### Flying enemies
+
+```sh
+cargo run --release -- --script tools/enemy.txt      # one
+cargo run --release -- --script tools/enemies.txt    # three
+```
+
+Enemies fly the F-16 in dark desert brown, with the same flight model and limits as you. An enemy comes towards you, passes beside you, swings
+from side to side in front of you for a few seconds and comes back. It stays above the ground and inside the map. It does not shoot yet.
+Choosing, locking, cannon and missiles work as in target practice. R brings everybody back. The terminal prints a line whenever an enemy
+begins with something else.
 
 ## The two aircraft
 
@@ -153,7 +165,7 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 152 passed (2026-12-24) |
+| `cargo test` | 167 passed (2026-12-24) |
 | Keyboard: every control in the running game | 12 of 12 passed; the cannon keys J and F, the target keys K and G and the missile keys L and V on 2026-12-24 |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |

@@ -11,7 +11,7 @@ use crate::{
     aircraft::ModelProblem,
     camera::{CameraMode, Rig},
     config::Tuning,
-    flight::{FEET, FlightState, KNOTS, SPEED_OF_SOUND, Shown, wrap_angle},
+    flight::{FEET, FlightState, KNOTS, Player, SPEED_OF_SOUND, Shown, wrap_angle},
     input::Actions,
     missile::{Rack, Readiness},
     target::{Lock, Targeting},
@@ -433,7 +433,7 @@ pub fn update(
     tuning: Res<Tuning>,
     model: Res<ModelProblem>,
     diagnostics: Res<DiagnosticsStore>,
-    aircraft: Single<&Shown>,
+    aircraft: Single<&Shown, With<Player>>,
     mut readouts: Query<(&Readout, &mut Text, &mut TextColor, &mut Visibility)>,
     mut marks: Query<(&CompassMark, &mut UiTransform)>,
     mut lever: Single<(&mut Node, &mut BackgroundColor), With<ThrottleBar>>,
@@ -571,7 +571,7 @@ pub fn mark_target(
     targeting: Res<Targeting>,
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Transform, &Projection), With<Rig>>,
-    aircraft: Single<&Shown>,
+    aircraft: Single<&Shown, With<Player>>,
     places: Query<&Transform>,
     bracket: Single<(&mut UiTransform, &mut Visibility), (With<Bracket>, Without<BracketFrame>)>,
     mut frame: Single<&mut Visibility, With<BracketFrame>>,
@@ -642,7 +642,7 @@ pub fn mark_target(
 /// The line under the target. `READY` means that the button launches one now.
 pub fn count_missiles(
     targeting: Res<Targeting>,
-    rack: Single<&Rack, With<FlightState>>,
+    rack: Single<&Rack, With<Player>>,
     status: Single<(&mut Text, &mut TextColor), With<MissileStatus>>,
 ) {
     let (mut text, mut color) = status.into_inner();

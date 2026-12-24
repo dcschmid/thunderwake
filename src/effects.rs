@@ -18,7 +18,7 @@ use crate::{
     cannon::Shot,
     config::Tuning,
     environment::{PuffMaterial, PuffSettings, puff_mesh},
-    flight::{Crashed, FlightState, SPEED_OF_SOUND, Shown},
+    flight::{Crashed, FlightState, Player, SPEED_OF_SOUND, Shown},
     missile::{Impact, Missile},
     terrain::noise,
     textures::NoiseTexture,
@@ -77,7 +77,7 @@ pub fn setup(
     mut puffs: ResMut<Assets<PuffMaterial>>,
     noise: Res<NoiseTexture>,
     aircraft: Res<Aircraft>,
-    jet: Single<Entity, With<FlightState>>,
+    jet: Single<Entity, With<Player>>,
 ) {
     let mut random = Random::new(99);
     let vapour = |opacity: f32| PuffMaterial {
@@ -361,7 +361,7 @@ fn flame_mesh(radius: f32, hot: Vec3, cool: Vec3, diamonds: f32) -> Mesh {
 /// Afterburner, vapour and blinking lights.
 pub fn animate(
     time: Res<Time>,
-    aircraft: Single<&Shown>,
+    aircraft: Single<&Shown, With<Player>>,
     mut effects: ResMut<EffectAssets>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut puffs: ResMut<Assets<PuffMaterial>>,
@@ -548,7 +548,7 @@ impl RibbonWriter {
 pub fn update_trails(
     mut commands: Commands,
     time: Res<Time>,
-    state: Single<&Shown>,
+    state: Single<&Shown, With<Player>>,
     places: TransformHelper,
     camera: Single<&Transform, With<Rig>>,
     crashed: Option<Single<(), With<Blast>>>,
@@ -659,7 +659,7 @@ pub struct Streaks {
 }
 
 pub fn update_streaks(
-    aircraft: Single<&Shown>,
+    aircraft: Single<&Shown, With<Player>>,
     tuning: Res<Tuning>,
     camera: Single<&Transform, With<Rig>>,
     streaks: Single<(&mut Streaks, &Mesh3d)>,
@@ -864,7 +864,7 @@ pub fn explode(
     effects: Res<EffectAssets>,
     mut puffs: ResMut<Assets<PuffMaterial>>,
     mut rig: Single<&mut Rig>,
-    mut aircraft: Single<&mut Visibility, With<FlightState>>,
+    mut aircraft: Single<&mut Visibility, With<Player>>,
 ) {
     let Some(crash) = crashes.read().last() else {
         return;
@@ -1011,7 +1011,7 @@ pub fn reset(
     mut trails: Query<(Entity, &mut Trail)>,
     mut effects: ResMut<EffectAssets>,
     kind: Res<Aircraft>,
-    aircraft: Single<(&FlightState, &mut Visibility, &mut Pose)>,
+    aircraft: Single<(&FlightState, &mut Visibility, &mut Pose), With<Player>>,
 ) {
     let (state, mut visibility, mut pose) = aircraft.into_inner();
     // Wings and vapour belong to the new flight at once instead of easing over from the old one.
@@ -1073,7 +1073,10 @@ mod tests {
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<EffectAssets>();
         world.init_resource::<Messages<Impact>>();
-        world.spawn(Shown::new(&FlightState::start(&Tuning::default().flight)));
+        let start = FlightState::start(&Tuning::default().flight);
+        world.spawn((Player, Shown::new(&start)));
+        // An enemy: a second aircraft in the picture.
+        world.spawn(Shown::new(&start));
         world.spawn((Rig::default(), Transform::from_xyz(0.0, 500.0, 60.0)));
         let velocity = Vec3::NEG_Z * 600.0;
         let missile = Missile::test(Team::Player, Entity::PLACEHOLDER, Vec3::Y * 500.0, velocity);
@@ -1139,7 +1142,7 @@ mod tests {
         let neutral = Pose::neutral(Aircraft::F14, start.speed);
         let swept = Pose::neutral(Aircraft::F14, 470.0);
         assert_ne!(swept, neutral);
-        let jet = world.spawn((start, Visibility::Hidden, swept)).id();
+        let jet = world.spawn((Player, start, Visibility::Hidden, swept)).id();
         let point = TrailPoint {
             position: Vec3::ONE,
             strength: 1.0,

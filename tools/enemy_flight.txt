@@ -1,0 +1,34 @@
+# Three enemies around an aircraft that flies on by itself, with pictures:
+#   cargo run --release -- --size 1280x720 --script tools/enemy_flight.txt --out screenshots/enemies
+
+0     input 0 0 0 0
+0     enemy -1385 450 2200 180
+0     enemy -300 500 1900 200
+0     enemy -2500 550 2000 160
+0.2   state start
+0.3   next_target
+3.0   shot  coming
+4.5   shot  closer
+5.5   shot  passing
+5.6   input 0.5 0.2 0 0
+9.0   input 0 0 0 0
+14.0  shot  a
+16.0  shot  b
+18.0  shot  c
+18.1  input -0.5 0 0 0
+22.0  input 0 0 0 0
+24.0  shot  d
+26.0  shot  e
+27.0  shot  f
+
+# A pause stops them, a restart brings them back.
+27.1  state before_pause
+27.1  pause
+28.6  state paused
+28.6  pause
+28.7  damage player enemy 500
+29.2  state one_less
+29.3  restart
+29.6  state restarted
+30.0  shot  restarted
+30.2  quit

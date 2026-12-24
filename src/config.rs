@@ -5,7 +5,7 @@ use std::{ops::RangeInclusive, path::PathBuf};
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use crate::aircraft::Aircraft;
+use crate::{aircraft::Aircraft, enemy};
 
 const DEFAULTS: &str = include_str!("../assets/config/tuning.ron");
 
@@ -14,7 +14,10 @@ pub struct Tuning {
     aircraft: Aircraft,
     /// The values of the aircraft being flown.
     pub flight: FlightTuning,
+    /// The values of the aircraft that all enemies fly.
+    pub enemy_flight: FlightTuning,
     pub combat: CombatTuning,
+    pub enemy: EnemyTuning,
     pub input: InputTuning,
     pub camera: CameraTuning,
     pub graphics: GraphicsTuning,
@@ -28,6 +31,7 @@ pub struct Tuning {
 struct TuningFile {
     flight: FlightSets,
     combat: CombatTuning,
+    enemy: EnemyTuning,
     input: InputTuning,
     camera: CameraTuning,
     graphics: GraphicsTuning,
@@ -100,6 +104,24 @@ pub struct CombatTuning {
     pub missile_reach: f32,
     pub missile_lifetime: f32,
     pub missile_linger: f32,
+}
+
+/// How enemies fly. They have the flight values of their aircraft, this is what they do with them.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct EnemyTuning {
+    pub agility: f32,
+    pub cruise_speed: f32,
+    pub engage_range: f32,
+    pub engage_time: f32,
+    pub overtaking: f32,
+    pub passing: f32,
+    pub station: f32,
+    pub reposition_time: f32,
+    pub patience: f32,
+    pub level: f32,
+    pub clearance: f32,
+    pub separation: f32,
 }
 
 /// Response of gamepad sticks and triggers, in shares of their travel.
@@ -195,6 +217,7 @@ impl Tuning {
             ("f14: ", file.flight.f14.limits()),
             ("f16: ", file.flight.f16.limits()),
             ("", file.combat.limits()),
+            ("enemy: ", file.enemy.limits()),
             ("", file.input.limits()),
         ];
         for (set, limits) in sets {
@@ -206,13 +229,16 @@ impl Tuning {
                 }
             }
         }
+        let set = |aircraft| match aircraft {
+            Aircraft::F14 => &file.flight.f14,
+            Aircraft::F16 => &file.flight.f16,
+        };
         Ok(Self {
             aircraft,
-            flight: match aircraft {
-                Aircraft::F14 => file.flight.f14,
-                Aircraft::F16 => file.flight.f16,
-            },
+            flight: set(aircraft).clone(),
+            enemy_flight: set(enemy::AIRCRAFT).clone(),
             combat: file.combat,
+            enemy: file.enemy,
             input: file.input,
             camera: file.camera,
             graphics: file.graphics,
@@ -252,6 +278,25 @@ impl CombatTuning {
             ("missile_reach", self.missile_reach, 0.0..=500.0),
             ("missile_lifetime", self.missile_lifetime, 0.1..=30.0),
             ("missile_linger", self.missile_linger, 0.0..=5.0),
+        ]
+    }
+}
+
+impl EnemyTuning {
+    fn limits(&self) -> Limits {
+        vec![
+            ("agility", self.agility, 0.1..=1.0),
+            ("cruise_speed", self.cruise_speed, 10.0..=2000.0),
+            ("engage_range", self.engage_range, 200.0..=10_000.0),
+            ("engage_time", self.engage_time, 2.0..=60.0),
+            ("overtaking", self.overtaking, 0.0..=300.0),
+            ("passing", self.passing, 0.0..=2000.0),
+            ("station", self.station, 200.0..=5000.0),
+            ("reposition_time", self.reposition_time, 2.0..=60.0),
+            ("patience", self.patience, 1.0..=60.0),
+            ("level", self.level, 0.0..=500.0),
+            ("clearance", self.clearance, 60.0..=1000.0),
+            ("separation", self.separation, 20.0..=1000.0),
         ]
     }
 }
@@ -383,6 +428,20 @@ pub mod tests {
             ("missile_reach", "-1.0"),
             ("missile_lifetime", "inf"),
             ("missile_linger", "-0.5"),
+            // More than the full stick.
+            ("agility", "1.5"),
+            ("cruise_speed", "NaN"),
+            ("engage_range", "0.0"),
+            ("engage_time", "0.0"),
+            ("overtaking", "-1.0"),
+            ("passing", "-110.0"),
+            ("station", "inf"),
+            ("reposition_time", "0.0"),
+            ("patience", "0.0"),
+            ("level", "-25.0"),
+            // Lower than the buildings.
+            ("clearance", "30.0"),
+            ("separation", "0.0"),
         ] {
             let error = with(Aircraft::F14, name, value).expect_err(name);
             assert!(error.contains(name) || name == "min_speed", "{error}");
@@ -412,6 +471,7 @@ pub mod tests {
             let limits = [
                 tuning.flight.limits(),
                 tuning.combat.limits(),
+                tuning.enemy.limits(),
                 tuning.input.limits(),
             ]
             .concat();

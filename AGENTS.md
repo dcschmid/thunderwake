@@ -23,9 +23,10 @@ split into small packages (04.1, 04.2, ...). Results, values and open points of 
 ```sh
 cargo run --release                                             # play
 cargo run --release -- --script tools/target_practice.txt       # play with something to shoot at
+cargo run --release -- --script tools/enemies.txt               # play with three enemies that fly
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked                                             # whole game without window and GPU, about 10 s
+cargo test --locked                                             # whole game without window and GPU, about 20 s
 ```
 
 All three checks have to pass before a package is done. For everything visible, also run the game and look at the pictures:
@@ -47,6 +48,7 @@ is not part of the repository.
 | `src/combat.rs` | teams, health, damage, destruction, reset; order of the fight within a tick |
 | `src/cannon.rs` | rate of fire, shots, hits |
 | `src/target.rs` | choosing a target and the lock; `Targeting::locked` for guided weapons |
+| `src/enemy.rs` | enemies that fly: the pilot, its phases and its `Stick`, their start places and colour |
 | `src/missile.rs` | missiles left on an aircraft (`Rack`), launch, flight, hits |
 | `src/camera.rs`, `src/hud.rs`, `src/effects.rs` | what is seen; they only read the simulation |
 | `src/aircraft.rs` | the F-14 and F-16 models and their moving parts |
@@ -61,6 +63,8 @@ is not part of the repository.
   Anything pressed once is therefore handled in `Update`.
 - **`FlightState` is the truth.** `position`, `forward()` and `velocity()` decide. The `Transform` of the player is blended for the picture, and the
   drawn lean and pitch are only for the eye. Neither they nor the camera may decide what is hit.
+- **Enemies fly like the player.** They have a `FlightState` too and only move their `Stick`; `FlightState::step` does the rest. A system for the
+  aircraft of the player therefore asks for `With<Player>`. A `Single` without it finds several aircraft and silently stops running.
 - **One way to do damage:** write a `DamageRequest`. `Hit` is the answer. Effects, sound and instruments read `Hit` and never change health.
 - **The end of a flight** always goes through `flight::crash`. After it nothing counts any more, not even in the rest of the frame.
 - **A pause stops virtual time**, and the fight with it. Use `Time`, not `Time<Real>`.

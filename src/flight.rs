@@ -25,7 +25,12 @@ const TICKS_PER_SECOND: f64 = 120.0;
 const START_POSITION: Vec2 = Vec2::new(-1385.0, 5700.0);
 const START_HEADING: f32 = 0.0;
 
-/// The one authoritative state of the flight.
+/// The aircraft flown by the person at the controls. There is exactly one. Camera, instruments and the
+/// end of the flight belong to it; other aircraft have a `FlightState` as well.
+#[derive(Component)]
+pub struct Player;
+
+/// The one authoritative state of a flight.
 #[derive(Component, Clone, PartialEq, Debug)]
 pub struct FlightState {
     pub position: Vec3,
@@ -369,8 +374,8 @@ pub fn wrap_angle(a: f32) -> f32 {
     (a + PI).rem_euclid(TAU) - PI
 }
 
-/// Overrides the turn input outside the play area so the player cannot get lost over open sea.
-fn keep_in_area(state: &mut FlightState, input: &mut Controls, radius: f32) {
+/// Overrides the turn input outside the play area so nobody can get lost over open sea.
+pub fn keep_in_area(state: &mut FlightState, input: &mut Controls, radius: f32) {
     let flat = Vec2::new(state.position.x, state.position.z);
     let distance = flat.length();
     let to_centre = (-flat.x).atan2(flat.y);
@@ -424,7 +429,7 @@ pub fn fly(
     terrain: Res<Terrain>,
     controls: Res<Controls>,
     obstacles: Query<(&GlobalTransform, &Obstacle)>,
-    mut player: Single<(&mut FlightState, &mut Health)>,
+    mut player: Single<(&mut FlightState, &mut Health), With<Player>>,
     mut crashed: MessageWriter<Crashed>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
@@ -439,13 +444,8 @@ pub fn fly(
     let from = state.position;
     state.step(input, t, time.delta_secs());
 
-    // The sea is at 0. Nothing holds the aircraft above the surface: touching it is the crash.
-    let ground = |p: Vec3| terrain.height(p.x, p.z);
-    let on_ground = |p: Vec3| p.y - t.crash_clearance < ground(p).max(0.0);
-    let on_obstacle = |p: Vec3| obstacles.iter().any(|(place, o)| o.contains(place, p));
-    let contact = first_contact(from, state.position, |p| on_ground(p) || on_obstacle(p));
-    if let Some(point) = contact {
-        let on_water = on_ground(point) && ground(point) < 0.0;
+    let contact = collision(from, state.position, t, &terrain, &obstacles);
+    if let Some((point, on_water)) = contact {
         crash(
             point,
             on_water,
@@ -455,6 +455,22 @@ pub fn fly(
             &mut next_state,
         );
     }
+}
+
+/// Where an aircraft touches ground, sea or a building between two ticks, and whether that is water.
+/// The sea is at 0. Nothing holds an aircraft above the surface: touching it is the end.
+pub fn collision(
+    from: Vec3,
+    to: Vec3,
+    t: &FlightTuning,
+    terrain: &Terrain,
+    obstacles: &Query<(&GlobalTransform, &Obstacle)>,
+) -> Option<(Vec3, bool)> {
+    let ground = |p: Vec3| terrain.height(p.x, p.z);
+    let on_ground = |p: Vec3| p.y - t.crash_clearance < ground(p).max(0.0);
+    let on_obstacle = |p: Vec3| obstacles.iter().any(|(place, o)| o.contains(place, p));
+    let point = first_contact(from, to, |p| on_ground(p) || on_obstacle(p))?;
+    Some((point, on_ground(point) && ground(point) < 0.0))
 }
 
 /// Ends the player's flight at this point, flown into something or shot down: explosion, wreck and
@@ -482,12 +498,18 @@ pub fn crash(
 pub fn show(
     time: Res<Time<Fixed>>,
     tuning: Res<Tuning>,
-    mut aircraft: Single<(&FlightState, &mut Shown, &mut Transform)>,
+    mut aircraft: Query<(&FlightState, &mut Shown, &mut Transform, Has<Player>)>,
 ) {
-    let (state, shown, transform) = &mut *aircraft;
-    shown.0 = state.blended(time.overstep_fraction());
-    transform.translation = shown.position;
-    transform.rotation = shown.rotation(&tuning.flight);
+    for (state, mut shown, mut transform, player) in &mut aircraft {
+        let t = if player {
+            &tuning.flight
+        } else {
+            &tuning.enemy_flight
+        };
+        shown.0 = state.blended(time.overstep_fraction());
+        transform.translation = shown.position;
+        transform.rotation = shown.rotation(t);
+    }
 }
 
 #[cfg(test)]
@@ -1384,6 +1406,7 @@ mod tests {
                 );
             app.world_mut().spawn(camera::Rig::default());
             app.world_mut().spawn((
+                Player,
                 Shown::new(&state),
                 Pose::default(),
                 state,

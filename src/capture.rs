@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use bevy::{
+    ecs::entity::EntityHashMap,
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
     window::WindowFocused,
@@ -17,7 +18,8 @@ use crate::{
     combat::{self, DamageRequest, Health, Hit, HitRadius, Team, TestTargets},
     config::Tuning,
     effects,
-    flight::FlightState,
+    enemy::{Phase, Pilot, Squadron},
+    flight::{FlightState, Player},
     input::{self, Actions, Controls},
     missile::{Impact, Missile, Rack},
     target::{self, Lock, Targeting},
@@ -137,15 +139,47 @@ pub fn plugin(app: &mut App, options: Options) {
     )
     .add_systems(
         Update,
-        (print_hits, print_lock.after(target::switch), print_missiles),
+        (
+            print_hits,
+            print_lock.after(target::switch),
+            print_missiles,
+            print_enemies,
+        ),
     );
+}
+
+/// One line whenever an enemy begins with something else, and when it is gone.
+fn print_enemies(
+    player: Single<&FlightState, With<Player>>,
+    enemies: Query<(Entity, &Pilot, &FlightState), Without<Player>>,
+    mut gone: RemovedComponents<Pilot>,
+    mut last: Local<EntityHashMap<Phase>>,
+) {
+    for (entity, pilot, flight) in &enemies {
+        let phase = pilot.phase();
+        if last.insert(entity, phase) != Some(phase) {
+            println!(
+                "         enemy {} {phase:?} at {:.0}, {:.0} m away, {:.0} m/s",
+                pilot.number(),
+                flight.position,
+                flight.position.distance(player.position),
+                flight.speed
+            );
+        }
+    }
+    for entity in gone.read() {
+        // Not those that a script replaced before anybody saw them.
+        if last.remove(&entity).is_some() {
+            println!("         enemy gone");
+        }
+    }
 }
 
 fn print_missiles(
     launched: Query<(), Added<Missile>>,
     mut gone: RemovedComponents<Missile>,
     mut impacts: MessageReader<Impact>,
-    rack: Single<&Rack, With<FlightState>>,
+    rack: Single<&Rack, With<Player>>,
 ) {
     for _ in &launched {
         println!("         missile launched, {} left", rack.left());
@@ -162,12 +196,23 @@ fn print_missiles(
 fn print_lock(
     targeting: Res<Targeting>,
     places: Query<&Transform>,
-    mut last: Local<Option<String>>,
+    mut last: Local<Option<(Option<Entity>, String)>>,
 ) {
-    let line = lock_line(&targeting, &places);
-    if last.as_ref() != Some(&line) {
-        println!("         {line}");
-        *last = Some(line);
+    // Without the place, which changes all the time when the target flies.
+    let stage = targeting
+        .state()
+        .map_or_else(String::new, |(_, lock)| lock_stage(lock));
+    let now = Some((targeting.state().map(|(target, _)| target), stage));
+    if *last != now {
+        println!("         {}", lock_line(&targeting, &places));
+        *last = now;
+    }
+}
+
+fn lock_stage(lock: Lock) -> String {
+    match lock {
+        Lock::Acquiring(_) => "Acquiring".into(),
+        lock => format!("{lock:?}"),
     }
 }
 
@@ -175,10 +220,7 @@ fn lock_line(targeting: &Targeting, places: &Query<&Transform>) -> String {
     let Some((target, lock)) = targeting.state() else {
         return "no target".into();
     };
-    let stage = match lock {
-        Lock::Acquiring(_) => "Acquiring".into(),
-        lock => format!("{lock:?}"),
-    };
+    let stage = lock_stage(lock);
     let place = places.get(target).map_or(Vec3::NAN, |p| p.translation);
     format!("target at {place:.0} {stage}")
 }
@@ -204,7 +246,7 @@ fn run_script(
     mut script: ResMut<Script>,
     mut controls: ResMut<Controls>,
     mut actions: ResMut<Actions>,
-    mut aircraft: Single<&mut FlightState>,
+    mut aircraft: Single<&mut FlightState, With<Player>>,
     mode: Res<camera::CameraMode>,
     kind: Res<Aircraft>,
     state: Res<State<GameState>>,
@@ -212,10 +254,15 @@ fn run_script(
         Query<()>,
         Query<(), With<Shot>>,
         Query<(), With<Missile>>,
-        Single<&Rack, With<FlightState>>,
+        Single<&Rack, With<Player>>,
     ),
     combatants: Query<(Entity, &Team, &Health, &HitRadius)>,
-    mut targets: (ResMut<TestTargets>, Res<Targeting>, Query<&Transform>),
+    mut targets: (
+        ResMut<TestTargets>,
+        Res<Targeting>,
+        Query<&Transform>,
+        ResMut<Squadron>,
+    ),
     mut focus: ResMut<Messages<WindowFocused>>,
     mut next: ResMut<NextState<GameState>>,
     mut exit: MessageWriter<AppExit>,
@@ -267,6 +314,12 @@ fn run_script(
                 let friend = words.get(5).is_some_and(|word| word == "friend");
                 let team = if friend { Team::Player } else { Team::Enemy };
                 targets.0.0.push((team, place));
+                commands.run_system_cached(combat::reset);
+            }
+            // enemy X Y Z HEADING
+            "enemy" => {
+                let place = Vec3::new(number(1), number(2), number(3));
+                targets.3.0.push((place, number(4).to_radians()));
                 commands.run_system_cached(combat::reset);
             }
             // damage FROM TO AMOUNT

@@ -11,7 +11,7 @@ use crate::{
     cannon::{Scenery, entry},
     combat::{self, DamageRequest, Health, HitRadius, Team},
     config::Tuning,
-    flight::FlightState,
+    flight::{FlightState, Player},
     input::Actions,
     target::Targeting,
 };
@@ -106,7 +106,7 @@ pub fn launch(
     actions: Res<Actions>,
     tuning: Res<Tuning>,
     targeting: Res<Targeting>,
-    player: Single<(Entity, &FlightState, &Team, &mut Rack)>,
+    player: Single<(Entity, &FlightState, &Team, &mut Rack), With<Player>>,
 ) {
     let (owner, flight, &team, mut rack) = player.into_inner();
     let target = targeting.locked();

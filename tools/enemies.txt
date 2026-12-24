@@ -1,0 +1,7 @@
+# Three enemies that fly, to fight by hand:
+#   cargo run --release -- --script tools/enemies.txt
+# Controls and the rest are explained in `tools/enemy.txt`.
+
+0     enemy -1385 450 2200 180
+0     enemy -300 500 1900 200
+0     enemy -2500 550 2000 160

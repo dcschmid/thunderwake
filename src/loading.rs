@@ -16,7 +16,7 @@ use crate::{
     GameState,
     camera::{self, CameraMode},
     config::Tuning,
-    flight::{self, FlightState},
+    flight::{self, FlightState, Player},
 };
 
 /// Views that together show everything with a pipeline of its own: land, water, trees, buildings.
@@ -108,7 +108,7 @@ fn warm_up(
     mut quiet: Local<u32>,
     mut view: Local<usize>,
     mut mode: ResMut<CameraMode>,
-    mut aircraft: Single<&mut FlightState>,
+    mut aircraft: Single<&mut FlightState, With<Player>>,
     scenes: Query<(), (With<WorldAssetRoot>, Without<Children>)>,
     mut next: ResMut<NextState<GameState>>,
 ) {
@@ -135,7 +135,7 @@ fn hide_title(
     mut commands: Commands,
     title: Single<Entity, With<Title>>,
     tuning: Res<Tuning>,
-    mut aircraft: Single<&mut FlightState>,
+    mut aircraft: Single<&mut FlightState, With<Player>>,
     time: Res<Time<Real>>,
 ) {
     **aircraft = FlightState::start(&tuning.flight);

@@ -5,7 +5,7 @@
 //! happens once per aircraft, and `remove_destroyed` acts on it in the same tick. Effects, sounds and
 //! instruments only read `Hit`, they never change health.
 //!
-//! Order within a tick: `flight::fly`, `cannon::fire`, `cannon::fly_shots`, `missile::fly`,
+//! Order within a tick: `flight::fly`, `enemy::think`, `enemy::fly`, `cannon::fire`, `cannon::fly_shots`, `missile::fly`,
 //! `apply_damage`, `remove_destroyed`, `target::track`. So a shot sees where everybody is now and
 //! counts in the tick in which it hits, and nobody aims at a target that is gone.
 
@@ -16,7 +16,8 @@ use crate::{
     aircraft::Aircraft,
     cannon::{self, Cannon, Shot},
     config::{CombatTuning, Tuning},
-    flight::{self, Crashed, FlightState},
+    enemy::{self, Squadron},
+    flight::{self, Crashed, FlightState, Player},
     hud,
     missile::{self, Impact, Missile, Rack},
     target::{self, Targeting},
@@ -116,6 +117,16 @@ pub fn plugin(app: &mut App) {
         .add_message::<Impact>()
         .init_resource::<TestTargets>()
         .init_resource::<Targeting>()
+        .init_resource::<Squadron>()
+        .add_systems(
+            FixedUpdate,
+            // Also after the end of the flight: nobody stops in mid-air because the player is gone.
+            (enemy::think, enemy::fly)
+                .chain()
+                .after(flight::fly)
+                .before(cannon::fire)
+                .run_if(in_state(GameState::Flying).or_else(in_state(GameState::Crashed))),
+        )
         .add_systems(
             FixedUpdate,
             (
@@ -183,7 +194,7 @@ fn apply_damage(
 fn remove_destroyed(
     mut commands: Commands,
     mut hits: MessageReader<Hit>,
-    mut player: Single<(Entity, &mut FlightState, &mut Health)>,
+    mut player: Single<(Entity, &mut FlightState, &mut Health), With<Player>>,
     mut crashed: MessageWriter<Crashed>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
@@ -221,8 +232,8 @@ pub fn reset(
     mut requests: ResMut<Messages<DamageRequest>>,
     mut hits: ResMut<Messages<Hit>>,
     mut impacts: ResMut<Messages<Impact>>,
-    player: Single<Entity, With<FlightState>>,
-    others: Query<Entity, (With<Team>, Without<FlightState>)>,
+    player: Single<Entity, With<Player>>,
+    others: Query<Entity, (With<Team>, Without<Player>)>,
 ) {
     requests.clear();
     hits.clear();
@@ -237,13 +248,17 @@ pub fn reset(
     }
     for &(team, place) in &targets.0 {
         let scene = GltfAssetLabel::Scene(0).from_asset(Aircraft::F16.model());
-        commands.spawn((
+        let mut target = commands.spawn((
             combatant(team, &tuning.combat),
             place,
             Visibility::default(),
             WorldAssetRoot(assets.load(scene)),
         ));
+        if team == Team::Enemy {
+            target.observe(enemy::paint);
+        }
     }
+    commands.run_system_cached(enemy::spawn);
 }
 
 #[cfg(test)]
@@ -284,7 +299,7 @@ pub mod tests {
                     },
                 );
             let world = game.app.world_mut();
-            let mut player = world.query_filtered::<Entity, With<FlightState>>();
+            let mut player = world.query_filtered::<Entity, With<Player>>();
             let player = player.single(world).unwrap();
             game.tap(KeyCode::KeyR);
             game.frames(1);

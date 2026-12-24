@@ -12,8 +12,8 @@ use bevy::{
 use crate::{
     combat::{Team, combatant},
     config::Tuning,
-    effects,
-    flight::{FlightState, Shown},
+    effects, enemy,
+    flight::{FlightState, Player, Shown},
 };
 
 /// The aircraft being flown, chosen with `--aircraft`. It selects the model and the flight values.
@@ -161,6 +161,8 @@ enum Surface {
 /// A moving part of the model.
 #[derive(Component, Clone, Copy)]
 pub struct Part {
+    /// The aircraft it belongs to.
+    jet: Entity,
     surface: Surface,
     /// -1 = left, 1 = right.
     side: f32,
@@ -169,7 +171,7 @@ pub struct Part {
 }
 
 impl Part {
-    fn new(node: &str, rest: Quat) -> Option<Self> {
+    fn new(jet: Entity, node: &str, rest: Quat) -> Option<Self> {
         let (surface, side) = match node {
             "wing_l" => (Surface::Wing, -1.0),
             "wing_r" => (Surface::Wing, 1.0),
@@ -185,6 +187,7 @@ impl Part {
             _ => return None,
         };
         Some(Self {
+            jet,
             surface,
             side,
             rest,
@@ -225,6 +228,7 @@ pub fn setup(
     let start = FlightState::start(&tuning.flight);
     commands
         .spawn((
+            Player,
             Shown::new(&start),
             Pose::neutral(*aircraft, start.speed),
             start,
@@ -241,14 +245,20 @@ pub fn setup(
 }
 
 /// Finds the moving parts of the loaded model by name.
-fn rig(
+pub fn rig(
     ready: On<WorldInstanceReady>,
     mut commands: Commands,
-    aircraft: Res<Aircraft>,
+    flown: Res<Aircraft>,
+    models: Query<&ChildOf>,
+    player: Query<(), With<Player>>,
     children: Query<&Children>,
     nodes: Query<(&Name, &Transform)>,
     mut problem: ResMut<ModelProblem>,
 ) {
+    let Ok(jet) = models.get(ready.entity).map(ChildOf::parent) else {
+        return;
+    };
+    let aircraft = kind(player.contains(jet), *flown);
     let mut missing = aircraft.nodes().to_vec();
     for entity in children.iter_descendants(ready.entity) {
         // Always sunlit: in a mountain's shadow the jet would vanish against dark rock.
@@ -257,7 +267,7 @@ fn rig(
             continue;
         };
         missing.retain(|node| *node != name.as_str());
-        if let Some(part) = Part::new(name, transform.rotation) {
+        if let Some(part) = Part::new(jet, name, transform.rotation) {
             commands.entity(entity).insert(part);
         }
     }
@@ -271,49 +281,60 @@ fn rig(
     }
 }
 
+/// `Aircraft` as a resource is the choice of the player. All others fly the same type.
+fn kind(player: bool, flown: Aircraft) -> Aircraft {
+    if player { flown } else { enemy::AIRCRAFT }
+}
+
 /// Replaces a model that cannot be loaded by a plain dart, once. The flight goes on without it.
 pub fn replace_broken_model(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    aircraft: Res<Aircraft>,
-    model: Single<(Entity, &WorldAssetRoot, &ChildOf), (With<Model>, Without<Children>)>,
+    flown: Res<Aircraft>,
+    models: Query<(Entity, &WorldAssetRoot, &ChildOf), (With<Model>, Without<Children>)>,
+    player: Query<(), With<Player>>,
     mut problem: ResMut<ModelProblem>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let (entity, root, jet) = *model;
-    let state = assets.recursive_dependency_load_state(root.0.id());
-    let RecursiveDependencyLoadState::Failed(error) = state else {
-        return;
-    };
-    let file = aircraft.model();
-    error!("{file} cannot be used, flying a placeholder: {error}");
-    problem.0 = Some(format!("{file} cannot be used, see the log"));
-    commands.entity(entity).despawn();
-    commands.spawn((
-        Model,
-        ChildOf(jet.parent()),
-        Mesh3d(meshes.add(Tetrahedron::new(
-            Vec3::new(0.0, 0.0, -9.0),
-            Vec3::new(-5.0, 0.0, 6.0),
-            Vec3::new(5.0, 0.0, 6.0),
-            Vec3::new(0.0, 2.0, 6.0),
-        ))),
-        MeshMaterial3d(materials.add(Color::srgb(1.0, 0.0, 1.0))),
-    ));
+    for (entity, root, jet) in &models {
+        let state = assets.recursive_dependency_load_state(root.0.id());
+        let RecursiveDependencyLoadState::Failed(error) = state else {
+            continue;
+        };
+        let file = kind(player.contains(jet.parent()), *flown).model();
+        error!("{file} cannot be used, flying a placeholder: {error}");
+        problem.0 = Some(format!("{file} cannot be used, see the log"));
+        commands.entity(entity).despawn();
+        commands.spawn((
+            Model,
+            ChildOf(jet.parent()),
+            Mesh3d(meshes.add(Tetrahedron::new(
+                Vec3::new(0.0, 0.0, -9.0),
+                Vec3::new(-5.0, 0.0, 6.0),
+                Vec3::new(5.0, 0.0, 6.0),
+                Vec3::new(0.0, 2.0, 6.0),
+            ))),
+            MeshMaterial3d(materials.add(Color::srgb(1.0, 0.0, 1.0))),
+        ));
+    }
 }
 
 /// Moves wings and control surfaces with the flight.
 pub fn animate(
     time: Res<Time>,
-    aircraft: Res<Aircraft>,
-    jet: Single<(&Shown, &mut Pose)>,
+    flown: Res<Aircraft>,
+    mut jets: Query<(&Shown, &mut Pose, Has<Player>)>,
     mut parts: Query<(&Part, &mut Transform)>,
 ) {
-    let (flight, mut pose) = jet.into_inner();
-    pose.ease(Pose::wanted(*aircraft, flight), time.delta_secs());
+    for (flight, mut pose, player) in &mut jets {
+        let wanted = Pose::wanted(kind(player, *flown), flight);
+        pose.ease(wanted, time.delta_secs());
+    }
     for (part, mut transform) in &mut parts {
-        transform.rotation = part.rotation(&pose);
+        if let Ok((_, pose, _)) = jets.get(part.jet) {
+            transform.rotation = part.rotation(pose);
+        }
     }
 }
 
@@ -431,6 +452,48 @@ mod tests {
     }
 
     #[test]
+    fn an_enemy_moves_its_own_surfaces() {
+        for aircraft in Aircraft::ALL {
+            let mut app = game(aircraft, asset_dir());
+            let own = count::<Part>(&mut app);
+            app.insert_resource(enemy::Squadron(vec![(Vec3::Y * 500.0, 0.0)]));
+            app.world_mut().run_system_once(enemy::spawn).unwrap();
+            for _ in 0..2000 {
+                app.update();
+                if count::<Part>(&mut app) == own + 7 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(app.world().resource::<ModelProblem>().0, None);
+
+            // It turns hard while the player flies straight on.
+            let world = app.world_mut();
+            let mut all = world.query::<(Entity, &FlightState, &mut Shown, Has<Player>)>();
+            let mut other = Entity::PLACEHOLDER;
+            for (entity, state, mut shown, player) in all.iter_mut(world) {
+                if !player {
+                    let mut state = state.clone();
+                    state.turn = 1.0;
+                    *shown = Shown::new(&state);
+                    other = entity;
+                }
+            }
+            (0..30).for_each(|_| app.update());
+            let world = app.world_mut();
+            let mut parts = world.query::<(&Part, &Transform)>();
+            let mut moved = [0, 0];
+            for (part, transform) in parts.iter(world) {
+                if part.surface == Surface::Stabilator {
+                    let angle = transform.rotation.angle_between(part.rest);
+                    moved[(part.jet == other) as usize] += (angle > 0.05) as usize;
+                }
+            }
+            assert_eq!(moved, [0, 2], "player and enemy");
+        }
+    }
+
+    #[test]
     fn the_model_never_moves_the_aircraft() {
         for aircraft in Aircraft::ALL {
             let mut app = game(aircraft, asset_dir());
@@ -543,7 +606,11 @@ mod tests {
         // Swept wings point backwards on both sides.
         let swept = Pose::neutral(Aircraft::F14, 470.0);
         for (node, side) in [("wing_l", -1.0), ("wing_r", 1.0)] {
-            let tip = Part::new(node, Quat::IDENTITY).unwrap().rotation(&swept) * Vec3::X * side;
+            let tip = Part::new(Entity::PLACEHOLDER, node, Quat::IDENTITY)
+                .unwrap()
+                .rotation(&swept)
+                * Vec3::X
+                * side;
             assert!(tip.z > 0.7 && tip.x * side > 0.6, "{node} {tip}");
         }
     }

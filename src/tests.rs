@@ -89,6 +89,7 @@ impl Session {
             );
         let start = FlightState::start(&Tuning::load(Aircraft::F14).flight);
         app.world_mut().spawn((
+            Player,
             Shown::new(&start),
             Pose::default(),
             start,
@@ -199,12 +200,19 @@ impl Session {
             &Tuning::load(Aircraft::F14).flight,
         );
         let world = self.app.world_mut();
-        *world.query::<&mut FlightState>().single_mut(world).unwrap() = state;
+        *world
+            .query_filtered::<&mut FlightState, With<Player>>()
+            .single_mut(world)
+            .unwrap() = state;
     }
 
     pub fn flight(&mut self) -> FlightState {
         let world = self.app.world_mut();
-        world.query::<&FlightState>().single(world).unwrap().clone()
+        world
+            .query_filtered::<&FlightState, With<Player>>()
+            .single(world)
+            .unwrap()
+            .clone()
     }
 
     pub fn state(&self) -> GameState {
@@ -242,7 +250,7 @@ impl Session {
     fn picture(&mut self) -> Picture {
         let world = self.app.world_mut();
         let aircraft = *world
-            .query_filtered::<&Transform, With<FlightState>>()
+            .query_filtered::<&Transform, With<Player>>()
             .single(world)
             .unwrap();
         let camera = *world
@@ -735,9 +743,39 @@ fn locking_and_launching_change_neither_the_flight_nor_the_picture() {
     }
     assert!(locked > 20, "there was a lock");
     let world = locking.app.world_mut();
-    let rack = world.query_filtered::<&Rack, With<FlightState>>();
+    let rack = world.query_filtered::<&Rack, With<Player>>();
     let left = { rack }.single(world).unwrap().left();
     assert!(left < 4, "there was a launch");
+}
+
+#[test]
+fn enemies_change_neither_the_flight_nor_the_picture() {
+    let mut alone = Session::new();
+    let mut hunted = Session::new();
+    let ahead = Vec3::new(-1385.0, 235.0, 4000.0);
+    let places = [ahead, ahead + Vec3::X * 300.0, ahead - Vec3::X * 300.0];
+    let squadron = enemy::Squadron(places.map(|place| (place, 3.1)).to_vec());
+    hunted.app.insert_resource(squadron);
+    for s in [&mut alone, &mut hunted] {
+        s.tap(KeyCode::KeyR);
+    }
+    for frame in 0..900 {
+        for s in [&mut alone, &mut hunted] {
+            match frame {
+                100 => s.hold(&[KeyCode::KeyD, KeyCode::KeyS]),
+                200 => s.hold(&[KeyCode::Space]),
+                400 => s.release(&[KeyCode::KeyD, KeyCode::KeyS, KeyCode::Space]),
+                600 => s.key(KeyCode::KeyC, true),
+                _ => {}
+            }
+            s.frames(1);
+        }
+        assert_eq!(alone.flight(), hunted.flight());
+        assert_eq!(alone.picture(), hunted.picture());
+    }
+    let world = hunted.app.world_mut();
+    let mut flying = world.query::<(&enemy::Pilot, &FlightState)>();
+    assert_eq!(flying.iter(world).count(), 3);
 }
 
 #[test]

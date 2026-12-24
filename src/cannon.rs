@@ -10,7 +10,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use crate::{
     combat::{self, DamageRequest, Health, HitRadius, Team},
     config::Tuning,
-    flight::{FlightState, first_contact},
+    flight::{FlightState, Player, first_contact},
     input::Controls,
     landmarks::Obstacle,
     terrain::Terrain,
@@ -71,7 +71,7 @@ pub fn fire(
     time: Res<Time>,
     controls: Res<Controls>,
     tuning: Res<Tuning>,
-    player: Single<(Entity, &FlightState, &Team, &Health, &mut Cannon)>,
+    player: Single<(Entity, &FlightState, &Team, &Health, &mut Cannon), With<Player>>,
 ) {
     let (owner, flight, &team, health, mut cannon) = player.into_inner();
     let t = &tuning.combat;
@@ -200,7 +200,7 @@ mod tests {
             |new: On<Add<Shot>>,
              time: Res<Time<Fixed>>,
              shots: Query<&Shot>,
-             flight: Single<&FlightState>,
+             flight: Single<&FlightState, With<Player>>,
              mut fired: ResMut<Fired>| {
                 let shot = *shots.get(new.entity).unwrap();
                 fired

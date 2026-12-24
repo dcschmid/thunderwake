@@ -7,6 +7,7 @@ mod capture;
 mod combat;
 mod config;
 mod effects;
+mod enemy;
 mod environment;
 mod flight;
 mod hud;
@@ -30,7 +31,7 @@ use bevy::{
 
 use aircraft::ModelProblem;
 use config::Tuning;
-use flight::FlightState;
+use flight::{FlightState, Player};
 use input::Actions;
 
 #[derive(States, Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -178,7 +179,7 @@ fn game_flow(
     mut next: ResMut<NextState<GameState>>,
     mut tuning: ResMut<Tuning>,
     mut carried: ResMut<input::Carried>,
-    mut aircraft: Single<&mut FlightState>,
+    mut aircraft: Single<&mut FlightState, With<Player>>,
     mut focus: MessageReader<WindowFocused>,
     mut exit: MessageWriter<AppExit>,
 ) {

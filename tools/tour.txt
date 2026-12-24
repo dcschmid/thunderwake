@@ -9,8 +9,9 @@
 #   shot NAME     save a screenshot       state LABEL   print the flight state
 #   stats LABEL   print frame times since the last stats line
 #   target X Y Z HEADING [friend]       add a motionless test target there, everybody as new
+#   enemy X Y Z HEADING                 add an enemy that flies, everybody as new
 #   damage FROM TO AMOUNT               player or enemy, a hit without a weapon; not in the same
-#                                       line group as `target`, it appears one frame later
+#                                       line group as `target` or `enemy`, they appear one frame later
 #   quit
 
 0     help

@@ -123,6 +123,20 @@
         missile_lifetime: 8.0,      // seconds until it disappears, whatever it does
         missile_linger: 0.5,        // the same after it has lost its target
     ),
+    enemy: (                        // how enemies fly; they have the flight values of the F-16 above
+        agility: 0.8,               // share of the full stick in turns; 1.0 = as hard as the aircraft can
+        cruise_speed: 200.0,        // at the start, and when there is nobody to fly to
+        engage_range: 1500.0,       // begins to fly at the player from this distance
+        engage_time: 12.0,          // seconds until it gives up, if it has not passed the player before
+        overtaking: 110.0,          // m/s faster than the player when it comes from behind
+        passing: 110.0,             // passes this far beside the player
+        station: 450.0,             // then swings from side to side this far in front of the player
+        reposition_time: 9.0,       // seconds until it comes back
+        patience: 8.0,              // seconds without getting closer until it tries something else
+        level: 40.0,                // the first flies as high as the player, the second this much higher, the third lower
+        clearance: 120.0,           // above ground and sea, higher than every building
+        separation: 160.0,          // closer than this to anybody it turns away
+    ),
     input: (                        // gamepad sticks and triggers, share of their travel
         deadzone: 0.15,             // raise it if the aircraft drifts with the stick released
         full_deflection: 0.95,      // counts as fully pushed; worn sticks may not reach 1.0
