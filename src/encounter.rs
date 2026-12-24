@@ -151,10 +151,11 @@ mod tests {
     use crate::{
         GameState,
         aircraft::Aircraft,
+        cannon::Shot,
         combat::{DamageRequest, Team, TestTargets, tests::Fight},
         flight::{self, FlightState},
         hud,
-        missile::Rack,
+        missile::{Missile, Rack},
         sound::Voice,
         target::Targeting,
         terrain::Terrain,
@@ -690,5 +691,449 @@ mod tests {
     fn every_profile_has_a_name_for_the_command_line() {
         assert_eq!(["a", "b"].map(Profile::from_id), PROFILES.map(Some));
         assert_eq!(Profile::from_id("c"), None);
+    }
+
+    /// Counts what happened, so that a long test cannot pass because nothing did.
+    #[derive(Default, Debug)]
+    struct Tally {
+        flights: usize,
+        won: usize,
+        lost: usize,
+        pauses: usize,
+        launches: usize,
+        hits: usize,
+        loops: usize,
+    }
+
+    /// Somebody presses everything at random for a long time: flies wildly or hunts, fires, launches, pauses,
+    /// restarts, leaves the window, at changing frame rates. After every frame all rules have to hold.
+    fn anything_goes(profile: Profile, seed: u64, seconds: f32) -> Tally {
+        use KeyCode::*;
+        let mut random = crate::Random::new(seed);
+        let mut fight = start(profile);
+        fight.game.frames(1);
+        let fresh = fight.game.entities();
+        let t = Tuning::default();
+        let (enemies, full) = (profile.enemies().len(), t.combat.missiles);
+        let most_shots = (t.combat.fire_rate * t.combat.shot_lifetime).ceil() as usize + 1;
+        let mut tally = Tally {
+            flights: 1,
+            ..default()
+        };
+        let (mut clock, mut flight, mut hunting) = (0.0, 0.0, true);
+        let (mut rack, mut stage, mut looping) = (full, Stage::Ready, false);
+        while clock < seconds {
+            if random.unit() < 0.01 {
+                fight.game.fps =
+                    [8.0, 24.0, 60.0, 60.0, 144.0, 240.0][(random.unit() * 6.0) as usize];
+            }
+            let frame = 1.0 / fight.game.fps as f32;
+            let now_and_then =
+                |random: &mut crate::Random, every: f32| random.unit() < frame / every;
+            if now_and_then(&mut random, 8.0) {
+                hunting = !hunting;
+            }
+
+            // Before the frame, to compare with.
+            let before = (
+                fight.game.state(),
+                fight.game.flight(),
+                fight.log().hits.len(),
+            );
+            let target = fight.game.app.world().resource::<Targeting>().state();
+            let mut restarted = false;
+            if now_and_then(&mut random, 40.0) {
+                fight.game.tap(KeyR);
+                restarted = true;
+            } else if before.0 == GameState::Crashed && now_and_then(&mut random, 1.5) {
+                fight
+                    .game
+                    .tap(if random.unit() < 0.5 { Enter } else { Escape });
+                restarted = true;
+            } else if stage == Stage::Won && now_and_then(&mut random, 4.0) {
+                restarted = before.0 != GameState::Paused;
+                fight.game.tap(Enter);
+            } else if now_and_then(
+                &mut random,
+                if before.0 == GameState::Paused {
+                    1.0
+                } else {
+                    15.0
+                },
+            ) {
+                fight.game.tap(Escape);
+                restarted = before.0 == GameState::Crashed;
+            } else if let Some((target, _)) = target
+                && hunting
+                && fight.health(target).is_some()
+            {
+                fight.game.hold(&[KeyJ]);
+                if now_and_then(&mut random, 1.0) {
+                    fight.game.hold(&[KeyL]);
+                } else {
+                    fight.game.release(&[KeyL]);
+                }
+                fight.chase(target);
+            } else {
+                for key in [
+                    KeyA, KeyD, KeyS, KeyW, KeyE, KeyQ, ShiftLeft, Space, KeyJ, KeyL, KeyC, KeyH,
+                ] {
+                    if now_and_then(&mut random, 1.5) {
+                        if random.unit() < 0.5 {
+                            fight.game.hold(&[key]);
+                        } else {
+                            fight.game.release(&[key]);
+                        }
+                    }
+                }
+                if now_and_then(&mut random, 1.0) {
+                    fight.game.tap(KeyK);
+                }
+                fight.game.frames(1);
+            }
+            clock += frame;
+
+            let state = fight.game.state();
+            // Who crashes in the very frame of the press sees the crash first, see `game_flow`.
+            restarted &= before.0 == GameState::Crashed || state != GameState::Crashed;
+            if restarted {
+                assert_eq!(state, GameState::Flying);
+                // Everything as new, and nothing more or less than in the first flight.
+                assert_eq!(fight.stage(), Stage::Ready);
+                assert_eq!(fight.enemies().len(), enemies);
+                assert_eq!(fight.health(fight.player), Some(100.0));
+                assert!(
+                    !fight
+                        .game
+                        .app
+                        .world()
+                        .resource::<Targeting>()
+                        .state()
+                        .is_some()
+                );
+                fight.game.frames(1);
+                // The trails begin when something moves fast enough, so there may be a few less.
+                assert!(
+                    fight.game.entities() <= fresh + 1,
+                    "{} of {fresh}",
+                    fight.game.entities()
+                );
+                fight
+                    .game
+                    .app
+                    .insert_resource(crate::combat::tests::Log::default());
+                fight.game.app.insert_resource(Stages::default());
+                tally.flights += 1;
+                (flight, rack, stage) = (0.0, full, Stage::Ready);
+                continue;
+            }
+            tally.pauses += (state == GameState::Paused && before.0 != state) as usize;
+            if state == GameState::Paused && before.0 == GameState::Paused {
+                assert_eq!(fight.game.flight().position, before.1.position);
+                assert_eq!(fight.log().hits.len(), before.2, "nobody is hit in a pause");
+            } else {
+                flight += frame;
+            }
+
+            // Everybody is somewhere, and healthy or gone.
+            let world = fight.game.app.world_mut();
+            let mut all = world.query::<(&FlightState, &Health, Option<&Pilot>)>();
+            for (flight, health, pilot) in all.iter(world) {
+                assert!(flight.position.is_finite() && flight.velocity().is_finite());
+                assert!((0.0..=100.0).contains(&health.left()));
+                assert!(pilot.is_none() || health.alive(), "a wreck flies on");
+            }
+            let mut shots = world.query::<&Shot>();
+            let sides = shots.iter(world).map(|shot| shot.team);
+            let (ours, theirs): (Vec<_>, Vec<_>) = sides.partition(|team| *team == Team::Player);
+            assert!(ours.len() <= most_shots, "{} shots", ours.len());
+            assert!(theirs.len() <= 2 * most_shots, "{} shots", theirs.len());
+            assert!(
+                theirs.is_empty() || flight >= t.enemy.attack_grace - 0.2,
+                "at {flight} s"
+            );
+            let flying = world.query::<&Missile>().iter(world).count();
+            assert!(flying <= full as usize);
+            let left = world
+                .query::<&Rack>()
+                .iter(world)
+                .map(|rack| rack.left())
+                .max();
+            let left = left.unwrap();
+            assert!(
+                left <= rack && rack - left <= 1,
+                "{rack} to {left} missiles"
+            );
+            tally.launches += (rack - left) as usize;
+            rack = left;
+            assert!(fight.sounds() <= 4 * 12, "sounds pile up");
+
+            // One result, which nothing changes.
+            let next = fight.stage();
+            if stage != next {
+                assert!(
+                    !matches!(stage, Stage::Won | Stage::Lost),
+                    "{stage:?} to {next:?}"
+                );
+                tally.won += (next == Stage::Won) as usize;
+                tally.lost += (next == Stage::Lost) as usize;
+                stage = next;
+            } else if fight.encounter().over() {
+                assert_eq!(fight.log().hits.len(), before.2, "a hit after the end");
+            }
+            assert!(state != GameState::Crashed || fight.encounter().over());
+            assert_eq!(fight.enemies().is_empty(), fight.encounter().left == 0);
+            tally.hits += fight.log().hits.len() - before.2;
+            let loops = fight.game.flight().looping();
+            tally.loops += (loops && !looping) as usize;
+            looping = loops;
+
+            // Every hit belongs to somebody of the other side, and nobody is destroyed twice.
+            let hits = &fight.log().hits;
+            for (i, hit) in hits.iter().enumerate().skip(before.2) {
+                assert_ne!(hit.target, hit.attacker);
+                assert_eq!(hit.team == Team::Player, hit.target == fight.player);
+                let mut earlier = hits[..i].iter().rev();
+                let last = earlier.find(|other| other.target == hit.target);
+                let health = last.map_or(100.0, |last| last.health_left);
+                // Exactly what a shot or a missile takes, or all that was left.
+                let costs = [t.combat.shot_damage, t.combat.missile_damage];
+                let mut after = costs.iter().map(|cost| (health - cost).max(0.0));
+                let left = hit.health_left;
+                assert!(
+                    health > 0.0 && after.any(|h| h == left),
+                    "{health} to {left}"
+                );
+            }
+            assert!(fight.log().crashes <= 1);
+        }
+        tally
+    }
+
+    fn anything_goes_for(seconds: f32, seeds: std::ops::Range<u64>) {
+        std::thread::scope(|scope| {
+            let runs: Vec<_> = seeds
+                .map(|seed| {
+                    let profile = PROFILES[seed as usize % 2];
+                    scope.spawn(move || (profile, seed, anything_goes(profile, seed, seconds)))
+                })
+                .collect();
+            let mut all = Vec::new();
+            for run in runs {
+                let (profile, seed, tally) = run.join().unwrap();
+                println!("{profile:?} {seed}: {tally:?}");
+                all.push(tally);
+            }
+            // Everything came up at least once.
+            let sum = |of: fn(&Tally) -> usize| all.iter().map(of).sum::<usize>();
+            assert!(sum(|t| t.flights) > all.len() && sum(|t| t.pauses) > 0);
+            assert!(sum(|t| t.won) > 0 && sum(|t| t.lost) > 0);
+            assert!(sum(|t| t.launches) > 0 && sum(|t| t.hits) > 0 && sum(|t| t.loops) > 0);
+        });
+    }
+
+    #[test]
+    fn the_rules_hold_whatever_the_player_does() {
+        anything_goes_for(120.0, 0..4);
+    }
+
+    #[test]
+    #[ignore = "the same for three hours"]
+    fn the_rules_hold_for_hours() {
+        anything_goes_for(900.0, 100..112);
+    }
+
+    /// How well somebody plays. A person sees everything late, does not aim exactly and only has keys.
+    #[derive(Clone, Copy)]
+    struct Person {
+        name: &'static str,
+        /// Seconds from the picture to the finger.
+        late: f32,
+        /// Radians off the aim that do not disturb this person yet, and how far the hand wanders.
+        sloppy: f32,
+        /// Seconds from the lock to the launch.
+        launch: f32,
+        /// Turns away from an attack that was seen.
+        dodges: bool,
+    }
+
+    const PERSONS: [Person; 3] = [
+        Person {
+            name: "beginner",
+            late: 0.45,
+            sloppy: 0.12,
+            launch: 1.0,
+            dodges: false,
+        },
+        Person {
+            name: "average",
+            late: 0.3,
+            sloppy: 0.06,
+            launch: 0.5,
+            dodges: true,
+        },
+        Person {
+            name: "practised",
+            late: 0.2,
+            sloppy: 0.03,
+            launch: 0.3,
+            dodges: true,
+        },
+    ];
+
+    #[derive(Debug, Default)]
+    struct Outcome {
+        won: bool,
+        lost: bool,
+        seconds: f32,
+        health: f32,
+        shot_down: usize,
+        launched: u32,
+        hits_taken: usize,
+        loops: usize,
+        locks: usize,
+    }
+
+    /// One encounter from the start to its end, at most five minutes.
+    fn whole_fight(aircraft: Aircraft, profile: Profile, person: Person, seed: u64) -> Outcome {
+        use KeyCode::*;
+        const FPS: f32 = 60.0;
+        let mut fight = start(profile);
+        fight.game.app.insert_resource(aircraft);
+        *fight.tuning() = Tuning::built_in(aircraft);
+        fight.game.tap(KeyR);
+        fight.game.frames(1);
+        let mut random = crate::Random::new(seed);
+        let phases = [random.range(0.0..6.0), random.range(0.0..6.0)];
+        // What was to be seen in the last moments: way to the target, whether it is locked, whether somebody attacks.
+        let mut seen = std::collections::VecDeque::new();
+        let mut outcome = Outcome::default();
+        let (mut locked_for, mut looping, mut was_locked, mut dodge) = (0.0, false, false, None);
+        while !fight.encounter().over() && outcome.seconds < 300.0 {
+            outcome.seconds += 1.0 / FPS;
+            let me = fight.game.flight();
+            let targeting = fight.game.app.world().resource::<Targeting>().clone();
+            let target = targeting.state().and_then(|(target, _)| {
+                let state = fight.game.app.world().get::<FlightState>(target)?;
+                Some(state.position + state.velocity() * 0.4)
+            });
+            let threat = {
+                let world = fight.game.app.world_mut();
+                let mut pilots = world.query::<&Pilot>();
+                pilots.iter(world).any(|pilot| pilot.attack().threat())
+            };
+            outcome.locks += (targeting.locked().is_some() && !was_locked) as usize;
+            was_locked = targeting.locked().is_some();
+            outcome.loops += (me.looping() && !looping) as usize;
+            looping = me.looping();
+            seen.push_back((target, was_locked, threat));
+            if seen.len() <= (person.late * FPS) as usize {
+                fight.game.frames(1);
+                continue;
+            }
+            let (target, locked, threat) = seen.pop_front().unwrap();
+            let Some(target) = target else {
+                fight.game.release(&[KeyJ, KeyL]);
+                fight.game.tap(KeyK);
+                // Looks for it on the screen first.
+                seen.clear();
+                continue;
+            };
+            let wander = |i: usize| person.sloppy * (outcome.seconds * 1.3 + phases[i]).sin();
+            let way = target - me.position;
+            let off = flight::wrap_angle(way.x.atan2(-way.z) - me.heading) + wander(0);
+            let up = way.y.atan2(way.xz().length()) - me.climb + wander(1);
+            // Two of three attacks are dodged, to the side on which the enemy is not.
+            dodge = match dodge {
+                _ if !person.dodges || !threat => None,
+                None => Some((random.unit() < 0.67).then_some(-off.signum())),
+                going => going,
+            };
+            let (turn, climb) = match dodge.flatten() {
+                Some(side) => (side, 1.0),
+                None => (off, up),
+            };
+            locked_for = if locked { locked_for + 1.0 / FPS } else { 0.0 };
+            let low = me.position.y < 120.0;
+            for (key, wanted) in [
+                (KeyA, turn < -person.sloppy),
+                (KeyD, turn > person.sloppy),
+                (KeyS, climb > person.sloppy || low),
+                (KeyW, climb < -person.sloppy && !low),
+                (KeyE, off.abs() < 0.4),
+                (KeyQ, off.abs() > 1.0 && me.speed > 180.0),
+                (
+                    KeyJ,
+                    off.abs().max(up.abs()) < 0.15 && way.length() < 1300.0,
+                ),
+                (KeyL, locked_for > person.launch && locked_for % 2.0 < 1.0),
+            ] {
+                if wanted {
+                    fight.game.hold(&[key]);
+                } else {
+                    fight.game.release(&[key]);
+                }
+            }
+            fight.game.frames(1);
+        }
+        let rack = fight.game.app.world().get::<Rack>(fight.player).unwrap();
+        outcome.launched = Tuning::default().combat.missiles - rack.left();
+        outcome.won = fight.stage() == Stage::Won;
+        outcome.lost = fight.stage() == Stage::Lost;
+        outcome.health = fight.health(fight.player).unwrap();
+        outcome.shot_down = profile.enemies().len() - fight.encounter().left;
+        let taken = fight
+            .log()
+            .hits
+            .iter()
+            .filter(|hit| hit.team == Team::Player);
+        outcome.hits_taken = taken.count();
+        outcome
+    }
+
+    #[test]
+    #[ignore = "prints how whole fights end, for tuning"]
+    fn look_at_whole_fights() {
+        const RUNS: u64 = 6;
+        std::thread::scope(|scope| {
+            let mut lines = Vec::new();
+            for profile in PROFILES {
+                for person in PERSONS {
+                    for aircraft in Aircraft::ALL {
+                        let line = scope.spawn(move || {
+                            let all: Vec<_> = (0..RUNS)
+                                .map(|seed| whole_fight(aircraft, profile, person, seed))
+                                .collect();
+                            let count = |of: fn(&Outcome) -> bool| all.iter().filter(|o| of(o)).count();
+                            let mean = |of: fn(&Outcome) -> f32| {
+                                all.iter().map(of).sum::<f32>() / all.len() as f32
+                            };
+                            let mut times: Vec<_> = all.iter().map(|o| o.seconds).collect();
+                            times.sort_by(f32::total_cmp);
+                            format!(
+                                "{profile:?} {:9} {}: won {} lost {} of {RUNS}, {:.0} / {:.0} / {:.0} s, health {:.0}, shot down {:.1}, missiles {:.1}, hits taken {:.1}, locks {:.1}, loops {:.1}",
+                                person.name,
+                                aircraft.id(),
+                                count(|o| o.won),
+                                count(|o| o.lost),
+                                times[0],
+                                times[times.len() / 2],
+                                times[times.len() - 1],
+                                mean(|o| o.health),
+                                mean(|o| o.shot_down as f32),
+                                mean(|o| o.launched as f32),
+                                mean(|o| o.hits_taken as f32),
+                                mean(|o| o.locks as f32),
+                                mean(|o| o.loops as f32),
+                            )
+                        });
+                        lines.push(line);
+                    }
+                }
+            }
+            for line in lines {
+                println!("{}", line.join().unwrap());
+            }
+        });
     }
 }

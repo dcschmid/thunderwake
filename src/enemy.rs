@@ -614,6 +614,8 @@ pub fn think(
     terrain: Res<Terrain>,
     player: Option<Single<(&FlightState, &Health), With<Player>>>,
     mut enemies: Query<(&FlightState, &mut Pilot, &mut Stick), Without<Player>>,
+    // How many attacked after the last tick.
+    mut attacking: Local<u32>,
 ) {
     let contact = |number, flight: &FlightState| Contact {
         number,
@@ -629,15 +631,14 @@ pub fn think(
         .collect();
     let ground = |p: Vec3| terrain.height(p.x, p.z).max(0.0);
     let mut active = 0;
-    let mut change = false;
     for (flight, mut pilot, mut stick) in &mut enemies {
         let mut others = all.clone();
         others.retain(|other| other.number != Some(pilot.number));
-        let before = pilot.attack.threat();
         stick.0 = pilot.decide(flight, player, &others, ground, &tuning, time.delta_secs());
         active += pilot.attack.threat() as u32;
-        change |= before && !pilot.attack.threat();
     }
+    // Whoever was shot down has ended its attack as well.
+    let ended = active < *attacking;
 
     // Only a few may attack at once. Of those who are ready, the one that has waited longest begins.
     let t = &tuning.enemy;
@@ -648,9 +649,10 @@ pub fn think(
             _ => None,
         })
         .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
-        .filter(|_| active < t.attackers);
+        .filter(|_| active < t.attackers && !ended);
     // Whenever one begins or ends, the others hold back for a while.
-    if change || ready.is_some() {
+    *attacking = active + ready.is_some() as u32;
+    if ended || ready.is_some() {
         for (_, mut pilot, _) in &mut enemies {
             if ready.is_some_and(|(_, number)| number == pilot.number) {
                 pilot.attack = Attack::Aim(0.0);
@@ -1638,7 +1640,7 @@ mod tests {
                 let since = b.from - a.to;
                 if a.number == b.number {
                     assert!(since > 0.85 * t.attack_pause - nearly, "{how}: {a:?} {b:?}");
-                } else if since > 0.0 {
+                } else if since >= 0.0 {
                     assert!(since > t.attack_gap - nearly, "{how}: {a:?} {b:?}");
                 }
             }
@@ -1678,6 +1680,62 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// Also when somebody else is already waiting for its turn.
+    #[test]
+    fn nobody_begins_in_the_moment_another_one_ends() {
+        let mut tuning = Tuning::default();
+        // Shorter than an attack, so that the pause after it counts and not the one after its beginning.
+        tuning.enemy.attack_gap = 1.5;
+        for name in ["circling", "weaving"] {
+            let record = duel(&tuning, 3, hands(name), 3, 60);
+            assert!(record.attacks.len() > 10);
+            assert_fair(&record.attacks, &tuning, name);
+        }
+    }
+
+    #[test]
+    fn who_shoots_down_an_attacker_has_a_pause_as_well() {
+        let gap = Tuning::default().enemy.attack_gap;
+        for warned in [0.5, 1.0, 1.7, 2.4] {
+            let places: Vec<_> = (0..3)
+                .map(|i| (START + Vec3::new(i as f32 * 400.0, 50.0, -3500.0), 3.1))
+                .collect();
+            let mut air = Air::over_the_sea(&places);
+            let circling = Controls {
+                turn: 0.6,
+                ..default()
+            };
+            let attacker = |air: &mut Air| {
+                let mut all = air.world.query::<(Entity, &Pilot)>();
+                let mut all = all.iter(&air.world);
+                all.find(|(_, pilot)| pilot.attack.threat())
+                    .map(|(enemy, _)| enemy)
+            };
+            // Whoever attacks for that long is shot down.
+            let (mut tick, mut since, mut shot_down) = (0, 0.0, 0);
+            while shot_down < 2 {
+                tick += 1;
+                assert!(tick < 180 * 120, "nobody attacks");
+                air.tick(circling);
+                let Some(enemy) = attacker(&mut air) else {
+                    since = 0.0;
+                    continue;
+                };
+                since += TICK;
+                if since < warned {
+                    continue;
+                }
+                air.world.despawn(enemy);
+                (since, shot_down) = (0.0, shot_down + 1);
+                for passed in 1..(gap / TICK) as u32 {
+                    air.tick(circling);
+                    let next = attacker(&mut air);
+                    assert!(next.is_none(), "after {} s", passed as f32 * TICK);
+                }
+            }
+        }
     }
 
     #[test]

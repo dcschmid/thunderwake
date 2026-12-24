@@ -827,7 +827,9 @@ mod tests {
             assert_eq!(fight.health(fight.player), Some(60.0), "{fps} FPS");
             // It came as close as it has to, and not to where the aircraft was drawn.
             let gap = fight.flown().impacts[0].distance(fight.log().hits[0].position);
-            assert!((gap - 20.0).abs() < 0.1, "{fps} FPS: {gap} m");
+            let t = Tuning::default().combat;
+            let near = t.hit_radius + t.missile_reach;
+            assert!((gap - near).abs() < 0.1, "{fps} FPS: {gap} m");
         }
     }
 }

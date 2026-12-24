@@ -27,6 +27,7 @@ cargo run --release -- --encounter a                            # fight against 
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked                                             # whole game without window and GPU, about 30 s
+cargo test look_at_whole_fights -- --ignored --nocapture        # how whole encounters end, after changing values of the fight
 ```
 
 All three checks have to pass before a package is done. For everything visible, also run the game and look at the pictures:

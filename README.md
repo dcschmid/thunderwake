@@ -192,7 +192,10 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 213 passed (2026-12-24) |
+| `cargo test` | 217 passed (2026-12-24) |
+| Three hours of simulated fights with random input, pauses and restarts | no rule of the fight broken |
+| Encounter A and B, played by a program with real key events | won, lost, paused and restarted, always the same number of entities after a restart |
+| Encounter B at 1920x1080, everybody firing, VSync off | 94 to 118 FPS on Radeon 890M, 128 to 144 FPS on RTX 5070 Laptop |
 | Keyboard: every control in the running game | 12 of 12 passed; the cannon keys J and F, the target keys K and G and the missile keys L and V on 2026-12-24 |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |

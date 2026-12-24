@@ -573,6 +573,44 @@ fn losing_the_window_pauses_a_flight_once() {
     assert_eq!(s.state(), GameState::Crashed);
 }
 
+/// Loading takes a few seconds. Whoever looks at something else meanwhile is not attacked without knowing it.
+#[test]
+fn who_leaves_the_window_behind_the_title_finds_the_game_paused() {
+    for (changes, expected) in [
+        (vec![], GameState::Flying),
+        (vec![true], GameState::Flying),
+        (vec![false], GameState::Paused),
+        (vec![false, true], GameState::Flying),
+        (vec![true, false], GameState::Paused),
+    ] {
+        let mut s = Session::new();
+        let enter = |s: &mut Session, state| {
+            s.app
+                .world_mut()
+                .resource_mut::<NextState<GameState>>()
+                .set(state);
+            s.frames(5);
+        };
+        enter(&mut s, GameState::Loading);
+        let window = s.window;
+        for &focused in &changes {
+            s.app
+                .world_mut()
+                .write_message(WindowFocused { window, focused });
+            s.frames(3);
+        }
+        assert_eq!(s.state(), GameState::Loading);
+        enter(&mut s, GameState::Flying);
+        assert_eq!(s.state(), expected, "{changes:?}");
+        // Only once.
+        if expected == GameState::Paused {
+            s.tap(KeyCode::Escape);
+            s.fly(0.5);
+            assert_eq!(s.state(), GameState::Flying);
+        }
+    }
+}
+
 #[test]
 fn camera_button_switches_once_and_the_choice_survives_pause_crash_and_restart() {
     let mut s = Session::new();

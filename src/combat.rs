@@ -606,7 +606,8 @@ pub mod tests {
             assert_eq!(fight.health(player), Some(100.0), "round {round}");
             let world = fight.game.app.world();
             assert_eq!(world.get::<Transform>(new).unwrap().translation, PLACE);
-            assert_eq!(world.get::<HitRadius>(new), Some(&HitRadius(8.0)));
+            let radius = Tuning::default().combat.hit_radius;
+            assert_eq!(world.get::<HitRadius>(new), Some(&HitRadius(radius)));
             assert_eq!(fight.game.state(), GameState::Flying);
             assert_eq!(fight.game.entities(), entities, "round {round}");
             let keys = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::ShiftLeft];

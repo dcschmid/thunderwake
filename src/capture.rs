@@ -140,6 +140,10 @@ pub fn plugin(app: &mut App, options: Options) {
         frames: Vec::new(),
         clock: -0.5,
     })
+    // Scripted flights go on in the background.
+    .add_systems(PreUpdate, |mut focus: ResMut<Messages<WindowFocused>>| {
+        focus.clear()
+    })
     .add_systems(
         PreUpdate,
         run_script
@@ -297,12 +301,9 @@ fn run_script(
         ResMut<Squadron>,
         Option<Res<Encounter>>,
     ),
-    mut focus: ResMut<Messages<WindowFocused>>,
     mut next: ResMut<NextState<GameState>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    // Scripted flights go on in the background.
-    focus.clear();
     // A hitch must not swallow the time between two commands.
     script.clock += time.delta_secs().min(0.05);
     script.frames.push(time.delta_secs() * 1000.0);

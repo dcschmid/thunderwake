@@ -8,6 +8,8 @@ by Daniel on 2026-12-24 against one enemy and accepted ("fühlt sich gut an"). *
 (health display, effects and sound), flown together by Daniel on 2026-12-24 against one enemy, with sound, and accepted ("passt alles").
 **04.8 done** (test encounters) together with the [loop without a button](#loops-by-pulling-instead-of-a-button), which Daniel asked for
 after 04.8. Flown by Daniel on 2026-12-24 in encounter A with the F-14 and accepted ("passt alles"). Encounter B is **not flown by a person yet**.
+**04.9 done** (integration, balancing, QA): three defects corrected, two values changed. The sprint is **CONDITIONAL**: encounter B and the last changes still have to be flown by a person, see
+[04.9](#049-integration-balancing-and-sprint-qa), which also describes the sprint as a whole.
 
 ## 04.1 Combat foundation, teams and damage
 
@@ -1160,3 +1162,175 @@ Repeat in the running game:
 1. 500 knots, one second and 95 % began as estimates. Daniel accepted them with the F-14 and the keyboard. The speed is in `tuning.ron`, the other two in `src/flight.rs`.
 2. In a fight a long, straight pull at high speed now ends in a loop, also when only a climb was wanted. A little less stick or a little turn avoids it.
 3. `docs/release/README-player.md` belongs to the archive of 0.0.3 and still names Space for the loop. It has to be updated with the next release.
+
+## 04.9 Integration, balancing and sprint QA
+
+Start: `main` at `1673778`, working tree clean. No new feature. Three defects were found and corrected, two values changed, and the tests now also fly
+whole fights. The sprint as a whole is described here, so that nobody has to read the eight sections above.
+
+### Sprint 04 in short
+
+Start a fight with `cargo run --release -- --encounter a` (one enemy) or `b` (three), `--aircraft f16` for the other jet. Without `--encounter` nobody attacks. Practice at motionless targets:
+`--script tools/target_practice.txt`.
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Fire the cannon | hold J or F | hold B |
+| Choose a target, next target | K or G | press the right stick |
+| Launch a missile at the locked target | L or V | D-pad right |
+| Begin anew | R at any time, Enter after the end | X at any time, A after the end |
+
+All other controls are those of the Sprints 02 and 03, except the loop: it is flown by pulling, no longer with Space or LB. The full table is in the [README](../README.md#controls).
+
+| Value (`combat`) | Setting | Value (`enemy`) | Setting |
+|---|---|---|---|
+| health of the player and of enemies | 100 | attackers at once | 1 |
+| `hit_radius` | **10 m**, before 8 m | first attack | after 6 s |
+| cannon damage, rate | 8, 7 per second | warning before the first shot | 1.0 s |
+| shot speed, lifetime | 900 m/s, 1.4 s | burst | 0.8 s |
+| missiles, damage | 4, 40 | pause of the same enemy | 7 s |
+| lock: time, grace | 0.8 s, 0.25 s | pause of everybody | 2.5 s |
+| lock: distance, angle | 3000 m, 20 degrees | `aim_error` | **12 m**, before 10 m |
+| between two launches | 1.5 s | | |
+
+All proposals of the sprint specification are in use unchanged. All values are in `assets/config/tuning.ron`; R applies a change.
+
+**Works:** cannon, choosing a target, lock, guided missiles, enemies that fly and attack with a warning, health, victory, defeat, restart, pause, effects and sounds.
+**Not included:** missiles of enemies (they carry none, `combat::combatant`, because no warning and no counterplay were built for them), presets for Easy and Hard, friends that fly along, engine sound and music,
+missions. **Assets:** nothing from others was added in this sprint. The ten sounds come from `tools/build_sounds.py`, enemies are the own F-16 in another colour, see
+[credits](../assets/CREDITS.md).
+
+### Defects found and corrected
+
+| Defect | When | Correction |
+|---|---|---|
+| The next enemy could begin to aim in the very tick in which the attack of another one ended. The pause of 2.5 s was missing, `UNDER FIRE` turned into `ENEMY AIMING` at once | two or three enemies, when the attacker had to turn far and another one was waiting already: about 1 of 20 attacks against a circling player | nobody begins in the tick in which an attack ends (`enemy::think`) |
+| The same after the attacker was shot down: the next warning came after 0.4 to 1.8 s | two or three enemies | whoever is gone has ended its attack as well |
+| Whoever changed to another window while the game was loading found the aircraft flying alone and, in an encounter, under fire | leaving the window behind the title | the lost focus is remembered, and the flight begins with a pause. Scripted flights still go on in the background |
+
+Every attack still had its full warning, so nobody was ever hit without one. The check for fair attacks skipped the first case because it looked for a pause longer than zero. An independent review of
+the whole sprint found all three; it found no crash, no double damage, no wrong result and nothing left after a restart.
+
+### Balancing
+
+`cargo test look_at_whole_fights -- --ignored --nocapture` flies whole encounters with three simulated persons. They see everything 0.2 to 0.45 s late, only have keys, and their hand is unsteady by
+2 to 7 degrees. The better two turn away from two of three attacks.
+
+Six fights for each line, with the values of now. Time to the victory: shortest, median, longest; a fight is stopped after 300 s.
+
+| Encounter | Person | F-14 | F-16 | Health left | Missiles used |
+|---|---|---|---|---|---|
+| A | beginner | won 6 of 6, 15 / 20 / 20 s | won 6 of 6, 16 / 18 / 21 s | 100 | 2.7 |
+| A | average | won 6 of 6, 8 / 16 / 16 s | won 6 of 6, 8 / 17 / 17 s | 100 | 3.4 |
+| A | practised | won 6 of 6, 8 / 14 / 16 s | won 6 of 6, 12 / 17 / 17 s | 100 | 3.5 |
+| B | beginner | won 6 of 6, 113 / 187 / 264 s | won 3 of 6, 217 / 300 / 300 s | 97, 83 | 4 |
+| B | average | won 6 of 6, 117 / 179 / 230 s | won 6 of 6, 80 / 143 / 247 s | 87, 89 | 4 |
+| B | practised | won 6 of 6, 41 / 59 / 74 s | won 6 of 6, 40 / 62 / 74 s | 99, 96 | 4 |
+
+Nobody lost. With `hit_radius` 8 and `aim_error` 10 the F-14 needed 237 s (beginner), 248 s (average) and 78 s (practised) for B.
+
+- **A is easy** for the simulated persons, who always know where the enemy is. A real one has to find it again after each pass: Daniel needed longer, was not hit, and accepted it.
+- **B was long and not dangerous.** Four missiles are enough for one enemy and a third of the next. The rest is left to the cannon, and only 3 % of its shots hit (average person).
+- **`hit_radius` 10 instead of 8 m** gives the cannon more hits. 10 m is half the length of an F-14. The value was a calculated start from 04.1.
+- **`aim_error` 12 instead of 10 m** makes up for it, because the larger radius counts for the player too. Whoever flies straight on takes 4.7 instead of 4.2 hits a minute from one enemy,
+  and 6.5 instead of 5.8 from three. With `hit_radius` alone it would be 6.5 and 9.1.
+- Tried and not taken: six missiles, faster shots (both a smaller gain than the radius, and they leave the specification), enemies that swing closer (no gain).
+- **Prepared, not taken:** `enemy_health: 80.0`. Two missiles then bring an enemy down, and B takes 90, 65 and 42 s instead of 187, 179 and 59 s. The 100 come from the specification and were
+  accepted by flying, so this is for Daniel to decide after flying B.
+
+These are calculated persons. Whether B is fun is for a real one to say.
+
+### How it was tested
+
+- **By a program that plays with real key events** (X11, RTX 5070): it reads what the game prints and presses the keys. So the whole way from the key to the picture is real, but the player is not a person.
+- **By simulated players without a window**: the whole game with its fixed ticks, the real weapons and enemies, over a flat sea.
+- **By scripted flights** in a hidden window, with pictures that were looked at.
+- **By Daniel**: 04.2 to 04.8 with the F-14 and the keyboard, always against motionless targets or one enemy. Nobody has flown the state of 04.9 yet.
+
+### QA checklist of Sprint 04
+
+| ID | Result | Evidence |
+|---|---|---|
+| B01 to B04 build, tests, conventions | PASS | the commands at the end of this section; Bevy stays 0.20.1, no new dependency |
+| C01 to C03 health, sides, one result per hit | PASS | `combat::tests`, `sound::tests::every_outcome_is_heard_once`, random fights (below) |
+| C04 to C06 cannon | PASS | `cannon::tests`, among them the same hits at 30, 60, 144 and 240 FPS; `tools/cannon.txt` |
+| C07, C08 choosing and locking | PASS | `target::tests`; `tools/target_lock.txt`; K with three enemies by key events |
+| C09 to C12 missiles | PASS | `missile::tests`; `tools/missiles.txt` |
+| A01 to A04 flight and attacks of enemies | PASS | `enemy::tests`; `tools/enemy_flight.txt`, `tools/enemy_attack.txt` |
+| A05 pauses and warnings | PASS after two corrections | see the defects; `nobody_begins_in_the_moment_another_one_ends`, `who_shoots_down_an_attacker_has_a_pause_as_well` |
+| A06 difficulty "Normal" | A: PASS, accepted by Daniel. B: **NOT RUN** by a person | table above |
+| A07 missiles of enemies | not there | see "Not included" |
+| E01 encounter A: victory, defeat, pause, restart | PASS by key events; by a person flown, but never to its end | three victories (7 to 8 s, 92 to 100 health), once shot down after 66 s of flying on, once a crash after the victory, pause, Enter, five times R |
+| E02 encounter B: several enemies, change of target, end, restart | PASS by key events. By a person: **NOT RUN** | won after 170 s with 68 health (F-14), shot down after 160 s of flying on (F-16), change of target with K, pause, Enter, five times R. The first version of the program kept changing its target and had shot down one of three after 200 s |
+| E03, E04 one result, nothing after it | PASS | `encounter::tests`; crash after a victory by key events, it stays a victory |
+| E05 restarts | PASS | five in a row by key events in A and in B; at least ten in each long flight. Always the same number of entities |
+| E06 pause | PASS | by key events: position, target, health, shots and missiles the same after 1.5 s |
+| P01 to P03 instruments and effects | PASS | `hud::tests`, `effects::tests`; pictures at 1280x720, 1600x900 and 1920x1080 |
+| P04 sound | PASS | heard and accepted by Daniel (04.7, 04.8); at most four voices of a kind, `sound::tests` |
+| P05 keyboard | PASS | key events; Daniel |
+| P06 gamepad | **NOT RUN** with a device, there is none here | simulated events only, `input::tests::gamepad_follows_the_documented_layout`. A virtual pad was not used, because the desktop turns the buttons of a pad into clicks and keys |
+| P07, P08 flight, camera, free flight | PASS | all tests of the Sprints 02 and 03; all nine scripts from before the combat (`tour`, `baseline_*`) and eight of Sprint 04 run through on Radeon 890M without an error in the log |
+| S01, S02 long fights | PASS | see below |
+| S03 frame rate | PASS on Radeon 890M and RTX 5070; Radeon 780M **NOT RUN**, not available | see below |
+| S04 assets and licences | PASS | nothing from others added, `assets/CREDITS.md` complete |
+| S05 documentation | PASS | this section and the README |
+| S06 nothing beyond the sprint, nothing published | PASS | |
+| S07 checks repeated after the last change | PASS | the commands at the end of this section |
+
+**Random fights:** `the_rules_hold_whatever_the_player_does` presses everything at random at 8 to 240 FPS, with pauses and restarts, and checks after every frame: everything finite, health and missiles only go
+down, limited shots and voices, no shots of enemies in the first six seconds, one result that never changes, no hit after the end, nobody destroyed twice, everything new after a restart. The long version
+(`-- --ignored the_rules_hold_for_hours`) flew three hours with 622 flights: no rule broken. Six rules of the game were broken on purpose in a copy: it noticed five, the sixth (shots after a victory still hurt) has a test of its own.
+
+**Long flights:** 11 minutes each of encounter B, always firing, with a pause and at least one restart a minute. F-14 at 1920x1080 on Radeon 890M and F-16 at 1600x900 on RTX 5070: at most 1769 entities and 16 shots, exactly
+1749 and 1740 entities after each restart. No error, warning or NaN in the log. Memory 1055 to 1094 MB and 1257 to 1294 MB; it grew when the script saved a picture and stayed level in between.
+
+**Frame rate:** encounter B with three enemies, cannon and missiles firing, release build, VSync off, 57 s, 2x MSAA, Fedora 45, hidden KWin window, Ryzen AI 9 HX 370, power profile `low-power`.
+
+| GPU, size | Fight | Second fight | View from above |
+|---|---|---|---|
+| Radeon 890M, 1920x1080 | 118 FPS, 99 % of the frames below 11.7 ms | 94 FPS, 16.7 ms | 95 FPS, 47 ms |
+| Radeon 890M, 1280x720 | 125 FPS, 20.9 ms | 125 FPS, 13.2 ms | 131 FPS, 21.1 ms |
+| RTX 5070 Laptop, 1920x1080 | 128 FPS, 19.3 ms | 140 FPS, 12.4 ms | 144 FPS, 11.8 ms |
+
+Another program loaded the computer during these runs, and single frames took up to 113 ms. The same flight was therefore repeated twice at 1920x1080 on the Radeon 890M: 116 FPS with a longest frame of 45 ms, and 113 FPS with a longest frame
+of 20 ms. So the slow frames do not belong to the game. **The Radeon 780M is slower than the 890M and was not measured.** The mountains are the most expensive scene, see the README; the fight takes place over the sea.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --all-targets --locked -- -D warnings` | PASS |
+| `cargo test --locked` | PASS, 217 passed, 6 ignored (four print measurements, two are long searches); before 213 and 4 |
+| `cargo test nobody_ever -- --ignored`, 8 hours of enemy flight low over mountains | PASS, none lost |
+| `cargo build --release --locked` | PASS |
+| The three corrections | each has a test that failed before and passes now |
+| Flown by a person after the changes of 04.9 | **NOT RUN** |
+| Physical gamepad, Radeon 780M, Windows | **NOT RUN**, not available |
+
+Repeat by hand: start encounter A, press K, launch with L at `LOCKED`, win, press Enter; then fly straight on until you are shot down; press Enter; pause with Esc in the middle of a fight. The same with encounter B, and
+shoot down the one that is attacking: at least 2.5 s have to pass until the next warning.
+
+### Recommendation: CONDITIONAL
+
+- Build and automation: **PASS**
+- Keyboard: **PASS** by key events; by a person up to 04.8 against one enemy
+- Gamepad: **NOT RUN**
+- Presentation and sound: **PASS**
+- Frame rate: **PASS** on the hardware at hand, Radeon 780M **NOT RUN**
+- Known defects that block: none
+
+It becomes READY when Daniel has flown encounter B, and A to its end, with the values of now. The gamepad, the Radeon 780M and Windows stay open and belong in the release record.
+
+Remaining risks:
+
+1. B may still be too long or too tame for a real player. `enemy_health: 80.0` is measured and ready as an answer.
+2. An enemy is only a few pixels wide at more than about 600 m, and the small text of the instruments gets pale in front of sunlight on the water. Both can wait for the instruments of Sprint 08.
+3. A long straight pull above 500 knots ends in a loop, also in a fight. No simulated person ever got into one by accident, but they turn all the time.
+4. An enemy that flies into something disappears without an explosion. Not seen in eight simulated hours.
+
+### Handoff to 04.10
+
+- The version is still 0.0.3 in `Cargo.toml`. The release needs 0.0.4, a new `docs/release/README-player.md` (it still names Space for the loop, and no weapons) and a release record.
+- `tools/package_linux.sh` has not been run since the game needs `alsa-lib-devel` to build.
+- Later packages find the fight behind `combat::plugin` and `encounter::plugin`; the interfaces are named in the sections 04.1 to 04.8 and did not change.

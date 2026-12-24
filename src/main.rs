@@ -197,10 +197,16 @@ fn game_flow(
     encounter: Option<Res<Encounter>>,
     mut aircraft: Single<&mut FlightState, With<Player>>,
     mut focus: MessageReader<WindowFocused>,
+    // Whoever leaves the window behind the title finds the game paused.
+    mut away: Local<bool>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let state = *state.get();
-    let left_window = focus.read().any(|change| !change.focused);
+    let mut left_window = false;
+    for change in focus.read() {
+        left_window |= !change.focused;
+        *away = !change.focused;
+    }
     if actions.quit {
         exit.write(AppExit::Success);
     }
@@ -210,6 +216,7 @@ fn game_flow(
     if state == GameState::Loading || crashing {
         return;
     }
+    left_window |= std::mem::take(&mut *away);
     if state == GameState::Flying && (actions.pause || left_window) {
         next.set(GameState::Paused);
     }
