@@ -10,6 +10,7 @@ use bevy::{
 };
 
 use crate::{
+    combat::{Team, combatant},
     config::Tuning,
     effects,
     flight::{FlightState, Shown},
@@ -227,6 +228,7 @@ pub fn setup(
             Shown::new(&start),
             Pose::neutral(*aircraft, start.speed),
             start,
+            combatant(Team::Player, &tuning.combat),
             Transform::default(),
             Visibility::default(),
         ))

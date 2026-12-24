@@ -3,6 +3,7 @@
 mod aircraft;
 mod camera;
 mod capture;
+mod combat;
 mod config;
 mod effects;
 mod environment;
@@ -133,6 +134,7 @@ fn main() {
 
     states(&mut app);
     flight::plugin(&mut app);
+    combat::plugin(&mut app);
     loading::plugin(&mut app);
     capture::plugin(&mut app, options);
     app.run();
@@ -197,6 +199,7 @@ fn game_flow(
         carried.restart();
         commands.run_system_cached(camera::reset);
         commands.run_system_cached(effects::reset);
+        commands.run_system_cached(combat::reset);
         next.set(GameState::Flying);
     }
 }

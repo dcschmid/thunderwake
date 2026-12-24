@@ -4,7 +4,7 @@ A cinematic 2.5D arcade flight prototype. You fly an F-14 Tomcat or an F-16 Figh
 islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 
 This is **phase 1**. It covers flight feel, camera and one environment. There are no enemies,
-weapons or missions. Current version: 0.0.3, an internal pre-alpha. Its [release record](docs/release/0.0.3.md)
+weapons or missions in a normal flight yet; the [combat foundation](docs/sprint-04-report.md) is in place for them. Current version: 0.0.3, an internal pre-alpha. Its [release record](docs/release/0.0.3.md)
 lists the build, the tests and what is still open.
 
 ![The F-14 flying into the fjord, and the F-16 turning over the islands](docs/screenshot.jpg)
@@ -44,7 +44,7 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 | `--windowed`, `--size 1600x900` | window instead of borderless fullscreen |
 | `--no-vsync` | uncapped frame rate |
 | `--aircraft f16` | fly the F-16 instead of the F-14 |
-| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt` |
+| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one. Under X11 this only works with the GPU that
 draws the desktop; with the other one the game stops at the start. Wayland has no such limit.
@@ -88,7 +88,7 @@ flight model: [docs/aircraft/flight-values.md](docs/aircraft/flight-values.md).
 
 ## Tuning
 
-All flight, gamepad, camera and graphics values are in `assets/config/tuning.ron`, with comments. The flight
+All flight, combat, gamepad, camera and graphics values are in `assets/config/tuning.ron`, with comments. The flight
 values exist twice, as `f14` and `f16`.
 Edit the file while the game runs and press R to apply everything except the `graphics` section,
 which is read at start-up. If the file contains an impossible value, the game keeps the values in use
@@ -128,7 +128,7 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 84 passed |
+| `cargo test` | 96 passed (2026-12-24) |
 | Keyboard: every control in the running game | 12 of 12 passed |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
 | Collision with terrain, sea, carrier and tower, then restart | works |

@@ -1,0 +1,60 @@
+# Sprint 04.1: health, damage and destruction in the running game, without weapons (15 s).
+#   cargo run --release -- --size 1280x720 --script tools/combat_damage.txt --out screenshots/combat
+# Commands are explained in tools/tour.txt. Expected health is given as player / enemy.
+
+0     help
+0     input 0 0 0 0
+0     target -1385 300 4700 90
+0     pose  -1385 300 5700 0 190
+1     state start                    # 100 / 100
+
+# One hit counts once
+1.2   damage player enemy 8
+1.6   state hit                      # 100 / 92
+
+# Own side, oneself and nonsense do nothing
+1.8   damage player player 50
+1.8   damage enemy enemy 50
+1.8   damage player enemy -20
+1.8   damage player enemy nan
+2.2   state refused                  # 100 / 92
+4     shot  1_target
+
+# A pause freezes the fight
+4.2   pause
+4.4   damage player enemy 8
+5     state paused                   # 100 / 92
+5.2   pause
+5.4   state resumed                  # 100 / 84
+
+# Destroyed once, then gone
+5.5   damage player enemy 200
+5.5   damage player enemy 200
+5.8   damage player enemy 8          # nobody there
+6     state destroyed                # 100 / -
+6     shot  2_destroyed
+6.2   restart
+6.6   state restarted                # 100 / 100
+
+# The player is shot down: crash screen, and the fight is over
+6.8   damage enemy player 60
+7     state player_hit               # 40 / 100
+7.2   damage enemy player 60
+7.2   damage enemy player 60
+7.6   state shot_down                # 0 / 100, Crashed
+8     shot  3_shot_down
+8.2   damage player enemy 50
+8.6   state still_down               # 0 / 100
+8.8   restart
+9.2   state restarted_again          # 100 / 100
+
+# Into the sea: the same end
+9.4   pose  -600 90 7500 0 285
+9.4   input 0 -1 0 0
+11.5  state sea                      # 0 / 100, Crashed
+12    input 0 0 0 0
+12    restart
+12.5  camera
+14    state after_sea                # 100 / 100
+14    shot  4_overview
+14.5  quit

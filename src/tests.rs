@@ -20,6 +20,7 @@ use super::*;
 use crate::{
     aircraft::{Aircraft, ModelProblem, Pose},
     camera::CameraMode,
+    combat::{Team, combatant},
     flight::{FEET, KNOTS, Shown},
     hud::Readout,
     input::Controls,
@@ -28,10 +29,10 @@ use crate::{
 
 /// The game from the key press to camera and instruments, without window and GPU: real input
 /// events, game states, fixed ticks. The world is a flat sea.
-struct Session {
-    app: App,
+pub struct Session {
+    pub app: App,
     window: Entity,
-    fps: f64,
+    pub fps: f64,
 }
 
 /// What the player sees of the flight.
@@ -43,7 +44,7 @@ struct Picture {
 }
 
 impl Session {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -51,9 +52,11 @@ impl Session {
             InputPlugin,
             AssetPlugin::default(),
         ))
-        .init_asset::<Font>();
+        .init_asset::<Font>()
+        .init_asset::<WorldAsset>();
         states(&mut app);
         flight::plugin(&mut app);
+        combat::plugin(&mut app);
         app.init_resource::<Tuning>()
             .init_resource::<Controls>()
             .init_resource::<Actions>()
@@ -84,6 +87,7 @@ impl Session {
             Shown::new(&start),
             Pose::default(),
             start,
+            combatant(Team::Player, &Tuning::default().combat),
             Transform::default(),
             Visibility::default(),
         ));
@@ -100,7 +104,7 @@ impl Session {
         session
     }
 
-    fn frames(&mut self, count: usize) {
+    pub fn frames(&mut self, count: usize) {
         for _ in 0..count {
             self.app
                 .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
@@ -110,7 +114,7 @@ impl Session {
         }
     }
 
-    fn fly(&mut self, seconds: f64) {
+    pub fn fly(&mut self, seconds: f64) {
         self.frames((seconds * self.fps).round() as usize);
     }
 
@@ -130,16 +134,16 @@ impl Session {
         });
     }
 
-    fn hold(&mut self, keys: &[KeyCode]) {
+    pub fn hold(&mut self, keys: &[KeyCode]) {
         keys.iter().for_each(|&key| self.key(key, true));
     }
 
-    fn release(&mut self, keys: &[KeyCode]) {
+    pub fn release(&mut self, keys: &[KeyCode]) {
         keys.iter().for_each(|&key| self.key(key, false));
     }
 
     /// Pressed for exactly one frame.
-    fn tap(&mut self, key: KeyCode) {
+    pub fn tap(&mut self, key: KeyCode) {
         self.key(key, true);
         self.frames(1);
         self.key(key, false);
@@ -178,7 +182,7 @@ impl Session {
     }
 
     /// Puts the aircraft somewhere, with nothing left of the flight before.
-    fn place(&mut self, position: Vec3, heading: f32, speed: f32) {
+    pub fn place(&mut self, position: Vec3, heading: f32, speed: f32) {
         let state = FlightState::at(
             position,
             heading,
@@ -189,12 +193,12 @@ impl Session {
         *world.query::<&mut FlightState>().single_mut(world).unwrap() = state;
     }
 
-    fn flight(&mut self) -> FlightState {
+    pub fn flight(&mut self) -> FlightState {
         let world = self.app.world_mut();
         world.query::<&FlightState>().single(world).unwrap().clone()
     }
 
-    fn state(&self) -> GameState {
+    pub fn state(&self) -> GameState {
         *self.app.world().resource::<State<GameState>>().get()
     }
 
@@ -213,7 +217,7 @@ impl Session {
     }
 
     /// Title of the pause or crash screen, if one is shown.
-    fn screen(&mut self) -> Option<String> {
+    pub fn screen(&mut self) -> Option<String> {
         let world = self.app.world_mut();
         let mut banner = world.query_filtered::<&Visibility, With<hud::Banner>>();
         if *banner.single(world).unwrap() == Visibility::Hidden {
@@ -249,13 +253,13 @@ impl Session {
         }
     }
 
-    fn entities(&mut self) -> usize {
+    pub fn entities(&mut self) -> usize {
         let world = self.app.world_mut();
         world.query::<Entity>().iter(world).count()
     }
 
     /// Dives into the sea with the afterburner lit. The keys stay pressed.
-    fn crash(&mut self) {
+    pub fn crash(&mut self) {
         self.place(Vec3::new(500.0, 120.0, 900.0), 2.0, 285.0);
         self.hold(&[KeyCode::KeyW, KeyCode::KeyA, KeyCode::ShiftLeft]);
         for _ in 0..240 {

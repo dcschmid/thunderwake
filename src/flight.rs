@@ -7,6 +7,7 @@ use bevy::prelude::*;
 
 use crate::{
     GameState,
+    combat::Health,
     config::{FlightTuning, Tuning},
     input::Controls,
     landmarks::Obstacle,
@@ -417,13 +418,13 @@ pub fn plugin(app: &mut App) {
         .add_systems(FixedUpdate, fly.run_if(in_state(GameState::Flying)));
 }
 
-fn fly(
+pub fn fly(
     time: Res<Time>,
     tuning: Res<Tuning>,
     terrain: Res<Terrain>,
     controls: Res<Controls>,
     obstacles: Query<(&GlobalTransform, &Obstacle)>,
-    mut state: Single<&mut FlightState>,
+    mut player: Single<(&mut FlightState, &mut Health)>,
     mut crashed: MessageWriter<Crashed>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
@@ -431,9 +432,10 @@ fn fly(
     if !matches!(*next_state, NextState::Unchanged) {
         return;
     }
+    let (state, health) = &mut *player;
     let t = &tuning.flight;
     let mut input = *controls;
-    keep_in_area(&mut state, &mut input, t.play_radius);
+    keep_in_area(state, &mut input, t.play_radius);
     let from = state.position;
     state.step(input, t, time.delta_secs());
 
@@ -443,15 +445,37 @@ fn fly(
     let on_obstacle = |p: Vec3| obstacles.iter().any(|(place, o)| o.contains(place, p));
     let contact = first_contact(from, state.position, |p| on_ground(p) || on_obstacle(p));
     if let Some(point) = contact {
-        crashed.write(Crashed {
-            position: point,
-            velocity: state.velocity(),
-            on_water: on_ground(point) && ground(point) < 0.0,
-        });
-        state.position = point;
-        state.wreck();
-        next_state.set(GameState::Crashed);
+        let on_water = on_ground(point) && ground(point) < 0.0;
+        crash(
+            point,
+            on_water,
+            state,
+            health,
+            &mut crashed,
+            &mut next_state,
+        );
     }
+}
+
+/// Ends the player's flight at this point, flown into something or shot down: explosion, wreck and
+/// crash screen, once.
+pub fn crash(
+    position: Vec3,
+    on_water: bool,
+    state: &mut FlightState,
+    health: &mut Health,
+    crashed: &mut MessageWriter<Crashed>,
+    next_state: &mut NextState<GameState>,
+) {
+    crashed.write(Crashed {
+        position,
+        velocity: state.velocity(),
+        on_water,
+    });
+    state.position = position;
+    state.wreck();
+    health.destroy();
+    next_state.set(GameState::Crashed);
 }
 
 /// Once per frame, before anything that looks at the aircraft.
@@ -476,6 +500,7 @@ mod tests {
     use crate::{
         aircraft::{Aircraft, Pose},
         camera,
+        combat::{self, Team, combatant},
         input::Actions,
     };
 
@@ -1322,9 +1347,10 @@ mod tests {
     impl Game {
         fn new(state: FlightState, input: Controls) -> Self {
             let mut app = App::new();
-            app.add_plugins((MinimalPlugins, StatesPlugin));
+            app.add_plugins((MinimalPlugins, StatesPlugin, AssetPlugin::default()));
             crate::states(&mut app);
             plugin(&mut app);
+            combat::plugin(&mut app);
             app.init_resource::<Tuning>()
                 .init_resource::<Actions>()
                 .init_resource::<Log>()
@@ -1356,6 +1382,7 @@ mod tests {
                 Shown::new(&state),
                 Pose::default(),
                 state,
+                combatant(Team::Player, &Tuning::default().combat),
                 Transform::default(),
                 Visibility::default(),
             ));

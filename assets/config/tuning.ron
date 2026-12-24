@@ -1,4 +1,4 @@
-// THUNDERWAKE - flight, gamepad and camera tuning.
+// THUNDERWAKE - flight, combat, gamepad and camera tuning.
 // Edit while the game runs, then press R (restart) to apply. A file with impossible values is
 // refused as a whole: the game keeps the values in use and names the reason in the log.
 // Units: metres, seconds, degrees. 100 m/s = 194 knots.
@@ -93,6 +93,11 @@
             crash_clearance: 2.6,
             play_radius: 11200.0,
         ),
+    ),
+    combat: (                       // shared by all aircraft
+        player_health: 100.0,
+        enemy_health: 100.0,
+        hit_radius: 8.0,            // sphere around the aircraft centre; the jets are 15 and 19 m long
     ),
     input: (                        // gamepad sticks and triggers, share of their travel
         deadzone: 0.15,             // raise it if the aircraft drifts with the stick released

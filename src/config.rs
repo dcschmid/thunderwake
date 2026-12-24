@@ -14,6 +14,7 @@ pub struct Tuning {
     aircraft: Aircraft,
     /// The values of the aircraft being flown.
     pub flight: FlightTuning,
+    pub combat: CombatTuning,
     pub input: InputTuning,
     pub camera: CameraTuning,
     pub graphics: GraphicsTuning,
@@ -26,6 +27,7 @@ pub struct Tuning {
 #[serde(deny_unknown_fields)]
 struct TuningFile {
     flight: FlightSets,
+    combat: CombatTuning,
     input: InputTuning,
     camera: CameraTuning,
     graphics: GraphicsTuning,
@@ -71,6 +73,15 @@ pub struct FlightTuning {
     pub loop_duration: f32,
     pub crash_clearance: f32,
     pub play_radius: f32,
+}
+
+/// Shared by all aircraft.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CombatTuning {
+    pub player_health: f32,
+    pub enemy_health: f32,
+    pub hit_radius: f32,
 }
 
 /// Response of gamepad sticks and triggers, in shares of their travel.
@@ -165,6 +176,7 @@ impl Tuning {
         let sets = [
             ("f14: ", file.flight.f14.limits()),
             ("f16: ", file.flight.f16.limits()),
+            ("", file.combat.limits()),
             ("", file.input.limits()),
         ];
         for (set, limits) in sets {
@@ -182,6 +194,7 @@ impl Tuning {
                 Aircraft::F14 => file.flight.f14,
                 Aircraft::F16 => file.flight.f16,
             },
+            combat: file.combat,
             input: file.input,
             camera: file.camera,
             graphics: file.graphics,
@@ -191,6 +204,16 @@ impl Tuning {
 }
 
 type Limits = Vec<(&'static str, f32, RangeInclusive<f32>)>;
+
+impl CombatTuning {
+    fn limits(&self) -> Limits {
+        vec![
+            ("player_health", self.player_health, 1.0..=100_000.0),
+            ("enemy_health", self.enemy_health, 1.0..=100_000.0),
+            ("hit_radius", self.hit_radius, 1.0..=100.0),
+        ]
+    }
+}
 
 impl InputTuning {
     fn limits(&self) -> Limits {
@@ -297,6 +320,9 @@ pub mod tests {
             ("pitch_response", "NaN"),
             ("max_climb_angle", "inf"),
             ("full_deflection", "0.1"),
+            ("player_health", "0.0"),
+            ("enemy_health", "NaN"),
+            ("hit_radius", "-8.0"),
         ] {
             let error = with(Aircraft::F14, name, value).expect_err(name);
             assert!(error.contains(name) || name == "min_speed", "{error}");
@@ -323,7 +349,12 @@ pub mod tests {
         let mut all = Vec::new();
         for aircraft in Aircraft::ALL {
             let tuning = Tuning::built_in(aircraft);
-            let limits = [tuning.flight.limits(), tuning.input.limits()].concat();
+            let limits = [
+                tuning.flight.limits(),
+                tuning.combat.limits(),
+                tuning.input.limits(),
+            ]
+            .concat();
             for (name, _, range) in limits {
                 for value in [*range.start(), *range.end()] {
                     if let Ok(tuning) = with(aircraft, name, &format!("{value:?}")) {

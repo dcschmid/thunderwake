@@ -13,6 +13,7 @@ use crate::{
     GameState,
     aircraft::Aircraft,
     camera,
+    combat::{self, DamageRequest, Health, Hit, HitRadius, Team, TestTarget},
     config::Tuning,
     effects,
     flight::FlightState,
@@ -130,7 +131,22 @@ pub fn plugin(app: &mut App, options: Options) {
         run_script
             .after(input::read_input)
             .run_if(not(in_state(GameState::Loading))),
-    );
+    )
+    .add_systems(Update, print_hits);
+}
+
+fn print_hits(mut hits: MessageReader<Hit>) {
+    for hit in hits.read() {
+        println!(
+            "         {:?} hit by {}, health {}{} at {:.0}, {:.0} m/s",
+            hit.team,
+            hit.attacker,
+            hit.health_left,
+            if hit.destroyed() { ", destroyed" } else { "" },
+            hit.position,
+            hit.velocity.length()
+        );
+    }
 }
 
 fn run_script(
@@ -145,6 +161,7 @@ fn run_script(
     kind: Res<Aircraft>,
     state: Res<State<GameState>>,
     entities: Query<()>,
+    combatants: Query<(Entity, &Team, &Health, &HitRadius)>,
     mut focus: ResMut<Messages<WindowFocused>>,
     mut next: ResMut<NextState<GameState>>,
     mut exit: MessageWriter<AppExit>,
@@ -175,6 +192,7 @@ fn run_script(
                     FlightState::at(position, number(4).to_radians(), number(5), &tuning.flight);
                 commands.run_system_cached(camera::reset);
                 commands.run_system_cached(effects::reset);
+                commands.run_system_cached(combat::reset);
                 next.set(GameState::Flying);
             }
             // input TURN CLIMB THROTTLE AFTERBURNER [STUNT]
@@ -186,6 +204,35 @@ fn run_script(
                     afterburner: number(4) > 0.0,
                     stunt: number(5) > 0.0,
                 });
+            }
+            // target X Y Z HEADING
+            "target" => {
+                commands.insert_resource(TestTarget(Some(
+                    Transform::from_xyz(number(1), number(2), number(3))
+                        .with_rotation(Quat::from_rotation_y(-number(4).to_radians())),
+                )));
+                commands.run_system_cached(combat::reset);
+            }
+            // damage FROM TO AMOUNT
+            "damage" => {
+                let find = |i: usize| {
+                    let team = match words.get(i).map(String::as_str) {
+                        Some("player") => Team::Player,
+                        Some("enemy") => Team::Enemy,
+                        _ => return None,
+                    };
+                    combatants.iter().find(|(_, side, ..)| **side == team)
+                };
+                if let (Some((attacker, &team, ..)), Some((target, ..))) = (find(1), find(2)) {
+                    commands.write_message(DamageRequest {
+                        attacker,
+                        team,
+                        target,
+                        amount: number(3),
+                    });
+                } else {
+                    println!("[{at:6.2}] nobody there for: {}", words.join(" "));
+                }
             }
             "camera" => actions.camera = true,
             "pause" => actions.pause = true,
@@ -203,7 +250,7 @@ fn run_script(
             }
             // state LABEL: print where the aircraft is
             "state" => println!(
-                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {}",
+                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {}{}",
                 kind.id(),
                 words.get(1).map_or("", String::as_str),
                 aircraft.position,
@@ -214,7 +261,15 @@ fn run_script(
                 aircraft.afterburner,
                 *mode,
                 state.get(),
-                entities.iter().count()
+                entities.iter().count(),
+                combatants
+                    .iter()
+                    .map(|(_, team, health, radius)| format!(
+                        " {team:?} health {} radius {}",
+                        health.left(),
+                        radius.0
+                    ))
+                    .collect::<String>()
             ),
             // stats LABEL: print and reset frame times
             "stats" => {
