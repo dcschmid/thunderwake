@@ -121,9 +121,9 @@ impl Targeting {
             };
             return;
         }
-        // For a moment nothing is lost, and nothing is gained either.
+        // For a moment nothing is lost, and nothing is gained either. Without avionics there is nothing to keep.
         self.away += dt;
-        if self.away >= grace {
+        if self.away >= grace || aim == Aim::Blind {
             self.lock = match self.lock {
                 Lock::Locked | Lock::Lost => Lock::Lost,
                 Lock::Selected | Lock::Acquiring(_) => Lock::Selected,

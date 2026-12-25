@@ -58,6 +58,13 @@ pub fn in_lane(p: Vec3) -> Vec3 {
     airfield_transform().rotation.inverse() * (p - AIRFIELD)
 }
 
+/// Past one end of the runway and flying away from it.
+pub fn leaving_runway(p: Vec3, course: Vec3) -> bool {
+    let place = in_lane(p).x;
+    let course = airfield_transform().rotation.inverse() * course;
+    place.abs() > LANE.x && place * course.x > 0.0
+}
+
 /// 1 for a course along the runway, in either direction, and 0 for one across it.
 pub fn along_runway(course: Vec3) -> f32 {
     let course = airfield_transform().rotation.inverse() * course.with_y(0.0);

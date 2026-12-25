@@ -70,6 +70,7 @@ fn main() {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
+            .set(sound::log())
             .set(AssetPlugin {
                 file_path: config::asset_dir().to_string_lossy().into_owned(),
                 ..default()

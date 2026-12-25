@@ -4,7 +4,20 @@
 //! entity with the sound on it. Each voice counts its own time and then disappears, so nothing piles up,
 //! not even on a computer without a sound device, where Bevy plays nothing and removes nothing.
 
-use bevy::{audio::Volume, ecs::entity::EntityHashSet, prelude::*};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use bevy::{
+    audio::Volume,
+    ecs::entity::EntityHashSet,
+    log::{
+        LogPlugin,
+        tracing_subscriber::fmt::{self, writer::MakeWriterExt},
+    },
+    prelude::*,
+};
 
 use crate::{
     GameState,
@@ -234,6 +247,66 @@ pub fn update(
         {
             sink.toggle_playback();
         }
+    }
+}
+
+/// Where the sound library reports what goes wrong, from a thread of its own.
+const REPORTER: &str = "rodio::stream";
+/// So many of its reports are written, all further ones say the same.
+const WRITTEN: u32 = 5;
+/// More of them within a second only come from a device that is gone.
+const USUAL: u32 = 100;
+/// How long its thread then waits before it tries again.
+const REST: Duration = Duration::from_millis(100);
+
+#[derive(Debug)]
+struct Reports {
+    all: u32,
+    second: Option<Instant>,
+    within: u32,
+}
+
+impl Reports {
+    const NONE: Self = Self {
+        all: 0,
+        second: None,
+        within: 0,
+    };
+
+    /// Whether one more is written, and how long its thread has to wait.
+    fn next(&mut self, now: Instant) -> (bool, Duration) {
+        if self
+            .second
+            .is_none_or(|s| now - s >= Duration::from_secs(1))
+        {
+            (self.second, self.within) = (Some(now), 0);
+        }
+        self.all = self.all.saturating_add(1);
+        self.within += 1;
+        let gone = self.within > USUAL;
+        (self.all <= WRITTEN, if gone { REST } else { default() })
+    }
+}
+
+/// The usual log of Bevy without a flood. When the sound device goes away during the game, because the sound
+/// server ends for example, the library tries again at once and for ever: it kept a whole processor core busy
+/// and wrote 40 megabytes a second. The game goes on silently.
+pub fn log() -> LogPlugin {
+    static REPORTS: Mutex<Reports> = Mutex::new(Reports::NONE);
+    LogPlugin {
+        fmt_layer: |_| {
+            let writer = std::io::stderr.with_filter(|event| {
+                if event.target() != REPORTER {
+                    return true;
+                }
+                let next = REPORTS.lock().map(|mut all| all.next(Instant::now()));
+                let (written, rest) = next.unwrap_or_default();
+                std::thread::sleep(rest);
+                written
+            });
+            Some(Box::new(fmt::Layer::default().with_writer(writer)))
+        },
+        ..default()
     }
 }
 
@@ -505,6 +578,28 @@ mod tests {
         assert_eq!(fight.voices(), 1);
         fight.game.tap(KeyCode::KeyR);
         assert_eq!(fight.voices(), 0);
+    }
+
+    #[test]
+    fn a_lost_sound_device_neither_floods_the_log_nor_keeps_a_core_busy() {
+        let start = Instant::now();
+        let mut reports = Reports::NONE;
+        // It reports without a pause, except for the one it is given.
+        let (mut now, mut written, mut all) = (start, 0, 0);
+        while now - start < Duration::from_secs(60) {
+            let (write, rest) = reports.next(now);
+            written += write as u32;
+            all += 1;
+            now += rest + Duration::from_micros(4);
+        }
+        assert_eq!(written, WRITTEN);
+        assert!(all < 60 * (USUAL + 12), "{all} in a minute");
+        // A hiccup now and then does not slow it down.
+        let mut reports = Reports::NONE;
+        for second in 0..50 {
+            let (_, rest) = reports.next(start + Duration::from_millis(second * 200));
+            assert_eq!(rest, Duration::ZERO);
+        }
     }
 
     #[test]

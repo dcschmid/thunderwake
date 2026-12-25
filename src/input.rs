@@ -363,6 +363,96 @@ mod tests {
         assert_eq!(rig.frame().0.throttle, -1.0);
     }
 
+    /// How many things happen while this is pressed.
+    fn effects((c, a): (Controls, Actions)) -> usize {
+        let Controls {
+            turn,
+            climb,
+            throttle,
+            afterburner,
+            roll,
+            fire,
+        } = c;
+        let axes = [turn, climb, throttle].map(|axis| axis != 0.0);
+        let Actions {
+            camera,
+            next_target,
+            launch,
+            flares,
+            next_weapon,
+            eject,
+            pause,
+            restart,
+            confirm,
+            quit,
+            toggle_fps,
+            toggle_help,
+        } = a;
+        let buttons = [
+            afterburner,
+            roll,
+            fire,
+            camera,
+            next_target,
+            launch,
+            flares,
+            next_weapon,
+            eject,
+            pause,
+            restart,
+            confirm,
+            quit,
+            toggle_fps,
+            toggle_help,
+        ];
+        axes.iter().chain(&buttons).filter(|on| **on).count()
+    }
+
+    #[test]
+    fn no_key_and_no_button_does_two_things() {
+        use KeyCode::*;
+        let used = [
+            KeyA, KeyD, KeyW, KeyS, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, KeyQ, KeyE, PageUp,
+            PageDown, ShiftLeft, ShiftRight, Space, KeyJ, KeyF, KeyC, KeyK, KeyG, KeyL, KeyV, KeyM,
+            KeyB, KeyN, Backspace, Escape, KeyR, Enter, F10, F3, F1, KeyH,
+        ];
+        let free = [
+            KeyI,
+            KeyO,
+            KeyP,
+            KeyT,
+            KeyU,
+            KeyX,
+            KeyY,
+            KeyZ,
+            Tab,
+            Delete,
+            F2,
+            F4,
+            F5,
+            ControlLeft,
+            AltLeft,
+            Digit1,
+        ];
+        for (keys, wanted) in [(used.as_slice(), 1), (&free, 0)] {
+            for &key in keys {
+                let mut rig = Rig::new();
+                rig.key(key, true);
+                assert_eq!(effects(rig.frame()), wanted, "{key:?}");
+            }
+        }
+        for button in GamepadButton::all() {
+            let mut rig = Rig::new();
+            let pad = rig.connect();
+            rig.button(pad, button, 1.0);
+            let wanted = !matches!(
+                button,
+                GamepadButton::C | GamepadButton::Z | GamepadButton::Mode
+            );
+            assert_eq!(effects(rig.frame()), wanted as usize, "{button:?}");
+        }
+    }
+
     #[test]
     fn space_and_lb_roll_and_do_nothing_else() {
         let roll = Controls {

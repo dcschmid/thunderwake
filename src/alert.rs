@@ -247,7 +247,10 @@ pub fn update(
     if let Some((_, age)) = &mut alerts.spoken {
         *age += dt;
     }
+    // Without thrust it does not matter any more that fuel is leaking.
+    let thrust = damage.power(t) > 0.0;
     let cues = changes.iter().filter_map(|change| RadioCue::of(change, t));
+    let cues = cues.filter(|cue| *cue != RadioCue::LosingFuel || thrust);
     let cue = cues.chain(emergency.then_some(RadioCue::Emergency)).min();
     let free = |cue| {
         alerts.spoken.is_none_or(|(last, age)| {
@@ -670,6 +673,19 @@ mod tests {
         assert_eq!(fight.said(), [LosingFuel]);
         fight.game.fly(60.0);
         assert_eq!(fight.said(), [Emergency]);
+        // Without any thrust the fuel does not matter any more.
+        for aircraft in Aircraft::ALL {
+            let mut fight = flying(aircraft);
+            for engine in 0..fight.damage(fight.player).engines() {
+                fight.strike(fight.player, Engine(engine), 100.0);
+            }
+            fight.tick();
+            fight.game.fly(20.0);
+            assert_eq!(fight.said(), [Emergency]);
+            fight.hurt_part(FuelSystem, 100.0);
+            fight.game.fly(1.0);
+            assert_eq!(fight.said(), [], "{aircraft:?}");
+        }
         // Nobody says anything about an aircraft that is lost.
         let mut fight = flying(Aircraft::F16);
         fight.strike(fight.player, Avionics, 100.0);

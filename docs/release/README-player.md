@@ -1,4 +1,4 @@
-# THUNDERWAKE 0.0.5-dev.45.8
+# THUNDERWAKE 0.0.5-dev.45.9
 
 Internal development build, not a public release. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast, alone or against
 enemies that shoot back. There are no missions, no menu and no music yet.
@@ -124,6 +124,7 @@ the loudness, 0.0 is silent.
 - The game ends when the graphics memory is full. It needs about 1.1 GB at 1920x1080.
 - The aircraft and the encounter are chosen with an option only. There is no menu yet.
 - Only the fight can be heard: no engine, no wind, no music, no voices. Warnings about damage are silent.
+- If the sound device goes away during the game, it goes on silently until the next start.
 - Enemies are hard to see from more than about 600 m. The bracket of the target shows where they are.
 - The parked F-14s on the airfield and the carrier are still an older model with other colours.
 - Trees and town houses have no collision. You cannot land, touching the runway is a crash.

@@ -771,11 +771,17 @@ mod tests {
     use super::*;
     use crate::{
         aircraft::tests::game,
+        cannon::Shot,
         combat::tests::{Fight, PLACE},
         config::asset_dir,
         damage::Spot,
+        decoy::Decoy,
+        encounter::{Encounter, Profile},
         enemy::{self, Squadron},
         flight::FlightState,
+        landmarks,
+        missile::Missile,
+        sound::Voice,
     };
     use Condition::*;
 
@@ -1045,8 +1051,8 @@ mod tests {
                 mark(&mut commands, jet, enemy::AIRCRAFT);
             },
         );
-        let player = fight.player;
-        let add = move |mut commands: Commands| mark(&mut commands, player, Aircraft::F14);
+        let (player, own) = (fight.player, *app.world().resource::<Aircraft>());
+        let add = move |mut commands: Commands| mark(&mut commands, player, own);
         app.world_mut().run_system_once(add).unwrap();
         fight.game.tap(KeyCode::KeyR);
         fight.game.frames(2);
@@ -1134,6 +1140,113 @@ mod tests {
             fight.game.fly(1.0);
             assert_eq!(fight.count::<Plume>(), 0, "{fps} FPS");
             assert_eq!(fight.game.entities(), entities, "{fps} FPS");
+        }
+    }
+
+    /// Combat, damage and smoke on all sides, then every way in which a flight can end or be left.
+    #[test]
+    fn whole_flights_with_every_end_leave_nothing_behind() {
+        use KeyCode::*;
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum End {
+            Restart,
+            Pause,
+            Won,
+            Is(GameState),
+        }
+        let ends = [
+            End::Restart,
+            End::Is(GameState::Crashed),
+            End::Pause,
+            End::Is(GameState::Ejected),
+            End::Won,
+            End::Is(GameState::Recovered),
+        ];
+        for aircraft in Aircraft::ALL {
+            let mut fight = Fight::new();
+            fight
+                .game
+                .app
+                .insert_resource(aircraft)
+                .insert_resource(crate::combat::TestTargets::default())
+                .insert_resource(Squadron(Profile::B.enemies()))
+                .insert_resource(Encounter::new(Profile::B));
+            *fight.tuning() = Tuning::load(aircraft);
+            let mut fight = marked(fight);
+            let entities = fight.game.entities();
+            for round in 0..2 * ends.len() {
+                let end = ends[round % ends.len()];
+                let how = format!("{aircraft:?}, round {round}, {end:?}");
+                let player = fight.player;
+                for jet in fight.enemies().into_iter().chain([player]) {
+                    fight.strike(jet, Part::Engine(0), 100.0);
+                    fight.strike(jet, Part::Wing(Side::Left), 100.0);
+                }
+                fight.chased_from(900.0);
+                fight.game.hold(&[KeyJ, KeyD]);
+                fight.game.tap(KeyM);
+                fight.game.fly(0.6);
+                let busy = [
+                    fight.count::<Plume>(),
+                    fight.count::<Piece>(),
+                    fight.count::<Shot>(),
+                    fight.count::<Decoy>(),
+                    fight.count::<Voice>(),
+                ];
+                assert!(busy.iter().all(|count| *count > 0), "{how}: {busy:?}");
+                fight.assert_within(Budget::of(FULL));
+                fight.game.release(&[KeyJ, KeyD, KeyM]);
+                match end {
+                    End::Restart => {}
+                    End::Pause => fight.game.tap(Escape),
+                    End::Won => {
+                        for enemy in fight.enemies() {
+                            fight.strike(enemy, Part::Hull, 100.0);
+                        }
+                    }
+                    End::Is(GameState::Crashed) => fight.strike(player, Part::Hull, 100.0),
+                    End::Is(GameState::Ejected) => {
+                        for _ in 0..2 {
+                            fight.game.tap(Backspace);
+                            fight.game.frames(1);
+                        }
+                    }
+                    End::Is(_) => {
+                        let runway = landmarks::airfield_transform();
+                        let gate = Vec3::new(-landmarks::LANE.x - 60.0, 35.0, 0.0);
+                        let along = runway.rotation * Vec3::X;
+                        let heading = along.x.atan2(-along.z);
+                        let place = runway.transform_point(gate);
+                        fight.game.place(place, heading, 130.0);
+                        fight.game.fly(3.0);
+                    }
+                }
+                fight.game.fly(1.0);
+                let state = fight.game.state();
+                match end {
+                    End::Is(wanted) => assert_eq!(state, wanted, "{how}"),
+                    End::Pause => assert_eq!(state, GameState::Paused, "{how}"),
+                    _ => assert_eq!(state, GameState::Flying, "{how}"),
+                }
+                fight.game.tap(KeyR);
+                fight.game.release(&[KeyR]);
+                for moment in ["at once", "a second later"] {
+                    let left = [
+                        fight.count::<Plume>(),
+                        fight.count::<Piece>(),
+                        fight.count::<Shot>(),
+                        fight.count::<Missile>(),
+                        fight.count::<Decoy>(),
+                        fight.count::<Voice>(),
+                    ];
+                    assert_eq!(left, [0; 6], "{how}, {moment}");
+                    assert_eq!(fight.game.entities(), entities, "{how}, {moment}");
+                    let damage = fight.damage(player);
+                    assert!(damage.parts().all(|(_, left)| left == 1.0), "{how}");
+                    fight.game.fly(1.0);
+                }
+                assert_eq!(fight.game.state(), GameState::Flying, "{how}");
+            }
         }
     }
 

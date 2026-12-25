@@ -6,7 +6,7 @@ islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
 [step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles, flares and chaff, enemies that attack and a [test encounter](#test-encounters) with victory and defeat work. A normal flight has neither enemies nor missions
 yet. To shoot at something without a fight, see [target practice](#target-practice). The last accepted version is 0.0.4, an internal pre-alpha. Its [release record](docs/release/0.0.4.md)
-lists the build, the tests and what is still open. This is 0.0.5-dev.45.8, a development build of [Sprint 04.5](docs/sprint-04.5-report.md).
+lists the build, the tests and what is still open. This is 0.0.5-dev.45.9, a development build of [Sprint 04.5](docs/sprint-04.5-report.md).
 
 ![The F-14 flying into the fjord, and the F-16 turning over the islands](docs/screenshot.jpg)
 
@@ -230,7 +230,7 @@ All flight, weapon, combat, gamepad, camera, graphics and sound values are in `a
 values exist twice, as `f14` and `f16`. The section `profiles` lists the guns and missiles, and for each aircraft its engines, whether it may start from a carrier,
 its flares, the weapons it may carry, the slots for its missiles and what hangs in them at the start. A slot takes only missiles of its classes. Names of weapons are real, all values are made up.
 Edit the file while the game runs and press R to apply everything except the `graphics` section,
-which is read at start-up. If the file contains an impossible value, the game keeps the values in use
+which is read at start-up (only `damage_effects` applies after R as well). If the file contains an impossible value, the game keeps the values in use
 and names the reason on the screen and in the terminal. For slower GPUs, set `antialiasing: 1` first. `damage_effects: 1` shows less smoke and fire, the damage itself stays the same. `volume` in the section `sound` sets
 the loudness of everything, 0.0 is silent.
 
@@ -269,12 +269,13 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 238 passed (2026-12-24) |
+| `cargo test` | 331 passed (2026-12-25) |
 | Three hours of simulated fights with random input, pauses and restarts | no rule of the fight broken |
 | Encounter A and B, played by a program with real key events | won, lost, paused and restarted, always the same number of entities after a restart |
 | Encounter B at 1920x1080, everybody firing, with flares, VSync off, other programs running | 90 to 103 FPS on Radeon 890M, 119 to 132 FPS on RTX 5070 Laptop |
 | Keyboard: every control in the running game | 12 of 12 passed; the cannon keys J and F, the target keys K and G, the missile keys L and V and M for the flares on 2026-12-24 |
 | Gamepad: virtual Xbox 360 pad, plugged in and removed while playing | 12 of 12 passed, before restart moved to X; since then only automated tests |
+| 24 scripted flights with both jets from the packed archive: loadout, parts, damage, warnings, runway, seat, encounters | no error, no flight ended twice |
 | Collision with terrain, sea, carrier and tower, then restart | works |
 | 24 restarts from turns, crashes, pauses and the map edge | same start and same number of entities each time |
 | Fullscreen with VSync under Wayland (hidden KWin session) | steady 60 FPS |
@@ -284,8 +285,9 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 
 ## Known limitations
 
-- **The Radeon 780M was not available.** It is slower than the 890M used here, so 60 FPS in the
-  mountains may need `antialiasing: 1`.
+- **The Radeon 780M was not available.** It is slower than the 890M used here, and on a busy laptop even that one does not hold a
+  steady 60 FPS low above forest, town and mountains with the default settings ([figures](docs/sprint-04.5-report.md#stress-and-frame-times)).
+  For slow graphics set `antialiasing: 1` and `damage_effects: 1`.
 - Only one person has flown the game so far, in short sessions on the RTX 5070. The flight values of the F-16 are
   calculated from data of the real aircraft; no detailed feedback on them yet. No physical gamepad was tested.
 - Only the fight can be heard. There is no engine sound, no wind and no music.

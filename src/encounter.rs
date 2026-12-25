@@ -45,7 +45,7 @@ impl Profile {
 
     /// Position and heading, always the same: ahead of the start, on their way to the player. The same places
     /// as in `tools/enemy.txt` and `tools/enemies.txt`.
-    fn enemies(self) -> Vec<(Vec3, f32)> {
+    pub fn enemies(self) -> Vec<(Vec3, f32)> {
         match self {
             Self::A => vec![(Vec3::new(-1385.0, 450.0, -100.0), PI)],
             Self::B => vec![
@@ -488,16 +488,13 @@ mod tests {
             ] {
                 let mut fight = start(profile);
                 let all = fight.enemies();
-                fight.strike(all[0], Part::Hull, 100.0);
+                fight.strike(all[0], Part::Avionics, 10.0);
                 if won {
                     for &enemy in &all {
                         fight.strike(enemy, Part::Hull, 100.0);
                     }
                     fight.game.frames(2);
                     assert_eq!(fight.stage(), Stage::Won);
-                } else if profile == Profile::A {
-                    // It is decided already.
-                    continue;
                 }
                 for _ in 0..2 {
                     fight.game.tap(KeyCode::Backspace);

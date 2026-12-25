@@ -91,7 +91,7 @@ is not part of the repository.
 - **One outcome, one effect, one sound.** The last `Hit` of an enemy is its explosion; the end of the player is always `Crashed`, never a `Hit`. Ask for
   `hit.target`, not for the team, to know whether it was the player.
 - **Every sound ends by itself.** A `Voice` counts its own time and there are at most four of a kind, because without a sound device Bevy plays and
-  removes nothing. Keep the length in `Cue::sound` and in the file the same.
+  removes nothing. Keep the length in `Cue::sound` and in the file the same. A device that goes away during the game must not flood the log: `sound::log`.
 - **A flight ends once.** `GameState` alone says how: `Crashed` (always through `flight::crash`), `Ejected` or `Recovered` (both in `ending.rs`). Ask `GameState::over`, not for one of them. Whoever ends a flight
   first looks whether `NextState` is `Unchanged`, so the first one counts. After it nothing counts any more, not even in the rest of the frame, and only a restart leads out. A wreck falls on, but after the other two the picture
   stands still: no pilot, no fall, no landing.
@@ -126,7 +126,7 @@ These look different from older plans on purpose:
 
 - S and stick back climb, W and stick forward dive, as in an aircraft.
 - The normal view is close behind the aircraft. The view from above is only an overview.
-- Rolls and loops stay. A loop has no button: pulling back all the way, straight and fast enough, goes over into one (`FlightState::step_by_hand`). Space and LB only
+- Rolls and loops stay. A loop has no button: pulling back all the way, straight, fast enough and with an engine that works, goes over into one (`FlightState::step_by_hand`). Space and LB only
   roll. Enemies use `step` and never loop.
 - Speeds, turning, altitude, lean and camera distance were approved by playing. Do not change them along the way.
 - The F-14 and the F-16 fly differently, and both wear realistic military greys.

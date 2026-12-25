@@ -3,9 +3,9 @@
 Inserted between Sprint 04 (`v0.0.4`) and Sprint 05 at Daniel's request. Not to be confused with package 04.5 of Sprint 04, the enemies that fly. The packages of
 this sprint are 04.5.1 to 04.5.9, their versions 0.0.5-dev.45.1 to 0.0.5-dev.45.9. Sprint 05 stays `v0.0.5`.
 
-Status: **04.5.1 to 04.5.6 done** (aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged, what damage does to flight, weapons and
-lock, what damage looks like), **04.5.7 and 04.5.8 built and checked** (warnings, list of the systems, radio cues; emergency, runway, seat and one end for each flight), committed at Daniel's request, to be tried by Daniel. Daniel approved
-04.5.2, 04.5.3 and 04.5.4 on 2026-12-25; no playtest by a person is on record for any of the eight.
+Status: **04.5.1 to 04.5.9 built and checked, the sprint waits for the rest of Daniel's playtest.** It has aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged, what damage does to
+flight, weapons and lock, what damage looks like, warnings with a list of the systems, a way back above the runway, a seat, and one end for each flight. All nine are committed at Daniel's request. Daniel approved
+04.5.2, 04.5.3 and 04.5.4 on 2026-12-25 and flew the F-14 of 04.5.9 in free flight on the same day: everything still fits. A fight, damage and the F-16 are not flown by a person on record. The whole matrix, the risks and the final acceptance are in the [last section](#0459-balancing-performance-and-final-check-of-the-sprint).
 
 ## Kickoff: what is there
 
@@ -974,4 +974,212 @@ afterwards. An enemy that flies into something now has an explosion and its soun
 | `tools/emergency.txt` | all three ends with either jet, for the final check |
 | `gives_up`, `recovery_speed`, `recovery_time` | the values to balance |
 
-**Next:** 04.5.9, when Daniel hands it over.
+## 04.5.9 Balancing, performance and final check of the sprint
+
+No new feature. This package looks at 04.5.1 to 04.5.8 as one thing: whether it holds together, what it costs, and what is still open.
+
+### Audit
+
+- `git diff v0.0.4..v0.0.5-dev.45.8 -- src`: 26 files, 8383 lines added, 619 removed. No `TODO` or `FIXME` in `src` and `tools`. The tag `v0.0.5-dev.45.9` was free.
+- The reports of all eight packages have PASS for every ID of the QA matrix. Four things were NOT RUN in every one of them: a playtest by a person, a physical gamepad, the Radeon 780M and Windows. Only the first has begun since.
+- The whole difference to `v0.0.4` was reviewed once more, separately from the work on it. It found nothing serious: no crash, no leak, no event counted twice, no state that survives a restart. Three of its smaller findings were real and are
+  fixed below, and two tests that checked less than they seemed to now check it.
+
+### Found and fixed
+
+The first four were first shown by a test that failed, the fifth by a real run.
+
+| What was wrong | Now |
+|---|---|
+| Past the end of the runway and flying away from it, the line at the top still said `FLY THROUGH THE GATE` | nothing is said there; the corner still shows distance and side |
+| For a quarter of a second after the avionics had failed a missile could still be launched, while the instruments said `AVIONICS OFFLINE` | the lock is gone at once, as for an enemy |
+| Without any engine but still fast, pulling back went over into a loop, although such an aircraft hardly climbs | no loop without thrust. Everything else about loops is as before |
+| The radio said `Losing fuel.` without any thrust, when it does not matter any more (open since 04.5.7) | it says nothing |
+| **The sound device goes away during the game**, for example because the sound server ends (since 04.7): the library tried again at once and for ever. It wrote about 40 MB of the same error every second and kept a processor core busy. In one of the checks this helped to fill the temporary folder of the computer | five lines at most, and the library waits between its tries. The game goes on silently until the next start (`sound::log`, test `a_lost_sound_device_neither_floods_the_log_nor_keeps_a_core_busy`, and in the real game by ending its sound server) |
+| `tools/enemy_attack.txt` showed the warning instead of the shots (open since 04.5.5) | timed anew |
+| `tuning.ron` and the README said that all of `graphics` is read at start-up only | `damage_effects` also applies after a restart, and they say so |
+
+**New for tests:** the script command `stats` also prints 95 %, the slowest hundredth (`1% low`), how many frames missed 60 FPS, and the most entities, smoke, pieces, shots and missiles at once. `tools/final_stress.txt` is the
+stress test below, `tools/final_scenes.txt` flies over the places that are hardest to draw. The new test `whole_flights_with_every_end_leave_nothing_behind` flies 12 fights with each jet, with smoke, pieces, shots, a missile, flares and sounds in the air, and leaves them in all six ways: restart, pause, crash,
+seat, victory and runway. `no_key_and_no_button_does_two_things` presses every key and every button once.
+
+### Balance
+
+**No value of the game was changed.** Before and after are the same in every line of `tuning.ron`. Values should follow from a playtest, and no fight was flown by a person on record since 04.5.1. What programs say is below. It shows nothing
+broken that would have to be changed before a person has flown it.
+
+240 whole encounters, 20 for each line, flown by the three simulated players of `look_at_whole_fights`. Time until the middle one was over, health at the end on average, and in how many something was critical or worse:
+
+| Encounter, player | F-14 | F-16 |
+|---|---|---|
+| A, beginner | 21 s, health 88, 8 of 20 | 20 s, health 88, 8 of 20 |
+| A, average | 19 s, health 97, 2 of 20 | 20 s, health 97, 2 of 20 |
+| A, practised | 17 s, health 100, none | 19 s, health 100, none |
+| B, beginner | 79 s, health 76, 10 of 20 | 114 s, health 84, 9 of 20 |
+| B, average | 50 s, health 88, 5 of 20 | 62 s, health 92, 3 of 20 |
+| B, practised | 43 s, health 95, 1 of 20 | 41 s, health 97, none |
+
+- **Neither jet is better at everything.** Against one enemy they are equal. Against three the F-14 with its seven missiles is faster for a beginner, and the F-16 comes home with less damage.
+- **The missiles last.** 2.4 to 3.5 for one enemy, about 6 for three. Nobody has to win with the cannon alone.
+- **All 240 were won, and there was no emergency without thrust in any of them.** So a test encounter hardly ever leads to the runway or the seat by itself. Either the simulated players are too good, or the fights are too easy. Only a
+  person can tell. If they are too easy: `aim_error` down from 12, or `attackers` up from 1. If damage is felt too little or too much: `player_part_damage`, now 3.
+
+### Stress and frame times
+
+All numbers come from the program of the archive in a hidden window (KWin, Wayland), flown by a script. A person at a real screen may see others.
+
+| | |
+|---|---|
+| Computer | Framework laptop, Ryzen AI 9 HX 370, Fedora 45, kernel 7.3.8 |
+| Graphics | Radeon 890M with Mesa RADV 26.2.8; RTX 5070 Laptop with driver 620.85.02; Vulkan |
+| Picture | 1920x1080, no VSync, no limit. "Default" is `antialiasing: 2`, `damage_effects: 2`; "slow graphics" is `antialiasing: 1`, `damage_effects: 1` |
+| Not quiet | the power profile was `low-power`, and other programs were busy on 1 to 15 cores, estimated, not under control of this test. So the figures are rather too low, and differences below about 1 ms mean nothing |
+
+**Stress test, `tools/final_stress.txt`.** Four flights of 12 s above the sea from the same place, with the same four enemies, two targets and fixed random numbers: as new, damaged, damaged, as new. Times in ms, "slow" is the share of frames
+that missed 60 FPS (over 16.8 ms).
+
+| Graphics, aircraft | Flight | FPS | Average | Median | 95 % | 99 % | Longest | 1 % low, FPS | Slow |
+|---|---|---|---|---|---|---|---|---|---|
+| 890M, F-14, default | as new | 94.4 | 10.59 | 10.28 | 13.18 | 14.91 | 18.14 | 61.6 | 0.2 % |
+| | damaged | 90.4 | 11.06 | 10.77 | 13.73 | 15.50 | 20.81 | 60.5 | 0.2 % |
+| | damaged | 95.9 | 10.43 | 10.30 | 12.60 | 14.37 | 15.44 | 67.2 | 0.0 % |
+| | as new | 100.9 | 9.92 | 9.75 | 11.61 | 12.68 | 16.29 | 74.8 | 0.0 % |
+| 890M, F-16, default | as new | 98.0 | 10.21 | 9.85 | 12.71 | 15.58 | 47.90 | 44.9 | 0.8 % |
+| | damaged | 102.3 | 9.77 | 9.53 | 11.71 | 13.25 | 22.51 | 68.7 | 0.1 % |
+| | damaged | 98.9 | 10.11 | 9.80 | 12.28 | 13.73 | 18.35 | 67.8 | 0.2 % |
+| | as new | 104.6 | 9.56 | 9.40 | 11.25 | 12.90 | 13.98 | 74.8 | 0.0 % |
+| 890M, F-14, slow graphics | as new | 104.6 | 9.56 | 8.45 | 16.14 | 35.10 | 50.29 | 24.7 | 4.8 % |
+| | damaged | 117.2 | 8.53 | 8.47 | 9.63 | 10.53 | 13.67 | 86.8 | 0.0 % |
+| | damaged, other programs busy | 86.7 | 11.54 | 11.12 | 15.50 | 18.18 | 31.28 | 47.8 | 2.4 % |
+| | as new, other programs busy | 82.5 | 12.12 | 11.70 | 15.46 | 19.56 | 23.59 | 45.6 | 2.8 % |
+| RTX 5070, F-14, default | as new | 134.4 | 7.44 | 7.38 | 8.46 | 9.53 | 17.94 | 77.4 | 0.2 % |
+| | damaged | 125.2 | 7.99 | 7.96 | 9.28 | 10.00 | 12.37 | 92.4 | 0.0 % |
+| | damaged | 130.5 | 7.66 | 7.61 | 8.90 | 9.76 | 11.79 | 95.3 | 0.0 % |
+| | as new | 128.9 | 7.76 | 7.72 | 8.92 | 9.69 | 11.52 | 96.4 | 0.0 % |
+
+- **Damage costs at most half a millisecond** in the median, which is hardly more than the noise.
+- **The limits hold.** At most 2059 entities, 12 plumes, 384 puffs, 28 pieces, 10 shots and 1 missile at once; with `damage_effects: 1` 6 plumes, 84 puffs and 10 pieces.
+- **Nothing remains.** After each of the four restarts there were 1978 entities with the F-14 and 1966 with the F-16, and no smoke, piece, shot or missile.
+
+**The hardest places, `tools/final_scenes.txt`.** Low above the forest, the town and the mountains, 3 s each, F-14, 890M. That is only about 200 frames each, so 95 % is rough.
+
+| Place | Default: FPS, median, 95 %, slow | Default, damaged | Slow graphics | Slow graphics, damaged |
+|---|---|---|---|---|
+| Forest | 64.3, 15.15, 21.04, 27 % | 56.3, 16.59, 26.28, 49 % | 65.9, 13.23, 19.58, 9 % | 74.4, 13.16, 16.90, 6 % |
+| Town | 57.9, 16.32, 24.74, 45 % | 59.7, 15.21, 22.34, 33 % | 77.5, 12.53, 16.60, 4 % | 76.7, 12.54, 16.71, 5 % |
+| Mountains | 64.2, 15.14, 21.99, 26 % | 63.5, 14.86, 20.82, 29 % | 76.5, 12.84, 16.78, 5 % | 74.7, 12.93, 17.71, 9 % |
+
+- **Low above land the 890M does not hold a stable 60 FPS with the default settings** under these conditions. With the settings for slow graphics it nearly does.
+- **This is not new.** The same places without damage, 0.0.4 and this version twice in turn, with a load that was a little higher for 0.0.4 in the first round: 0.0.4 had medians of 14.7 to 18.4 ms, this version 13.7 to 19.4 ms. The sprint has not made them slower as far as this can tell.
+- **For the 780M this is a warning.** It is slower than the 890M. The target of 60 FPS has to be measured there, with the settings for slow graphics, and may be missed low above land.
+- Single frames of 50 to 200 ms appeared, in 0.0.4 as well, mostly while other programs were busy. Whether the game has a part in them is open. It needs a measurement on a quiet computer.
+
+### QA report of 04.5.9
+
+| | |
+|---|---|
+| Version | 0.0.5-dev.45.9; object IDs of the source in the [release record](release/0.0.5-dev.45.9.md) |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop; program of the archive (release build) |
+| Baseline | `v0.0.5-dev.45.8`, `f136ef7` |
+
+The whole matrix. "Tests" are automated and run without window and GPU; they prove rules, not pictures. "Real game" is the program of the archive with a real graphics card in a hidden window, flown by a script. Neither is a person.
+
+| ID | Expected | Tests | Real game | Result |
+|---|---|---|---|---|
+| P01 | Both jets have a valid profile of their own | `both_aircraft_have_a_profile_of_their_own`, `an_aircraft_has_the_engines_of_its_profile` | both start and fight | PASS |
+| P02 | Bad profiles are refused by name | `unusable_profiles_are_refused_by_name`, `unusable_slots_are_refused_by_name`, `unusable_values_are_refused_by_name` | broken files in 04.5.1 to 04.5.6 | PASS |
+| P03 | A third aircraft needs no new code of the fight | `the_player_can_fight_with_a_third_aircraft`, `an_enemy_can_fight_with_a_third_aircraft` | - | PASS |
+| L01 | Loadout, picture and count agree | `both_aircraft_start_with_missiles_of_their_own_families`, `enemies_show_their_own_missiles_and_take_them_along` | `tools/loadout.txt` with both jets, 7 launches each in two flights | PASS |
+| L02 | One launch takes one, a refused one none | `a_launch_takes_exactly_one_missile_off_the_rack`, `nothing_is_lost_when_no_missile_can_leave` | `tools/loadout.txt` with both jets, 7 launches each in two flights | PASS |
+| L03 | Nothing twice, nothing old after switching and restart | `a_launch_takes_one_missile_from_its_slot_and_a_restart_brings_all_back`, `other_slots_in_the_file_replace_the_old_ones` | `tools/loadout.txt` with both jets, 7 launches each in two flights | PASS |
+| L04 | Both cameras, moving wings, nothing floats | `nothing_floats_and_nothing_touches_the_aircraft` with the real models | pictures of both jets and both views | PASS |
+| C01 | Lock: valid, invalid, lost, timeout, empty | `only_what_is_in_front_and_near_enough_for_this_missile_can_be_locked`, `the_line_says_why_there_is_no_lock`, `avionics_decide_how_quickly_it_locks_on` (now also the launch right after the failure) | `tools/countermeasures.txt` with both jets, `tools/weapon_roles.txt` | PASS |
+| C02 | Roles differ; flares, cooldown, reset | `each_class_of_missiles_has_a_role_of_its_own`, `one_burst_for_each_press_and_none_too_many` | `tools/countermeasures.txt` with both jets, `tools/weapon_roles.txt` | PASS. **Whether they feel different: NOT RUN** |
+| C03 | Same rules for both sides, no friendly hits | `a_missile_is_the_same_for_both_sides`, `enemies_never_hit_each_other`, `the_rules_hold_whatever_the_player_does`, `the_rules_hold_for_hours` | encounters A and B | PASS |
+| C04 | Pause, lost targets, hits at once leave nothing | `a_pause_holds_missiles_in_the_air`, `several_at_the_same_moment_destroy_a_target_once`, `a_restart_and_a_crash_leave_nothing` | `tools/enemy_attack.txt` with two pauses | PASS |
+| D01 | A test hit changes the intended part | `every_part_can_be_hurt_alone_on_both_sides`, `weapons_strike_what_is_on_their_side` | `tools/component_damage.txt` | PASS |
+| D02 | Limits, no hit twice, one end | `nothing_leaves_the_range_from_0_to_1`, `hits_at_the_same_moment_do_the_same_in_any_order`, `an_aircraft_that_is_lost_has_one_end_and_no_other_news` | one `flight over` for each flight | PASS |
+| D03 | Two engines or one, wrong numbers, reset | `a_part_that_an_aircraft_does_not_have_cannot_be_hit`, `a_new_flight_begins_with_every_part_as_new` | `engine2` is refused in the F-16 | PASS |
+| F01 | Damaged flight is bounded and repeatable | `an_aircraft_as_new_flies_exactly_as_approved`, `a_restart_brings_back_the_approved_flight` | `tools/flight_damage.txt` | PASS |
+| F02 | One engine of two is not the only one | `engines_decide_how_fast_it_is`, `without_an_engine_no_loop_begins_however_fast_it_still_is` | `tools/flight_damage.txt` | PASS |
+| F03 | Wings, controls, avionics, weapons, afterburner, leak | `wings_and_controls_weaken_turns_but_never_stop_them`, `failed_weapons_do_nothing_and_cost_nothing`, `leaking_fuel_warns_and_then_stops_the_engines` | `tools/flight_damage.txt` | PASS |
+| F04 | No drift, NaN, jump, stuck control, frame rate | `nothing_jumps_when_something_breaks`, `whatever_breaks_the_flight_stays_sound_and_can_be_steered`, `the_frame_rate_does_not_change_a_damaged_flight` | - | PASS |
+| V01 | Smoke, fire and pieces follow the damage and end | `every_condition_has_its_own_sign`, `whole_flights_with_every_end_leave_nothing_behind` | no smoke and no piece after any restart | PASS |
+| V02 | Both views, zoom, day, targets readable, stress | `nobody_is_hidden_behind_smoke`, `the_worst_that_can_happen_stays_within_the_limits` | `tools/visible_damage.txt`, `tools/final_stress.txt`. There is no zoom by hand | PASS |
+| H01 | The instruments show what is true | `the_list_says_what_the_damage_state_says`, `every_aircraft_shows_the_engines_it_has`, `what_is_missing_at_the_runway_is_named_one_after_the_other` | `tools/warnings.txt` | PASS |
+| H02 | Without colour, English, urgent first, no spam, cleared | `the_most_urgent_warning_comes_first`, `the_radio_says_each_thing_once_and_the_most_urgent_first`, `an_emergency_stays_until_the_restart_and_nothing_after_it` | `tools/warnings.txt` | PASS |
+| E01 | One emergency with a way back, one crash, each once | `a_damaged_aircraft_is_brought_back_once_and_stays_where_it_is`, `a_flight_ends_in_one_way_only` | `tools/emergency.txt` with both jets | PASS |
+| E02 | No end counts twice, no input comes back | `after_every_end_a_restart_is_a_fresh_flight`, `leaving_the_aircraft_aborts_the_encounter_once` (now in both encounters) | `tools/emergency.txt` | PASS |
+| E03 | No teleport, no landing, clear when not available | `an_intact_aircraft_flies_over_the_runway_as_it_likes`, `the_corner_shows_the_ways_out_only_while_they_are_needed` | `tools/emergency.txt` | PASS |
+| R01 | Release build starts | - | 24 scripted flights of the program from the unpacked archive, F-14 and F-16, on a Radeon 890M and an RTX 5070, with the repository hidden | **Linux PASS, Windows NOT RUN** |
+| R02 | Keyboard, gamepad, both views; one meaning for each input | `keyboard_follows_the_documented_layout`, `gamepad_follows_the_documented_layout`, `no_key_and_no_button_does_two_things` | both views | Rules PASS. **Keyboard and gamepad in the hands of a person: NOT RUN** |
+| R03 | Many restarts, no leak | `whole_flights_with_every_end_leave_nothing_behind`, `many_restarts_leave_nothing_behind`, `a_restart_leaves_nothing_behind_from_any_stage` | 24 restarts with each jet, always 1708 entities with the F-14 and 1696 with the F-16; four restarts of `tools/final_stress.txt`, always 1978 and 1966, with no smoke, piece, shot or missile left | PASS |
+| R04 | Frame times, normal against stress | - | see above | Damage costs hardly anything, nothing leaks: PASS on the 890M and the 5070. 60 FPS: PASS in the fight above the sea on both, **not stable low above land on the 890M with default settings**. **Radeon 780M: NOT RUN** |
+| R05 | Archive: contents, licences, checksum, no publishing | - | checksum, 30 files of `assets` equal to the repository, credits and licences of 13294 lines inside, no user name, host or home folder in the program. Nothing was uploaded | PASS |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings` | PASS |
+| `cargo test`: 338 tests, run in five parts at the same time | PASS, 331 passed, 0 failed, 7 ignored (five print measurements, two are the long searches below) |
+| The two long searches, run once for this package | PASS, both: three hours of fights with random input, and eight hours of flight without one enemy lost to a mountain |
+| The fight against 04.5.8, printed by five simulations | PASS, all lines identical, with 72 whole encounters: the corrections of this package change nothing in a usual fight |
+| Real game from the archive | PASS: 24 scripted flights, twelve with each jet: ends of a flight, loadout, roles, flares, parts, damage to the flight, visible damage, warnings, one attacking enemy, encounter A and B with victory and defeat, 24 restarts. All ended normally, no error of the game in the logs |
+| Pictures looked at | 46, both jets and both views. 18 of them come from the final archive, the others from builds of this package before the sound device was corrected, which draws nothing |
+| Playtest by a person | **PARTLY.** Free flight with the F-14 from the archive on the RTX 5070, by Daniel on 2026-12-25: everything still fits. Fights, damage, warnings, runway, seat and the F-16: **NOT RUN**, up to Daniel |
+| Physical gamepad | **NOT RUN**, none here; simulated events in the tests only |
+| 60 FPS at 1920x1080 on a Radeon 780M | **NOT RUN**, not available |
+| Windows | **NOT RUN**, not available |
+
+**FAIL:** none open.
+
+### Open risks
+
+| Risk | What it means |
+|---|---|
+| Nobody has flown a fight, damage or the F-16 of 04.5.1 to 04.5.9 with feedback on record | how damage feels, difficulty, readability and fun are unknown. This is the largest gap |
+| No physical gamepad | the seat on a press of the left stick may happen by accident; it needs two presses within three seconds |
+| Radeon 780M not measured | the target of 60 FPS is not confirmed, and low above land already the faster 890M does not hold it with default settings. `antialiasing: 1` and `damage_effects: 1` are the settings for slow graphics |
+| Windows never built or started | unknown |
+| Graphics memory | the game ends when it is full. It needs about 1.1 GB at 1920x1080 |
+| Names of weapons and aircraft, variants F-14A and F-16C | not reviewed for a public release, to be decided before Sprint 12 |
+
+Smaller open points, all up to Daniel: whether black smoke above dark water is strong enough, whether N should start the lock anew, whether missiles should cost speed (`missile_drag`, now 0), whether eight seconds until an enemy gives up are
+right, and that a leak goes on after a victory.
+
+### For the later sprints
+
+| Sprint | What it finds here |
+|---|---|
+| 05 Environments | smoke is lit by one colour of the day and has fixed limits (`wear::Budget`); new light, clouds or rain have to be checked against `nobody_is_hidden_behind_smoke`. Measure again with `tools/final_stress.txt` |
+| 06 and 07 Missions | `GameState::over`, `Stage`, `Status` and `ConditionChanged` say how a flight and an encounter end. `carrier_capable` is only a value so far, and nothing asks for it |
+| 08 HUD, menu, selection | `Alerts` and `alert::systems` are what the instruments draw. Aircraft and encounter are still options of the command line. Levels of difficulty: section `enemy` and `player_part_damage` |
+| 09 Radio | `RadioCue` has a fixed `id` for each line and no voice |
+| 10 Sound | fire, smoke, warnings, the seat and the runway are silent; `Cue` and `Voice` are the way to add sounds |
+| 11 Balance and performance | `look_at_whole_fights`, `tools/final_stress.txt` and the tables above as a baseline; the Radeon 780M |
+| 12 Alpha | names, variants, Windows |
+
+### Final acceptance by Daniel
+
+Sprint 04.5 is only accepted when Daniel says so. About 20 minutes, from the unpacked archive:
+
+| | What to do | What to look for |
+|---|---|---|
+| 1, done on 2026-12-25: fits | `./thunderwake --aircraft f14`, two minutes of free flight, both cameras (C) | does it still fly as approved? Are the missiles on the aircraft right? |
+| 2 | `./thunderwake --aircraft f14 --encounter a`, then `b` | N through all three missiles: do they feel different? Flares: is there time? Too easy or too hard? |
+| 3 | the same with `--aircraft f16` | is it another aircraft, and is neither simply better? |
+| 4 | in one of the fights fly straight on and take two hits | is damage felt, and is it fair? Smoke, soot, list and warnings: clear at a glance, or too much? |
+| 5 | then follow `RUNWAY` home | is it found? Are the gates seen? Is 1.5 s right? |
+| 6 | Backspace twice; also a crash and R | clear ends, a clean new flight |
+| 7 | all of it once with a gamepad | does the seat happen by accident on the left stick? |
+| 8 | F3 during encounter B | frame rate on the own screen |
+
+### Recommendation
+
+Written before Daniel's first flight. That flight answers the first line of the acceptance, the others are open.
+
+- **GO for Daniel's playtest** of 0.0.5-dev.45.9. No critical fault is open, the matrix is PASS wherever a program can tell, the archive starts and flies with both jets, and nothing remains after a restart.
+- **NO-GO for the approval of Sprint 04.5 and for Sprint 05 until that playtest.** Feel, difficulty, readability and a gamepad cannot be proven by a program, and all nine packages were built without one flight with feedback.
+- The Radeon 780M and Windows do not block the internal approval if Daniel accepts them as open. They block the alpha in Sprint 12.
+
+**Next:** the rest of Daniel's playtest and the decision. Sprint 05 only after that.

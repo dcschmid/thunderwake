@@ -40,12 +40,15 @@ pub enum Approach {
 }
 
 impl Approach {
-    /// `None` when the runway is far away. `held` are the seconds so far.
+    /// `None` when the runway is far away or lies behind. `held` are the seconds so far.
     fn of(flight: &FlightState, held: f32, t: &CombatTuning) -> Option<Self> {
         let place = landmarks::in_lane(flight.position);
         let beyond = place.abs() - LANE;
         // Below the runway there is only the ground.
         if beyond.cmpgt(NEAR).any() || place.y < 0.0 {
+            return None;
+        }
+        if landmarks::leaving_runway(flight.position, flight.forward()) {
             return None;
         }
         let in_line = landmarks::along_runway(flight.forward()) >= IN_LINE.to_radians().cos();
@@ -454,6 +457,11 @@ mod tests {
             (lane(0.0, 75.0, 0.0), east, 250.0, Some(Approach::High)),
             (middle, east, 161.0, Some(Approach::Fast)),
             (lane(-1300.0, 40.0, 0.0), east, 120.0, Some(Approach::Ready)),
+            (lane(1300.0, 40.0, 0.0), west, 120.0, Some(Approach::Ready)),
+            // Past the end and on the way out there is no gate ahead.
+            (lane(1300.0, 40.0, 0.0), east, 120.0, None),
+            (lane(-1300.0, 40.0, 0.0), west, 120.0, None),
+            (lane(1300.0, 75.0, 0.0), east, 250.0, None),
             (lane(-2800.0, 40.0, 0.0), east, 120.0, None),
             (lane(0.0, 500.0, 0.0), east, 120.0, None),
             (lane(0.0, 40.0, 400.0), east, 120.0, None),

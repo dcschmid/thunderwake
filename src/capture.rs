@@ -116,8 +116,12 @@ struct Script {
     held: Option<Controls>,
     out: PathBuf,
     frames: Vec<f32>,
+    /// The most of everything at once since the last `stats`, in the order of `COUNTED`.
+    most: [usize; 6],
     clock: f32,
 }
+
+const COUNTED: [&str; 6] = ["entities", "plumes", "puffs", "pieces", "shots", "missiles"];
 
 pub fn plugin(app: &mut App, options: Options) {
     let Some(path) = options.script else { return };
@@ -144,6 +148,7 @@ pub fn plugin(app: &mut App, options: Options) {
         held: None,
         out: options.out,
         frames: Vec::new(),
+        most: [0; 6],
         clock: -0.5,
     })
     // Scripted flights go on in the background.
@@ -366,6 +371,32 @@ fn damage_line(state: &DamageState, t: &CombatTuning) -> String {
     line
 }
 
+/// Frame times in milliseconds: the average, how long the slow ones take, and how many miss 60 FPS. `1% low`
+/// is the frame rate of the slowest hundredth.
+fn frame_line(frames: &mut [f32]) -> String {
+    if frames.is_empty() {
+        return "no frames".into();
+    }
+    frames.sort_by(f32::total_cmp);
+    let mean = |frames: &[f32]| frames.iter().sum::<f32>() / frames.len() as f32;
+    let share = |p: f32| frames[((frames.len() - 1) as f32 * p) as usize];
+    let slowest = &frames[frames.len() - frames.len().div_ceil(100)..];
+    let average = mean(frames);
+    // A little more than 1000 / 60, because a clock is never exact.
+    let missed = frames.iter().filter(|ms| **ms > 16.8).count() as f32 / frames.len() as f32;
+    format!(
+        "{:5.1} fps  avg {average:5.2} ms  median {:5.2}  95% {:5.2}  99% {:5.2}  max {:5.2}  1% low {:5.1} fps  over 16.8 ms {:.1} %  ({} frames)",
+        1000.0 / average,
+        share(0.5),
+        share(0.95),
+        share(0.99),
+        share(1.0),
+        1000.0 / mean(slowest),
+        missed * 100.0,
+        frames.len()
+    )
+}
+
 fn run_script(
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -399,6 +430,17 @@ fn run_script(
     // A hitch must not swallow the time between two commands.
     script.clock += time.delta_secs().min(0.05);
     script.frames.push(time.delta_secs() * 1000.0);
+    let now = [
+        counts.0.iter().count(),
+        counts.4.iter().count(),
+        counts.4.iter().map(Plume::puffs).sum(),
+        counts.5.iter().count(),
+        counts.1.iter().count(),
+        counts.2.iter().count(),
+    ];
+    for (most, now) in script.most.iter_mut().zip(now) {
+        *most = now.max(*most);
+    }
     while script
         .next
         .as_ref()
@@ -558,19 +600,15 @@ fn run_script(
             ),
             // stats LABEL: print and reset frame times
             "stats" => {
+                let label = words.get(1).map_or("", String::as_str);
                 let mut frames = std::mem::take(&mut script.frames);
-                frames.sort_by(f32::total_cmp);
-                let average = frames.iter().sum::<f32>() / frames.len().max(1) as f32;
-                let percentile = |p: f32| frames[((frames.len() - 1) as f32 * p) as usize];
-                println!(
-                    "[{at:6.2}] {:<14} {:5.1} fps  avg {average:5.2} ms  median {:5.2}  99% {:5.2}  max {:5.2}  ({} frames)",
-                    words.get(1).map_or("", String::as_str),
-                    1000.0 / average,
-                    percentile(0.5),
-                    percentile(0.99),
-                    percentile(1.0),
-                    frames.len()
-                );
+                let most = std::mem::take(&mut script.most);
+                println!("[{at:6.2}] {label:<14} {}", frame_line(&mut frames));
+                let most = COUNTED
+                    .iter()
+                    .zip(most)
+                    .map(|(name, most)| format!(" {name} {most}"));
+                println!("         most at once:{}", most.collect::<String>());
             }
             "quit" => {
                 exit.write(AppExit::Success);
@@ -580,5 +618,33 @@ fn run_script(
     }
     if let Some(held) = script.held {
         *controls = held;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_times_are_summed_up_correctly() {
+        // 198 even frames and two slow ones, in any order.
+        let mut frames = vec![10.0; 200];
+        frames[3] = 40.0;
+        frames[150] = 60.0;
+        let line = frame_line(&mut frames);
+        for part in [
+            " 96.2 fps",
+            "avg 10.40 ms",
+            "median 10.00",
+            "99% 10.00",
+            "max 60.00",
+            "1% low  20.0 fps",
+            "over 16.8 ms 1.0 %",
+            "(200 frames)",
+        ] {
+            assert!(line.contains(part), "{part} in {line}");
+        }
+        assert!(frame_line(&mut [16.7]).contains("over 16.8 ms 0.0 %"));
+        assert_eq!(frame_line(&mut []), "no frames");
     }
 }

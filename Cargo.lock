@@ -5155,7 +5155,7 @@ dependencies = [
 
 [[package]]
 name = "thunderwake"
-version = "0.0.5-dev.45.8"
+version = "0.0.5-dev.45.9"
 dependencies = [
  "bevy",
  "ron",

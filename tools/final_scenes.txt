@@ -1,0 +1,49 @@
+# Sprint 04.5.9: frame times where the picture is hardest to draw, as new and with a damaged aircraft (28 s):
+#   cargo run --release -- --size 1920x1080 --no-vsync --aircraft f14 --script tools/final_scenes.txt
+# Commands are explained in tools/tour.txt, the places are the same as there. The engines stay as they are, so that both flights of a
+# place are equally fast. The target is far away and only stands there as the one who does the damage.
+
+0     help
+0     input 0 0 0 0
+0     target 9000 900 9000 0
+
+1.0   pose  3300 120 -100 290 200
+1.0   input 0 0 0 0
+2.0   stats settling
+5.0   stats forest
+5.4   pose  3300 120 -100 290 200
+5.4   input 0 0 0 0
+5.5   damage enemy player 100 left_wing
+5.5   damage enemy player 100 right_wing
+5.5   damage enemy player 100 controls
+5.5   damage enemy player 100 avionics
+6.4   stats settling
+9.4   stats forest_damaged
+
+9.8   pose  4300 260 700 340 220
+9.8   input 0 0 0 0
+10.8  stats settling
+13.8  stats town
+14.2  pose  4300 260 700 340 220
+14.2  input 0 0 0 0
+14.3  damage enemy player 100 left_wing
+14.3  damage enemy player 100 right_wing
+14.3  damage enemy player 100 controls
+14.3  damage enemy player 100 avionics
+15.2  stats settling
+18.2  stats town_damaged
+
+18.6  pose  4300 900 -3300 330 335
+18.6  input 0 0 1 1
+19.6  stats settling
+22.6  stats mountains
+23.0  pose  4300 900 -3300 330 335
+23.0  input 0 0 1 1
+23.1  damage enemy player 100 left_wing
+23.1  damage enemy player 100 right_wing
+23.1  damage enemy player 100 controls
+23.1  damage enemy player 100 avionics
+24.0  stats settling
+27.0  stats mountains_damaged
+
+27.4  quit

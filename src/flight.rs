@@ -301,7 +301,7 @@ impl FlightState {
 
     /// One tick of pulling: whether the climb goes over into a loop now. Fast enough, straight, and the
     /// stick back all the way until the nose is as high as a climb gets. One loop per pull: whoever holds
-    /// on climbs on after it.
+    /// on climbs on after it. Without an engine it hardly climbs, so it does not go over either.
     fn pulls_over(&mut self, input: &Controls, t: &FlightTuning, dt: f32) -> bool {
         if input.climb < FULL_PULL {
             self.pull = 0.0;
@@ -317,6 +317,7 @@ impl FlightState {
         self.pull >= PULL_TIME
             && self.stunt.is_none()
             && self.speed >= t.loop_speed
+            && t.handling.thrust > 0.0
             && self.climb > 0.9 * steepest.min(angle)
     }
 

@@ -360,7 +360,7 @@
             height_high: 90.0,      // added at the ceiling
         ),
     ),
-    graphics: (                     // read at start-up only
+    graphics: (                     // read at start-up only, except for `damage_effects`
         antialiasing: 2,            // MSAA samples: 1 (off), 2 or 4
         shadows: true,              // turning this off also removes the mountain shadows
         shadow_map_size: 2048,

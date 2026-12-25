@@ -415,7 +415,32 @@ mod tests {
             jet.fly(stick(0.0, 1.0, 1.0, true), 60.0);
             let gained = jet.state.position.y - 1000.0;
             assert!((100.0..400.0).contains(&gained), "{gained} m in a minute");
-            assert!(!jet.state.looping());
+        }
+    }
+
+    #[test]
+    fn without_an_engine_no_loop_begins_however_fast_it_still_is() {
+        for aircraft in Aircraft::ALL {
+            for (failed, looped) in [(false, true), (true, false)] {
+                let mut fight = Fight::new();
+                fight.game.app.insert_resource(aircraft);
+                *fight.tuning() = Tuning::built_in(aircraft);
+                fight.game.tap(KeyR);
+                fight.game.release(&[KeyR]);
+                fight.game.place(PLACE, PI, 380.0);
+                for engine in 0..fight.damage(fight.player).engines() {
+                    let lost = if failed { 100.0 } else { 0.0 };
+                    fight.strike(fight.player, Engine(engine), lost);
+                }
+                fight.tick();
+                fight.game.hold(&[KeyS]);
+                let mut looping = false;
+                for _ in 0..180 {
+                    fight.game.frames(1);
+                    looping |= fight.game.flight().looping();
+                }
+                assert_eq!(looping, looped, "{aircraft:?}, failed: {failed}");
+            }
         }
     }
 
@@ -756,7 +781,18 @@ mod tests {
         for (time, expected) in times.iter().zip([0.6, 0.75, 1.2]) {
             assert!((time - expected).abs() < 0.04, "{times:?}");
         }
-        // Without any it loses the lock it has, and does not get another one.
+        // Without any the lock is gone at once, so nothing leaves while the instruments say why not.
+        let mut fight = range();
+        fight.game.tap(KeyK);
+        fight.game.fly(1.0);
+        assert!(fight.targeting().locked().is_some());
+        fight.strike(fight.player, Avionics, 100.0);
+        fight.tick();
+        assert_eq!(fight.targeting().locked(), None);
+        fight.game.tap(KeyL);
+        fight.game.frames(1);
+        assert_eq!((fight.carried().left(), fight.missiles_flying()), (7, 0));
+        // It does not get another one either.
         let mut fight = range();
         fight.game.tap(KeyK);
         fight.game.fly(1.0);
