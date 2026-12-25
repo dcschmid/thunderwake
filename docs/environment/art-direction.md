@@ -154,10 +154,11 @@ The horizon is always a clear line or a clear ridge. Haze separates the layers a
 | Trees | one kind, cones with five sides | 05.3 |
 | Houses, barracks, tower, hangars | plain boxes with roofs | 05.3 |
 | Aircraft parked on carrier and airfield | an older F-14 with another paint than ours | 05.3 |
-| Carrier | a model of somebody else (CC BY 4.0, listed in `assets/CREDITS.md`) that circles slowly. The plan of the sprint asks for an own one that does not move | 05.3 |
 | End of the wake of the carrier | a dark rectangle in some views | 05.3 |
 | Sky, haze, the bright water in the south-west | a first setting | 05.4 |
 | Clouds | one simple kind | 05.5 |
+
+The carrier is not one of them. It is a model of somebody else (CC BY 4.0, listed in `assets/CREDITS.md`) and circles slowly. The plan of the sprint asked for an own one that does not move, but Daniel decided on 2026-12-25 that it stays as it is.
 
 Replaced in 05.2: the coarse land right behind the edge of the map, where beach, surf, trees and rock stopped at a straight line, and the pavement of huge stones on the walls.
 

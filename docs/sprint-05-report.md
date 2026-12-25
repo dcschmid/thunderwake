@@ -2,7 +2,7 @@
 
 The packages of this sprint are 05.1 to 05.9. It ends with the internal mini-release `v0.0.5`, which is a package of its own (05.9).
 
-Status: **05.1 and 05.2 built, checked and committed at Daniel's request on 2026-12-25.** Nobody has flown either by hand yet.
+Status: **05.1 and 05.2 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew the F-14 of 05.2 in free flight on the same day and approved it. The F-16 and a fight over the new land have not been flown by a person.
 
 ## 05.1 Environment art direction and level blockout
 
@@ -114,7 +114,7 @@ Each cell: average FPS / time of the 95 % frame in ms / share of frames over 16.
 | Point | For |
 |---|---|
 | Everything under "Only there for now" in the [art direction](environment/art-direction.md#only-there-for-now) | 05.2 to 05.5 |
-| The carrier circles slowly and is a model of somebody else (CC BY 4.0). The plan asks for an own one that stands still. To be decided by Daniel: keep it, or build an own one | 05.3 |
+| The carrier circles slowly and is a model of somebody else (CC BY 4.0). The plan asks for an own one that stands still. **Decided by Daniel on 2026-12-25: it stays as it is** | done |
 | 60 FPS on the Radeon 780M is not confirmed. The faster 890M does not hold it over the pass with default settings | 05.7 |
 | Whether the warning at the edge is early enough in the mountains, felt by a person | 05.6 |
 
@@ -213,9 +213,9 @@ old, old, new, new, old, for 25 seconds each, with hardly any other program runn
 | Restart: whole test flight, crashes, encounters | PASS, the same number of entities after each |
 | Fight: encounter A with the F-14, encounter B with the F-16, each won, lost, paused and restarted | PASS |
 | Frame times on 890M and RTX 5070 | PASS as a comparison: not slower than before. **60 FPS on the 890M: not stable at the pass** |
-| Shimmering in motion, seen by a person | **NOT RUN**, single pictures cannot show it |
+| Mountains, edge of the map and shimmering in motion, seen by a person | PASS. Daniel, short free flight with the F-14 on the RTX 5070, 2026-12-25, asked about these three: it fits |
 | Radeon 780M, Windows, physical gamepad | **NOT RUN**, not available |
-| Flight by a person | **NOT RUN**, up to Daniel |
+| F-16 and a fight over the new land, flown by a person | **NOT RUN**, up to Daniel |
 
 **FAIL:** none open.
 
@@ -223,7 +223,6 @@ old, old, new, new, old, for 25 seconds each, with hardly any other program runn
 
 | Point | For |
 |---|---|
-| Whether the lower mountains in the west, north-east and east please. One line in `terrain::shape` (`group`) decides it | Daniel |
 | The start takes about 1.5 s longer, behind the title | 05.7, if it disturbs |
 | 150 MB more graphics memory | 05.7 |
 | Very close to a wall the photo of the rock looks stretched, and edges show where it changes from one side to the other | seen only in the last second before a crash, left as it is |
