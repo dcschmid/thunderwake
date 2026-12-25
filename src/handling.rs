@@ -159,7 +159,7 @@ mod tests {
         damage::Spot,
         enemy::{Attack, Weapon, tests::scramble_armed},
         flight::FlightState,
-        hud::Readout,
+        hud::{Line, Readout},
         input::Controls,
         target::{Lock, tests::range},
     };
@@ -270,17 +270,11 @@ mod tests {
             rack.unwrap().clone()
         }
 
-        /// The warning blinks, so this looks for a second.
-        fn warnings(&mut self) -> Vec<String> {
-            let mut all = Vec::new();
-            for _ in 0..60 {
-                self.game.frames(1);
-                let line = self.game.text(Readout::Warning);
-                if !line.is_empty() && !all.contains(&line) {
-                    all.push(line);
-                }
-            }
-            all
+        /// The most urgent warning after this frame.
+        fn first_warning(&mut self) -> String {
+            self.game.frames(1);
+            let first = self.game.lines(|line| *line == Line::Alert(0));
+            first.concat()
         }
     }
 
@@ -659,21 +653,22 @@ mod tests {
         let player = fight.player;
         fight.tuning().combat.leak_time = 5.0;
         fight.strike(player, FuelSystem, 50.0);
-        assert!(fight.warnings().is_empty(), "only damaged");
+        assert_eq!(fight.first_warning(), "", "only damaged");
         assert_eq!(fight.news(), []);
         fight.strike(player, FuelSystem, 20.0);
-        assert_eq!(fight.warnings()[0], "FUEL LEAK  5 S");
+        assert_eq!(fight.first_warning(), "FUEL LEAK  5 S");
         // A pause holds it.
         fight.game.tap(Escape);
         fight.game.fly(20.0);
         fight.game.tap(Escape);
-        fight.game.fly(2.0);
+        fight.game.fly(3.0);
+        assert_eq!(fight.first_warning(), "FUEL LEAK  2 S");
         assert_eq!(fight.news(), [(player, Status::Normal, Status::Severe)]);
         assert_eq!(fight.game.text(Readout::Engine), "THR 47 %");
         fight.game.fly(2.5);
         assert_eq!(fight.news(), [(player, Status::Severe, Status::Emergency)]);
         assert_eq!(fight.game.text(Readout::Engine), "NO FUEL");
-        assert!(fight.warnings().is_empty(), "it does not leak any more");
+        assert_eq!(fight.first_warning(), "EMERGENCY  NO FUEL");
         // It never ends the flight by itself.
         fight.game.fly(60.0);
         assert_eq!(fight.game.state(), GameState::Flying);
@@ -686,7 +681,7 @@ mod tests {
         // Switched off.
         fight.tuning().combat.leak_time = 0.0;
         fight.strike(player, FuelSystem, 100.0);
-        assert!(fight.warnings().is_empty());
+        assert_eq!(fight.first_warning(), "");
         fight.game.fly(30.0);
         assert_eq!(fight.game.text(Readout::Engine), "THR 47 %");
     }

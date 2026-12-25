@@ -3,8 +3,9 @@
 Inserted between Sprint 04 (`v0.0.4`) and Sprint 05 at Daniel's request. Not to be confused with package 04.5 of Sprint 04, the enemies that fly. The packages of
 this sprint are 04.5.1 to 04.5.9, their versions 0.0.5-dev.45.1 to 0.0.5-dev.45.9. Sprint 05 stays `v0.0.5`.
 
-Status: **04.5.1 to 04.5.5 done** (aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged, what damage does to flight, weapons and
-lock), **04.5.6 built and checked** (what damage looks like), committed at Daniel's request, to be tried by Daniel. Daniel approved 04.5.2, 04.5.3 and 04.5.4 on 2026-12-25; no playtest by a person is on record for any of the six.
+Status: **04.5.1 to 04.5.6 done** (aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged, what damage does to flight, weapons and
+lock, what damage looks like), **04.5.7 built and checked** (warnings, list of the systems, radio cues), to be tried by Daniel. Daniel approved 04.5.2, 04.5.3 and 04.5.4 on 2026-12-25; no playtest by a person is on record for any
+of the seven.
 
 ## Kickoff: what is there
 
@@ -760,3 +761,106 @@ saved pictures no frame after the start took longer than 20 ms, also not when th
 | `ConditionChanged` | the same message that makes the pieces fly can start a sound or a warning |
 
 **Next:** 04.5.7, when Daniel hands it over.
+
+## 04.5.7 Warnings, damage telemetry and radio cues
+
+The instruments now say what works, what has failed and why nothing leaves when a button is pressed. Everything comes from the `DamageState`, the `Status` and the flight, and changes nothing in the fight.
+
+### What was there
+
+| Subject | Before | Now |
+|---|---|---|
+| Missile, lock, flares, target | real values, two lines at the bottom | the same, only easier to read when something is wrong |
+| Engines | one word below the throttle, `NO THRUST` or `NO FUEL` | also one line for each engine: two in the F-14, one without a number in the F-16 |
+| Other parts | only what the missile line said | one line each, as long as it is not healthy |
+| Warnings | one line: `PULL UP`, `LEAVING AREA`, `FUEL LEAK` | two lines at most, sorted by urgency |
+| Radio | nothing | eight cues with a fixed ID, as text only |
+
+### Warnings, the most urgent first
+
+| Warning | Stays |
+|---|---|
+| `PULL UP` | as long as it is true, blinks |
+| `EMERGENCY  NO THRUST`, `EMERGENCY  NO FUEL` | as long as it is true |
+| `HEALTH LOW` | 4 s, then `LOW` beside the health |
+| `FUEL LEAK  n S` | until the tank is empty, blinks. Not shown in an emergency |
+| `ENGINE 1 FAILED`, `LEFT WING FAILED`, `CONTROL DEGRADED`, `AVIONICS OFFLINE`, `WEAPON UNAVAILABLE` | 4 s, then the list keeps it |
+| `ENGINE 1 CRITICAL` and so on | 4 s, then the list keeps it |
+| `LEAVING AREA - TURNING BACK` | as long as it is true, blinks |
+
+- **Attacks** keep their own line above these. A crash clears everything, its screen says it all. A pause shows only the list.
+- **Why nothing leaves:** launching or holding the cannon with failed weapons, or launching with failed avionics, brings the reason back for as long as the trigger is held and 4 s more.
+- **No spam:** a warning begins with a `ConditionChanged`, which comes once. A part that is only damaged is in the list and has no warning.
+
+### Radio cues
+
+| ID | Text | When |
+|---|---|---|
+| `emergency` | Emergency. No thrust. | no engine works any more |
+| `heavy_damage` | Heavy damage. | hull critical |
+| `engine_out` | Engine out. | an engine has failed and another one still works |
+| `losing_fuel` | Losing fuel. | fuel system critical |
+| `control_degraded` | Controls are sluggish. | a wing or the controls have failed |
+| `avionics_offline` | Avionics offline. | the avionics have failed |
+| `weapons_offline` | Weapons offline. | the weapon system has failed |
+| `systems_damaged` | Systems damaged. | anything else that gets worse |
+
+Several at once are one, the most urgent. A cue is shown for 3 s, and only an emergency interrupts it. For 8 s only something more urgent follows. There is no voice and no sound: each cue is one `RadioCue` message, and the
+voices of Sprint 09/10 can answer to it.
+
+### Found on the way
+
+- Red letters could hardly be read in front of the sky, also those of `MISSILE` and `UNDER FIRE` since Sprint 04: by calculation the contrast was about 1. Now every warning is light on red and every caution orange on black. Measured in pictures
+  above sky, snow and mountains it is at least 5.0, in the list 10.
+- `LOW` beside the health came at 30 %, but the hull is critical at 35 % (`critical_at`). Both use 35 % now, so that the line and the warning agree.
+- With the first attack of a flight the warnings below moved down by one line. The line of the attack now always keeps its place.
+
+### Left out on purpose
+
+- **Sounds and voices:** Sprint 09/10. The documents of 04.5.6 had announced sounds of fire and smoke for this package, but its text leaves all production of sound to later.
+- **Damaged parts of the target:** not part of this package. They can only be seen on the aircraft itself.
+- **A new layout of the instruments, a menu, icons:** the words already say it without the colour.
+
+### QA report of 04.5.7
+
+| | |
+|---|---|
+| Version | 0.0.5-dev.45.7, tag `v0.0.5-dev.45.7`; object IDs of the source in the [release record](release/0.0.5-dev.45.7.md) |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop; program of the archive (release build) |
+| Baseline | `v0.0.5-dev.45.6`, `2ae2ef2` |
+
+| ID | Expected | Evidence | Result |
+|---|---|---|---|
+| H01 | The instruments show the real missiles, lock, flares, systems, engines, fuel and warnings | tests `every_aircraft_shows_the_engines_it_has`, `the_list_says_what_the_damage_state_says`, `whoever_tries_a_weapon_that_has_failed_is_told_why`, `damage_of_others_is_not_our_problem`; real game with both jets: two lines of engines in the F-14, one in the F-16, where `engine2` does not exist | PASS |
+| H02 | Readable without colour, English, by urgency, no spam, cleared by a restart | tests `the_most_urgent_warning_comes_first`, `a_warning_is_news_for_a_moment_and_the_list_keeps_it`, `an_emergency_stays_until_the_restart_and_nothing_after_it`, `the_radio_says_each_thing_once_and_the_most_urgent_first`, `radio_cues_have_their_own_name_and_are_short`, `whatever_happens_the_warnings_are_true_and_do_not_flicker`; pictures of both views, contrast measured | PASS |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings` | PASS |
+| `cargo test`: 318 tests, run in five parts at the same time | PASS, 311 passed, 7 ignored (five print measurements, two are long searches) |
+| The fight against 04.5.6: flight, attacks, missiles of enemies, flight values and 72 whole encounters | PASS, all lines identical |
+| Real game from the archive, 10 scripted flights: warnings (both jets), everything broken at 1280x720, damage to the flight, encounter A (F-16), one attacking enemy, 24 restarts, encounter B, flares, visible damage (F-14) | PASS by the logs, no error in them |
+| Entities after each of 24 restarts, F-14 | PASS, always 1702 |
+| Pause, crash and restart | PASS: a pause keeps the list, a crash and a restart leave no warning and no radio |
+| Pictures looked at | 12 of the final program at 1920x1080 with both jets and both views, and more of the builds before it, also at 1280x720 with the help panel |
+| Playtest by a person: is it clear at a glance, is it too much | **NOT RUN**, up to Daniel |
+| Keyboard and physical gamepad in the hands of a person | **NOT RUN**; controls were not changed |
+| Frame times, 60 FPS at 1920x1080 on a Radeon 780M | **NOT RUN** |
+| Windows | **NOT RUN**, not available |
+
+### Open points
+
+- **To be tried by Daniel:** whether four seconds are long enough for a warning, whether the list is too long when much is broken (eight lines at most in the F-14), and whether the radio line helps as mere text.
+- Without thrust the radio can still say `Losing fuel.`, although it does not matter any more. The warning at the top is left out then.
+- The open points of 04.5.6 and the levels of difficulty remain.
+
+### For 04.5.8
+
+| Name | Use |
+|---|---|
+| `Alert`, in the order of urgency | a place for the warning to leave the aircraft |
+| `RadioCue::Emergency` | the message that comes once when no engine works any more |
+| `Status::Emergency` | the state behind both, until the restart |
+
+**Next:** 04.5.8, when Daniel hands it over.

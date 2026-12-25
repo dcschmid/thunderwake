@@ -15,6 +15,7 @@ use bevy::prelude::*;
 use crate::{
     GameState,
     aircraft::Aircraft,
+    alert::{Alerts, RadioCue},
     cannon::{self, Cannon, Shot},
     config::{CombatTuning, Tuning},
     damage::{Condition, DamageState, Part, Spot},
@@ -131,6 +132,8 @@ pub fn plugin(app: &mut App) {
         .add_message::<ConditionChanged>()
         .add_message::<StatusChanged>()
         .add_message::<Impact>()
+        .add_message::<RadioCue>()
+        .init_resource::<Alerts>()
         .init_resource::<TestTargets>()
         .init_resource::<Targeting>()
         .init_resource::<Squadron>()
@@ -294,12 +297,12 @@ pub fn reset(
     encounter: Option<ResMut<Encounter>>,
     // Kept when all targets are gone, otherwise the next restart would load it from the disk again.
     mut model: Local<Handle<WorldAsset>>,
-    mut targeting: ResMut<Targeting>,
+    (mut targeting, mut alerts): (ResMut<Targeting>, ResMut<Alerts>),
     mut requests: ResMut<Messages<DamageRequest>>,
     mut hits: ResMut<Messages<Hit>>,
     mut changes: ResMut<Messages<ConditionChanged>>,
     mut news: ResMut<Messages<StatusChanged>>,
-    mut impacts: ResMut<Messages<Impact>>,
+    (mut impacts, mut cues): (ResMut<Messages<Impact>>, ResMut<Messages<RadioCue>>),
     player: Single<Entity, With<Player>>,
     others: Query<Entity, (With<Team>, Without<Player>)>,
 ) {
@@ -308,6 +311,8 @@ pub fn reset(
     changes.clear();
     news.clear();
     impacts.clear();
+    cues.clear();
+    *alerts = default();
     *targeting = default();
     if let Some(mut encounter) = encounter {
         encounter.restart(squadron.0.len());

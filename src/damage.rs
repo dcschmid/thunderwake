@@ -155,11 +155,16 @@ impl DamageState {
         self.output(Part::Engine(number), t)
     }
 
+    /// How many the aircraft has, whatever they still do.
+    pub fn engines(&self) -> u32 {
+        let engines = self.parts.iter().map(|(part, _)| *part);
+        let engines = engines.filter(|part| matches!(part, Part::Engine(_)));
+        engines.count() as u32
+    }
+
     /// The mean of all engines.
     pub fn power(&self, t: &CombatTuning) -> f32 {
-        let engines = self.parts.iter().map(|(part, _)| *part);
-        let count = engines.filter(|part| matches!(part, Part::Engine(_)));
-        let count = count.count() as u32;
+        let count = self.engines();
         let sum: f32 = (0..count).map(|number| self.engine(number, t)).sum();
         sum / count.max(1) as f32
     }

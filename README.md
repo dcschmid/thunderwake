@@ -6,7 +6,7 @@ islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
 [step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles, flares and chaff, enemies that attack and a [test encounter](#test-encounters) with victory and defeat work. A normal flight has neither enemies nor missions
 yet. To shoot at something without a fight, see [target practice](#target-practice). The last accepted version is 0.0.4, an internal pre-alpha. Its [release record](docs/release/0.0.4.md)
-lists the build, the tests and what is still open. This is 0.0.5-dev.45.6, a development build of [Sprint 04.5](docs/sprint-04.5-report.md).
+lists the build, the tests and what is still open. This is 0.0.5-dev.45.7, a development build of [Sprint 04.5](docs/sprint-04.5-report.md).
 
 ![The F-14 flying into the fjord, and the F-16 turning over the islands](docs/screenshot.jpg)
 
@@ -47,7 +47,7 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 | `--no-vsync` | uncapped frame rate |
 | `--aircraft f16` | fly the F-16 instead of the F-14 |
 | `--encounter a`, `--encounter b` | fight against one enemy or three, see [test encounters](#test-encounters) |
-| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/component_damage.txt` the parts of an aircraft, `tools/flight_damage.txt` what follows from their damage, `tools/visible_damage.txt` what it looks like, `tools/damage_stress.txt` the limits of smoke and fire, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/weapon_roles.txt` how they differ, `tools/loadout.txt` what hangs on the aircraft, `tools/countermeasures.txt` flares and chaff, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight, `tools/encounter.txt` the test encounters |
+| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/component_damage.txt` the parts of an aircraft, `tools/flight_damage.txt` what follows from their damage, `tools/visible_damage.txt` what it looks like, `tools/damage_stress.txt` the limits of smoke and fire, `tools/warnings.txt` what the instruments say about it, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/weapon_roles.txt` how they differ, `tools/loadout.txt` what hangs on the aircraft, `tools/countermeasures.txt` flares and chaff, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight, `tools/encounter.txt` the test encounters |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one. Under X11 this only works with the GPU that
 draws the desktop; with the other one the game stops at the start. Wayland has no such limit.
@@ -157,7 +157,7 @@ from side to side in front of you for a few seconds and comes back. It stays abo
 Enemies attack with the cannon and with missiles, but always with a warning. Their cannon is the same as yours. `ENEMY AIMING` at the top says from where, and a light grows at the
 nose of the enemy. About a second later it says `UNDER FIRE`, and pink shots come for less than a second. Turn hard as soon as you see the warning, and
 nearly all of them miss. Only one enemy attacks at a time, there is a pause after every attack, and none in the first six seconds. Each hit takes 8 of
-your 100 health, so the thirteenth ends the flight. `HEALTH` above the speed shows what is left and turns red at 30 % or less. After a hit the edge of the
+your 100 health, so the thirteenth ends the flight. `HEALTH` above the speed shows what is left and turns red at 35 % or less. After a hit the edge of the
 picture is red for half a second. The warning, the shots and every hit can also be heard.
 
 Every hit also damages the part of the aircraft on the side it comes from, yours as well as that of an enemy, and a damaged part does its work less well. Nothing breaks
@@ -173,7 +173,14 @@ the controls completely, and R (X) repairs everything.
 You can see it on every aircraft: a damaged part has holes and soot, a badly damaged one smokes, and a failed one burns or sparks. Leaking fuel is a pale trail. The nozzle of a failed engine is
 dark, a failed wing loses its flap, and pieces fly off when something breaks. A smoking enemy is therefore slower or fights less well.
 
-More warnings on the screen are not there yet. All of this is a rule of the game with made-up values, in the section `combat` of `assets/config/tuning.ron`.
+The instruments say it as well:
+
+- **The list below `HEALTH`** has a line for each engine, two in the F-14 and one in the F-16, and one more for every other part that is `DAMAGED`, `CRITICAL` or `FAILED`.
+- **Warnings at the top** name what has just become worse, such as `ENGINE 1 FAILED`, `CONTROL DEGRADED`, `AVIONICS OFFLINE` or `WEAPON UNAVAILABLE`, the most urgent one first. After four seconds only
+  the list keeps it. `PULL UP`, `FUEL LEAK` and `EMERGENCY` (no thrust any more) stay as long as they are true. Firing with weapons that have failed shows the reason again.
+- **`RADIO`** above the line of the target says the most important thing in a few words. It can only be read so far, there are no voices.
+
+White letters on red are a warning, orange ones on black a caution. All of this is a rule of the game with made-up values, in the section `combat` of `assets/config/tuning.ron`.
 
 `MISSILE LOCK` means that an enemy aims a missile at you. A second and a half later it launches, the line turns into a red `MISSILE`, and a beep goes on
 until the missile is gone. Press M or B (D-pad left) then: one press releases flares and chaff, and the missile flies to them instead of you. The line `FLARES` at the bottom

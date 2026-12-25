@@ -58,6 +58,7 @@ is not part of the repository.
 | `src/stores.rs` | missiles and pylons that are seen on an aircraft, and the shape of each kind |
 | `src/wear.rs` | what damage looks like: soot, smoke, fire, sparks, pieces, and the limits for all of them |
 | `src/decoy.rs` | flares and chaff left on an aircraft (`Dispenser`), a burst in the air (`Decoy`), for both sides |
+| `src/alert.rs` | what the aircraft tells its pilot about damage: the list of its systems, the warnings by urgency (`Alert`), radio cues (`RadioCue`) |
 | `src/camera.rs`, `src/hud.rs`, `src/effects.rs` | what is seen; they only read the simulation |
 | `src/sound.rs`, `tools/build_sounds.py` | what is heard: outcomes become a `Cue`, a cue becomes a `Voice`; and where the files come from |
 | `src/aircraft.rs` | the F-14 and F-16 models and their moving parts |
@@ -104,6 +105,10 @@ is not part of the repository.
 - **What damage looks like only follows from the `DamageState`.** `wear::show` and `wear::smoke` compare in every frame, only pieces answer to a `ConditionChanged`. Soot belongs to the model from the
   beginning and is only shown or hidden. `wear::Budget` limits plumes, puffs and pieces for each aircraft and for all, also in the worst case, and `COVER` how much one plume may hide. All aircraft share
   the materials, so never change one for a single aircraft. `damage_effects` changes the picture and never the fight.
+- **Warnings only say what is true.** `alert::update` works them out in every frame from the `DamageState`, the `Status` and the flight, `hud::show_lines` draws them. A new one is an `Alert` in the order of urgency, never a text
+  written anywhere else. What stays is in the list, what is new is a warning for a moment, and at most two are shown at once. Names of parts come from `alert::name`, so an only engine has no number. Words must say it without the
+  colour, and red letters are not readable in front of the sky: use `look`.
+- **Radio cues have no voice yet.** Each is one `RadioCue` message with a fixed `id`. Voices of a later sprint answer to it; until then it can only be read.
 - **New tuning values** need a field in `config.rs` (of weapons in `profile.rs`), a limit, a commented line in `tuning.ron` and a case in the test for refused values. Both
   aircraft share the values in the section `combat`; flight values and profiles exist once per aircraft.
 - **New controls** use only free inputs, for keyboard and gamepad. Add them to the help panel, the README and the tests. Y and C always

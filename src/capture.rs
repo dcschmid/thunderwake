@@ -13,6 +13,7 @@ use bevy::{
 use crate::{
     GameState,
     aircraft::Aircraft,
+    alert::{Alert, Alerts, RadioCue},
     camera,
     cannon::Shot,
     combat::{self, ConditionChanged, DamageRequest, Hit, HitRadius, Source, Team, TestTargets},
@@ -158,6 +159,7 @@ pub fn plugin(app: &mut App, options: Options) {
         Update,
         (
             (print_hits, print_changes, print_status).chain(),
+            print_alerts,
             print_lock.after(target::switch),
             print_missiles,
             print_enemies,
@@ -313,6 +315,21 @@ fn print_changes(mut changes: MessageReader<ConditionChanged>) {
 fn print_status(mut news: MessageReader<StatusChanged>) {
     for news in news.read() {
         println!("         {:?} is {:?} now", news.team, news.to);
+    }
+}
+
+/// One line whenever other warnings are in the middle of the picture, and one for each radio cue.
+fn print_alerts(
+    alerts: Res<Alerts>,
+    mut radio: MessageReader<RadioCue>,
+    mut last: Local<Vec<Alert>>,
+) {
+    if *last != alerts.now() {
+        *last = alerts.now().to_vec();
+        println!("         warnings {:?}", alerts.now());
+    }
+    for cue in radio.read() {
+        println!("         radio {}: {}", cue.id(), cue.text());
     }
 }
 

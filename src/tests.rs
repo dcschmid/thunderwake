@@ -91,7 +91,7 @@ impl Session {
                     effects::update_trails,
                     effects::flash,
                     effects::update_explosions,
-                    hud::update,
+                    (alert::update, hud::update, hud::show_lines).chain(),
                     hud::mark_target,
                     hud::count_missiles,
                     hud::count_flares,
@@ -240,6 +240,24 @@ impl Session {
         *self.app.world().resource::<CameraMode>()
     }
 
+    /// What these lines of the instruments say now, without the empty ones.
+    pub fn lines(&mut self, wanted: impl Fn(&hud::Line) -> bool) -> Vec<String> {
+        let world = self.app.world_mut();
+        let mut lines = world.query::<(&hud::Line, &Text, &Node)>();
+        let shown = lines.iter(world).filter(|(line, _, node)| {
+            let there = node.display != Display::None;
+            there && wanted(line)
+        });
+        let mut shown: Vec<_> = shown.map(|(line, text, _)| (*line, &text.0)).collect();
+        shown.sort_by_key(|(line, _)| *line);
+        shown.into_iter().map(|(_, text)| text.clone()).collect()
+    }
+
+    /// The warnings in the middle of the picture, the most urgent first.
+    pub fn warnings(&mut self) -> Vec<String> {
+        self.lines(|line| matches!(line, hud::Line::Alert(_)))
+    }
+
     pub fn text(&mut self, wanted: Readout) -> String {
         let world = self.app.world_mut();
         let mut texts = world.query::<(&Readout, &Text)>();
@@ -279,7 +297,8 @@ impl Session {
             .iter(world)
             .filter(|(kind, _)| **kind != Readout::Fps)
             .map(|(_, text)| text.0.clone())
-            .collect();
+            .collect::<Vec<_>>();
+        let texts = [texts, self.lines(|_| true)].concat();
         Picture {
             aircraft,
             camera,
@@ -366,7 +385,7 @@ fn a_restart_is_complete_from_every_situation() {
             s.place(Vec3::new(0.0, 600.0, 11_400.0), std::f32::consts::PI, 285.0);
             s.fly(1.0);
             assert!(s.flight().leaving_area);
-            assert!(s.text(Readout::Warning).starts_with("LEAVING AREA"));
+            assert_eq!(s.warnings(), ["LEAVING AREA - TURNING BACK"]);
         }),
         ("paused at the edge of the map", |s| {
             s.place(Vec3::new(0.0, 600.0, 11_400.0), std::f32::consts::PI, 285.0);
@@ -727,7 +746,10 @@ fn instruments_show_the_flight_in_every_state() {
         assert_eq!(s.text(Readout::Speed), "0");
         assert_eq!(s.text(Readout::Engine), "THR 0 %");
         assert!(s.text(Readout::Ground).starts_with("LVL"));
-        assert_eq!(s.text(Readout::Warning), "");
+        assert!(
+            s.lines(|_| true).is_empty(),
+            "nothing of the systems either"
+        );
         s.fly(0.5);
     }
 }

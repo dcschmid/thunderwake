@@ -1,4 +1,4 @@
-# THUNDERWAKE 0.0.5-dev.45.6
+# THUNDERWAKE 0.0.5-dev.45.7
 
 Internal development build, not a public release. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast, alone or against
 enemies that shoot back. There are no missions, no menu and no music yet.
@@ -90,6 +90,10 @@ Each hit also damages what is on its side, on your aircraft and on that of an en
 | Avionics | locks take longer, at last none (`AVIONICS OFFLINE`); the cannon still works |
 | Weapons | the cannon fires more slowly, at last nothing leaves (`UNAVAILABLE`); flares always work |
 
+The list below `HEALTH` has a line for each engine and for every damaged part. At the top the game warns of what has just become worse, the most urgent first: `PULL UP`, then
+`EMERGENCY` (no thrust any more), then what has failed. `WEAPON UNAVAILABLE` or `AVIONICS OFFLINE` after pressing a button is the reason why nothing leaves. `RADIO` says the
+most important thing in a few words, so far only in writing.
+
 You can see it from outside: soot on what is damaged, smoke from what is badly damaged, fire or sparks where something has failed, and a pale trail of leaking fuel.
 
 R repairs everything.
@@ -111,7 +115,7 @@ the loudness, 0.0 is silent.
 - If the frame rate is too low, set `antialiasing: 1` and then `damage_effects: 1` in `assets/config/tuning.ron` and start again.
 - The game ends when the graphics memory is full. It needs about 1.1 GB at 1920x1080.
 - The aircraft and the encounter are chosen with an option only. There is no menu yet.
-- Only the fight can be heard: no engine, no wind, no music.
+- Only the fight can be heard: no engine, no wind, no music, no voices. Warnings about damage are silent.
 - Enemies are hard to see from more than about 600 m. The bracket of the target shows where they are.
 - The parked F-14s on the airfield and the carrier are still an older model with other colours.
 - Trees and town houses have no collision. You cannot land.

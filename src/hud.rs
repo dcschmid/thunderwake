@@ -9,14 +9,15 @@ use bevy::{
 use crate::{
     GameState,
     aircraft::ModelProblem,
+    alert::{self, Alerts, Level},
     camera::{CameraMode, Rig},
     config::Tuning,
-    damage::{DamageState, Part},
+    damage::{Condition, DamageState, Part},
     decoy::Dispenser,
     effects::EffectAssets,
     encounter::{Encounter, Stage},
     enemy::{Attack, Pilot, Weapon},
-    flight::{FEET, FlightState, KNOTS, Player, SPEED_OF_SOUND, Shown, wrap_angle},
+    flight::{FEET, KNOTS, Player, SPEED_OF_SOUND, Shown, wrap_angle},
     input::Actions,
     missile::{Missile, Rack, Readiness},
     target::{Aim, Lock, Targeting},
@@ -28,6 +29,9 @@ const FAINT: Color = Color::srgba(0.86, 0.96, 0.90, 0.62);
 const AMBER: Color = Color::srgb(1.0, 0.72, 0.25);
 const RED: Color = Color::srgb(1.0, 0.33, 0.24);
 const PLATE: Color = Color::srgba(0.015, 0.04, 0.05, 0.58);
+/// Behind warnings. Darker, because they have to be read above snow and sky as well. Red letters could not.
+const CAUTION_PLATE: Color = Color::srgba(0.015, 0.04, 0.05, 0.9);
+const WARNING_PLATE: Color = Color::srgba(0.45, 0.03, 0.02, 0.92);
 
 const TAPE_WIDTH: f32 = 460.0;
 const PIXELS_PER_DEGREE: f32 = 4.2;
@@ -37,8 +41,10 @@ const BRACKET: f32 = 52.0;
 /// Its size when the lock begins to build up. It closes in on the target from there.
 const BRACKET_OPEN: f32 = 2.0;
 const METRES_PER_MILE: f32 = 1852.0;
-/// With so much health or less, in percent, the instruments call it low.
-const LOW_HEALTH: f32 = 30.0;
+/// Lines for the systems of the aircraft: two engines and six other parts at most.
+const SYSTEMS: usize = 8;
+/// Warnings at the same time.
+const ALERTS: usize = 2;
 /// How to begin anew, on the screen after a crash and after a victory.
 const AGAIN: &str = "R / X / ENTER / A   fly again";
 /// How to find the enemies at the start of an encounter.
@@ -55,9 +61,18 @@ pub enum Readout {
     Heading,
     Engine,
     Camera,
-    Warning,
     Notice,
     Fps,
+}
+
+/// A line that is only there while it has something to say, see `show_lines`.
+#[derive(Component, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Line {
+    /// An engine or a damaged part of the aircraft.
+    System(usize),
+    /// Warnings in the middle, the most urgent one first.
+    Alert(usize),
+    Radio,
 }
 
 /// Compass mark at this many degrees.
@@ -137,6 +152,27 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     let corner = |node: Node| Node {
         position_type: PositionType::Absolute,
         ..node
+    };
+    // A line that can turn red: the plate is a little wider than the letters, and those stay where they were.
+    let flush = || Node {
+        align_self: AlignSelf::FlexStart,
+        margin: UiRect::horizontal(px(-5)),
+        padding: UiRect::horizontal(px(5)),
+        border_radius: BorderRadius::all(px(3)),
+        ..default()
+    };
+    let line = |line: Line, size: f32, sides: f32| {
+        (
+            line,
+            Node {
+                display: Display::None,
+                padding: UiRect::axes(px(sides), px(1)),
+                border_radius: BorderRadius::all(px(3)),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            text("", size, true, INK),
+        )
     };
 
     // Under everything else, and clear in the middle.
@@ -231,17 +267,13 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                     ..default()
                 },
                 BackgroundColor(PLATE),
-                text("", 22.0, true, AMBER),
+                // Not empty: it keeps its place, and the warnings below never move.
+                text(" ", 22.0, true, AMBER),
                 Visibility::Hidden,
             ));
-            top.spawn((
-                Node {
-                    margin: UiRect::top(px(6)),
-                    ..default()
-                },
-                Readout::Warning,
-                text("", 26.0, true, RED),
-            ));
+            for (index, size) in [22.0, 16.0].into_iter().enumerate().take(ALERTS) {
+                top.spawn(line(Line::Alert(index), size, 12.0));
+            }
         });
 
     // Speed and engine, bottom left
@@ -287,11 +319,11 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                     column.spawn(text("SPEED  KT", 12.0, false, FAINT));
                     column.spawn((Readout::Speed, text("0", 44.0, true, INK)));
                     column.spawn((Readout::Mach, text("", 15.0, false, FAINT)));
-                    column.spawn((Readout::Engine, text("", 15.0, true, INK)));
+                    column.spawn((Readout::Engine, flush(), text("", 15.0, true, INK)));
                 });
         });
 
-    // Health, above the speed
+    // Health and systems, above the speed. It grows upwards
     let groove = BackgroundColor(Color::srgba(0.86, 0.96, 0.90, 0.16));
     let bar = |kind: HealthBar| {
         (
@@ -317,7 +349,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
         }))
         .insert(BackgroundColor(PLATE))
         .with_children(|panel| {
-            panel.spawn((HealthStatus, text("", 15.0, true, INK)));
+            panel.spawn((HealthStatus, flush(), text("", 15.0, true, INK)));
             panel
                 .spawn((
                     Node {
@@ -328,6 +360,19 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                     groove,
                 ))
                 .with_child(bar(HealthBar::Player));
+            panel
+                .spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(2),
+                    // The letters begin below those of the health.
+                    margin: UiRect::horizontal(px(-5)),
+                    ..default()
+                })
+                .with_children(|rows| {
+                    for index in 0..SYSTEMS {
+                        rows.spawn(line(Line::System(index), 13.0, 5.0));
+                    }
+                });
         });
 
     // Altitude, bottom right
@@ -361,6 +406,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
             ..default()
         }))
         .with_children(|bottom| {
+            bottom.spawn(line(Line::Radio, 15.0, 12.0));
             bottom
                 .spawn((
                     Node {
@@ -387,7 +433,14 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                             groove,
                         ))
                         .with_child(bar(HealthBar::Target));
-                    plate.spawn((MissileStatus, text("", 15.0, true, FAINT)));
+                    plate.spawn((
+                        MissileStatus,
+                        Node {
+                            align_self: AlignSelf::Center,
+                            ..flush()
+                        },
+                        text("", 15.0, true, FAINT),
+                    ));
                     plate.spawn((FlareStatus, text("", 15.0, true, FAINT)));
                 });
             bottom.spawn((
@@ -593,7 +646,6 @@ fn ui_scale(width: f32, height: f32) -> f32 {
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update(
-    time: Res<Time>,
     actions: Res<Actions>,
     state: Res<State<GameState>>,
     mode: Res<CameraMode>,
@@ -603,9 +655,15 @@ pub fn update(
     diagnostics: Res<DiagnosticsStore>,
     encounter: Option<Res<Encounter>>,
     aircraft: Single<(&Shown, &DamageState), With<Player>>,
-    mut readouts: Query<(&Readout, &mut Text, &mut TextColor, &mut Visibility)>,
+    mut readouts: Query<(
+        &Readout,
+        &mut Text,
+        &mut TextColor,
+        &mut BackgroundColor,
+        &mut Visibility,
+    )>,
     mut marks: Query<(&CompassMark, &mut UiTransform)>,
-    mut lever: Single<(&mut Node, &mut BackgroundColor), With<ThrottleBar>>,
+    mut lever: Single<(&mut Node, &mut BackgroundColor), (With<ThrottleBar>, Without<Readout>)>,
     mut help: Single<&mut Visibility, (With<Help>, Without<Readout>)>,
     mut banner: Single<&mut Visibility, (With<Banner>, Without<Readout>, Without<Help>)>,
     mut banner_texts: Query<(&BannerText, &mut Text), Without<Readout>>,
@@ -622,11 +680,9 @@ pub fn update(
         .max(0.0);
     let clearance = aircraft.position.y - ground;
     let fuel = damage.fuel_time(&tuning.combat);
-    let warning = warning(aircraft, &terrain, clearance, fuel);
-    let blink = time.elapsed_secs().fract() < 0.6;
     let burner = aircraft.afterburner > 0.5;
 
-    for (kind, mut text, mut color, mut visibility) in &mut readouts {
+    for (kind, mut text, mut color, mut plate, mut visibility) in &mut readouts {
         let (value, tint) = match kind {
             Readout::Speed => (format!("{:.0}", aircraft.speed * KNOTS), INK),
             Readout::Mach => (
@@ -661,11 +717,6 @@ pub fn update(
                 CameraMode::Perspective => ("CAMERA: PERSPECTIVE".into(), FAINT),
                 CameraMode::Orthographic => ("CAMERA: ORTHOGRAPHIC".into(), FAINT),
             },
-            Readout::Warning => {
-                let flying = *state.get() == GameState::Flying;
-                let shown = flying && blink;
-                (if shown { warning.clone() } else { default() }, RED)
-            }
             Readout::Notice => {
                 let tuning = tuning.problem.as_ref();
                 let tuning = tuning.map(|p| format!("tuning.ron not applied: {p}"));
@@ -695,7 +746,9 @@ pub fn update(
         if text.0 != value {
             text.0 = value;
         }
-        color.set_if_neq(TextColor(tint));
+        let (ink, ground) = paint(tint);
+        color.set_if_neq(ink);
+        plate.set_if_neq(ground);
     }
 
     let (node, color) = &mut *lever;
@@ -753,6 +806,85 @@ pub fn update(
                 text.0 = value.into();
             }
         }
+    }
+}
+
+/// Letters and what is behind them. Light on red is a warning, orange on black a caution, and the words say the same.
+fn look(level: Level) -> (TextColor, BackgroundColor) {
+    let (ink, plate) = match level {
+        Level::Calm => (INK, Color::NONE),
+        Level::Caution => (AMBER, CAUTION_PLATE),
+        Level::Warning => (INK, WARNING_PLATE),
+    };
+    (TextColor(ink), BackgroundColor(plate))
+}
+
+/// The same for a line with colours of its own that is `RED` when something is wrong.
+fn paint(tint: Color) -> (TextColor, BackgroundColor) {
+    if tint == RED {
+        look(Level::Warning)
+    } else {
+        (TextColor(tint), BackgroundColor(Color::NONE))
+    }
+}
+
+/// Systems, warnings and the radio, as `alert` has worked them out.
+pub fn show_lines(
+    time: Res<Time>,
+    state: Res<State<GameState>>,
+    tuning: Res<Tuning>,
+    alerts: Res<Alerts>,
+    damage: Single<&DamageState, With<Player>>,
+    mut lines: Query<(
+        &Line,
+        &mut Text,
+        &mut TextColor,
+        &mut BackgroundColor,
+        &mut Node,
+        &mut Visibility,
+    )>,
+) {
+    let t = &tuning.combat;
+    let blink = time.elapsed_secs().fract() < 0.6;
+    let flying = *state.get() == GameState::Flying;
+    let systems = alert::systems(&damage, t);
+    for (line, mut text, mut color, mut plate, mut node, mut visibility) in &mut lines {
+        let mut lit = true;
+        let content = match *line {
+            Line::System(index) => systems.get(index).cloned(),
+            Line::Alert(index) => alerts.now().get(index).map(|alert| {
+                lit = blink || !alert.blinks();
+                (alert.text(&damage, t), alert.level())
+            }),
+            Line::Radio => {
+                let cue = alerts.radio().filter(|_| flying);
+                cue.map(|cue| (format!("RADIO  {}", cue.text()), Level::Calm))
+            }
+        };
+        let display = if content.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        // Without its place, or the next line would jump each time it blinks.
+        visibility.set_if_neq(if lit {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        let (content, level) = content.unwrap_or((String::new(), Level::Calm));
+        if text.0 != content {
+            text.0 = content;
+        }
+        let (ink, mut ground) = look(level);
+        if *line == Line::Radio {
+            ground = BackgroundColor(PLATE);
+        }
+        color.set_if_neq(ink);
+        plate.set_if_neq(ground);
     }
 }
 
@@ -836,9 +968,17 @@ pub fn warn_of_attack(
     aircraft: Single<(Entity, &Shown), With<Player>>,
     enemies: Query<(&Pilot, &Transform)>,
     missiles: Query<(&Missile, &Transform)>,
-    line: Single<(&mut Text, &mut TextColor, &mut Visibility), With<AttackWarning>>,
+    line: Single<
+        (
+            &mut Text,
+            &mut TextColor,
+            &mut BackgroundColor,
+            &mut Visibility,
+        ),
+        With<AttackWarning>,
+    >,
 ) {
-    let (mut text, mut color, mut visibility) = line.into_inner();
+    let (mut text, mut color, mut plate, mut visibility) = line.into_inner();
     let (player, aircraft) = *aircraft;
     let attacks = enemies.iter().filter_map(|(pilot, place)| {
         let rank = match (pilot.attack(), pilot.weapon()) {
@@ -859,17 +999,19 @@ pub fn warn_of_attack(
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    let (word, tint) = [
-        ("MISSILE", RED),
-        ("UNDER FIRE", RED),
-        ("MISSILE LOCK", AMBER),
-        ("ENEMY AIMING", AMBER),
+    let (word, level) = [
+        ("MISSILE", Level::Warning),
+        ("UNDER FIRE", Level::Warning),
+        ("MISSILE LOCK", Level::Caution),
+        ("ENEMY AIMING", Level::Caution),
     ][rank];
     let line = format!("{word}  {}", side(way, aircraft.heading));
     if text.0 != line {
         text.0 = line;
     }
-    color.set_if_neq(TextColor(tint));
+    let (ink, ground) = look(level);
+    color.set_if_neq(ink);
+    plate.set_if_neq(ground);
     visibility.set_if_neq(Visibility::Inherited);
 }
 
@@ -882,7 +1024,10 @@ pub fn show_health(
     effects: Res<EffectAssets>,
     player: Single<&DamageState, With<Player>>,
     others: Query<&DamageState, Without<Player>>,
-    status: Single<(&mut Text, &mut TextColor), With<HealthStatus>>,
+    status: Single<
+        (&mut Text, &mut TextColor, &mut BackgroundColor),
+        (With<HealthStatus>, Without<HealthBar>),
+    >,
     mut groove: Single<&mut Node, (With<TargetHealth>, Without<HealthBar>)>,
     mut bars: Query<(&HealthBar, &mut Node, &mut BackgroundColor)>,
     edge: Single<(&mut BackgroundGradient, &mut Visibility), With<HurtEdge>>,
@@ -894,16 +1039,20 @@ pub fn show_health(
         .and_then(|(target, _)| others.get(target).ok())
         .map(|state| state.health() * 100.0 / tuning.combat.enemy_health);
 
-    let (mut text, mut color) = status.into_inner();
+    let (mut text, mut color, mut plate) = status.into_inner();
     // Never 0 as long as the aircraft flies.
     let left = own.ceil();
-    let word = if own <= LOW_HEALTH { "  LOW" } else { "" };
+    // The same limit as for the warning.
+    let low = player.condition(Part::Hull, &tuning.combat) >= Some(Condition::Critical);
+    let word = if low { "  LOW" } else { "" };
     let line = format!("HEALTH {left:.0} %{word}");
     if text.0 != line {
         text.0 = line;
     }
-    let tint = |left: f32| if left <= LOW_HEALTH { RED } else { INK };
-    color.set_if_neq(TextColor(tint(own)));
+    let tint = if low { RED } else { INK };
+    let (ink, ground) = paint(tint);
+    color.set_if_neq(ink);
+    plate.set_if_neq(ground);
 
     let display = if target.is_some() {
         Display::Flex
@@ -915,7 +1064,7 @@ pub fn show_health(
     }
     for (kind, mut node, mut color) in &mut bars {
         let (left, tint) = match kind {
-            HealthBar::Player => (own, tint(own)),
+            HealthBar::Player => (own, tint),
             // Little left of an enemy is no reason for an alarm.
             HealthBar::Target => (target.unwrap_or(0.0), INK),
         };
@@ -987,10 +1136,10 @@ pub fn count_missiles(
     tuning: Res<Tuning>,
     targeting: Res<Targeting>,
     player: Single<(&Rack, &DamageState), With<Player>>,
-    status: Single<(&mut Text, &mut TextColor), With<MissileStatus>>,
+    status: Single<(&mut Text, &mut TextColor, &mut BackgroundColor), With<MissileStatus>>,
 ) {
     let (rack, damage) = *player;
-    let (mut text, mut color) = status.into_inner();
+    let (mut text, mut color, mut plate) = status.into_inner();
     let locked = targeting.locked().is_some();
     let blind = damage.output(Part::Avionics, &tuning.combat) <= 0.0;
     let (word, tint) = match rack.readiness(locked, damage, &tuning.combat) {
@@ -1018,7 +1167,9 @@ pub fn count_missiles(
     if text.0 != line {
         text.0 = line;
     }
-    color.set_if_neq(TextColor(tint));
+    let (ink, ground) = paint(tint);
+    color.set_if_neq(ink);
+    plate.set_if_neq(ground);
 }
 
 /// The line under the missiles. It names the button as long as a missile is on its way to the player.
@@ -1069,26 +1220,6 @@ fn side(way: Vec3, heading: f32) -> &'static str {
         45.0..=135.0 => "RIGHT",
         -135.0..=-45.0 => "LEFT",
         _ => "BEHIND",
-    }
-}
-
-/// The most urgent thing. First of all terrain on the flight path within the next seconds. `fuel` are the seconds
-/// left if it is leaking.
-fn warning(aircraft: &FlightState, terrain: &Terrain, clearance: f32, fuel: Option<f32>) -> String {
-    // A loop comes back up by itself.
-    let ahead = !aircraft.looping()
-        && (1..=6).any(|i| {
-            let p = aircraft.position + aircraft.velocity() * (i as f32 * 0.4);
-            p.y < terrain.height(p.x, p.z).max(0.0) + 6.0
-        });
-    if ahead || clearance < 12.0 {
-        "PULL UP".into()
-    } else if aircraft.leaving_area {
-        "LEAVING AREA - TURNING BACK".into()
-    } else if let Some(left) = fuel.filter(|left| *left > 0.0) {
-        format!("FUEL LEAK  {:.0} S", left.ceil())
-    } else {
-        default()
     }
 }
 
@@ -1385,21 +1516,6 @@ mod tests {
         fight.game.tap(KeyCode::KeyN);
         fight.game.frames(1);
         assert_eq!(fight.missile_status(), "SPARROW 3  LOCKING");
-    }
-
-    #[test]
-    fn the_ground_is_more_urgent_than_the_fuel() {
-        let f = &Tuning::default().flight;
-        let sea = Terrain::flat(0.0);
-        let at = |altitude| FlightState::at(Vec3::Y * altitude, 0.0, 190.0, f);
-        let mut high = at(900.0);
-        assert_eq!(warning(&high, &sea, 900.0, None), "");
-        assert_eq!(warning(&high, &sea, 900.0, Some(12.3)), "FUEL LEAK  13 S");
-        assert_eq!(warning(&high, &sea, 900.0, Some(0.0)), "");
-        assert_eq!(warning(&at(8.0), &sea, 8.0, Some(12.3)), "PULL UP");
-        high.leaving_area = true;
-        let line = warning(&high, &sea, 900.0, Some(12.3));
-        assert_eq!(line, "LEAVING AREA - TURNING BACK");
     }
 
     #[test]

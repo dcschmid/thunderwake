@@ -1,0 +1,93 @@
+# Sprint 04.5.7: what the instruments and the radio say about damage, with either jet (38 s).
+#   cargo run --release -- --aircraft f14 --size 1920x1080 --script tools/warnings.txt --out screenshots/warnings_f14
+#   cargo run --release -- --aircraft f16 --size 1920x1080 --script tools/warnings.txt --out screenshots/warnings_f16
+# Commands are explained in tools/tour.txt. A line `warnings` says what is in the middle of the picture whenever that changes, the
+# most urgent first, and a line `radio` whenever something is said. A warning leaves after 4 seconds, the list above the speed keeps
+# it. The target only stands there as the one who does the damage. The F-16 has no engine2, and the game says so.
+
+0     help
+0     input 0 0 0 0
+0     target -1085 900 2600 0
+0     pose  -1385 900 5700 0 190
+0.8   shot  00_whole                 # one line for each engine, both OK
+1     damage enemy player 40 left_wing
+1.6   shot  01_damaged               # only in the list. Radio: systems_damaged
+1.8   state damaged
+
+# The first engine: critical, then failed. Only the only one of the F-16 is an emergency
+2     damage enemy player 70 engine1
+2.6   shot  02_engine_critical
+3     damage enemy player 40 engine1
+3.6   shot  03_engine_failed
+8     shot  04_later                 # F-14: gone from the middle, still in the list. F-16: EMERGENCY stays
+8     state later
+
+# Failed weapons: said once, and again whoever pulls the trigger
+8.5   damage enemy player 100 weapons
+9.1   shot  05_weapons
+13.2  shot  06_weapons_later
+13.4  input 0 0 0 0 0 1
+14    shot  07_trigger               # WEAPON UNAVAILABLE again
+14    input 0 0 0 0
+18.5  next_target
+18.6  launch
+18.8  shot  08_launch                # and again
+
+# Avionics, controls and both views
+19    damage enemy player 100 avionics
+19.3  damage enemy player 100 controls
+19.8  shot  09_two_at_once           # the last one first
+20    camera
+21.2  shot  10_overview
+21.4  camera
+
+# Leaking fuel, a low hull and the rest of the engines
+22    damage enemy player 70 fuel
+22.5  shot  11_leak
+23    damage enemy player 70
+23.4  shot  12_low
+24    damage enemy player 100 engine2
+24.5  shot  13_no_engine             # both jets: EMERGENCY, and the leak does not matter any more
+25    pause
+25.6  shot  14_paused                # nothing in the middle but the list
+25.8  pause
+26    shot  15_everything
+26    state everything
+
+# As new
+26.5  restart
+26.7  shot  16_restarted             # no warning, no radio, only the engines
+26.7  state restarted
+
+# The ground is more urgent than anything
+27    pose  -1385 160 5700 0 190
+27.1  damage enemy player 100 engine1
+27.1  damage enemy player 100 engine2
+27.4  input 0 -1 0 0
+28.9  shot  17_pull_up
+33    state crashed
+33    shot  18_crashed               # the screen after a crash and no line of a system
+33    input 0 0 0 0
+33.2  restart
+
+# The edge of the map
+33.5  pose  0 900 11400 180 190
+33.6  damage enemy player 70 fuel
+34.2  shot  19_edge                  # both lines blink, dark for 0.4 s of each second. One of the two pictures shows them
+34.7  shot  19_edge_again
+34.7  state edge
+
+# Above snow, where light letters are hardest to read
+35    pose  4300 1500 -3300 330 200
+35.1  damage enemy player 40 left_wing
+35.1  damage enemy player 70 right_wing
+35.1  damage enemy player 100 weapons
+35.4  damage enemy player 100 avionics
+35.9  shot  20_snow
+36    camera
+37    shot  21_snow_overview
+37.1  camera
+37.2  restart
+38    shot  22_as_new
+38    state as_new
+38.2  quit

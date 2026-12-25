@@ -1,6 +1,7 @@
 //! THUNDERWAKE - Phase 1 flight prototype.
 
 mod aircraft;
+mod alert;
 mod camera;
 mod cannon;
 mod capture;
@@ -143,8 +144,10 @@ fn main() {
             effects::flash,
             effects::update_explosions,
             (
+                alert::update,
                 hud::fit_window,
                 hud::update,
+                hud::show_lines,
                 hud::mark_target,
                 hud::count_missiles,
                 hud::count_flares,
