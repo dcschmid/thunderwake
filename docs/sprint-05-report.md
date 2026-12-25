@@ -3,7 +3,7 @@
 The packages of this sprint are 05.1 to 05.9. It ends with the internal mini-release `v0.0.5`, which is a package of its own (05.9).
 
 Status: **05.1 and 05.2 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew the F-14 of 05.2 in free flight on the same day and approved it. **05.3 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew it with the F-16 in free flight on the same day and approved it. **05.4 built, checked and committed at Daniel's request on 2026-12-25.** Daniel
-flew it with the F-14 in free flight on the same day and approved it. A fight over the new land has not been flown by a person.
+flew it with the F-14 in free flight on the same day and approved it. **05.5 built, checked and committed at Daniel's request on 2026-12-25**, not yet flown by a person. A fight over the new land has not been flown by a person.
 
 ## 05.1 Environment art direction and level blockout
 
@@ -470,3 +470,140 @@ On the RTX 5070 another program used about one processor core during most runs.
 | Clouds are still small and alike. Whatever is added needs the haze as in `puff.wesl` | 05.5 |
 | Cheaper settings for slow graphics. `shadow_distance` is one more value for it, but saved nothing measurable on the 890M | 05.7 |
 | Time of day, weather and moving sun | not planned |
+
+## 05.5 Clouds, wind and environmental effects
+
+The sky has clouds of three sizes with one common flat underside, a thin veil far above them, and one wind that moves all of it. Each cloud has its own shadow on land and sea, and gusts run over the water. Flight, camera, controls,
+instruments, enemies and weapons are the same.
+
+### What was there
+
+| Subject | Found |
+|---|---|
+| Clouds | 84, small, ragged and all alike, undersides anywhere from 1050 to 1750 m. They jumped to the other side 16 km from the player, while still seen |
+| Shadows of clouds | from a noise pattern of its own. They belonged to no cloud, and trees and houses had none |
+| Sky above the clouds | empty |
+| Water | waves, foam and surf move. Large patches of colour hardly did |
+| Glow of the nozzles, flame and light of the burner, trails of engines and wing tips, red, green and white lights and strobes of the player | there since Sprints 02 and 03, driven by the flight itself |
+| Shadow of the own aircraft, height above ground | a real shadow, and `GND` in the panel, amber below 60 m |
+
+So the effects on the aircraft that the package asks for were there already. They were checked, not built a second time. One fault was found in them, see below.
+
+### What was changed
+
+| File | Change |
+|---|---|
+| `src/clouds.rs` | New: the field of clouds, its shadows, the veil and the wind. The old code for clouds in `environment.rs` is gone |
+| `assets/shaders/wind.wesl` | New: wind and shadows of clouds for all shaders of the world |
+| `assets/shaders/veil.wesl` | New: thin ice clouds at 7500 m |
+| `assets/shaders/puff.wesl` | Clouds have a flat, darker underside and end softly in the distance. They open slowly in front of aircraft. Smoke and explosions look as before |
+| `assets/shaders/water.wesl`, `terrain.wesl`, `tree.wesl` | Shadows of the real clouds, also on trees and houses. Gusts on the sea. All waves now fit into the hour after which the clock of the shaders begins again; before, the sea jumped once an hour |
+| `src/effects.rs` | The end of a trail fades out at any frame rate, and a pause changes nothing of it |
+| `src/config.rs`, `assets/config/tuning.ron` | New value `clouds` in `graphics`: 2 = all, 1 = half, 0 = none |
+| `src/terrain.rs`, `src/landmarks.rs`, `src/textures.rs`, `src/main.rs` | Only what is needed to hand the shadows on |
+
+No new dependency, asset or control. Nothing is a particle system: clouds are 152 objects that share eight meshes and one material, the veil is one square. All are made once at the start. What the world looks like now is in the
+[art direction](environment/art-direction.md#clouds-and-wind).
+
+**Why nothing can pile up.** Where a cloud is follows from the clock alone. Nothing is spawned or removed in flight, a pause holds the clock, and a restart does not touch the clouds.
+
+**Nothing hides behind a cloud.** Clouds open around the line of sight to the player. In front of the three nearest other aircraft 22 % of them is left. The view from above leaves out all clouds above the player.
+
+**The fault in the trails.** The distance between two points of a trail was measured from the wrong point. With many pictures per second a trail got up to twice as many points as planned, reached its limit of 150 and ended suddenly after
+about two thirds of its life. Trails of missiles use the same code and profit as well.
+
+**Tried and left out.** Spray on the water below a low aircraft, as one more sign of height. In the normal view it lies hidden behind the panel at the lower edge, so it showed nothing. The shadow does it better.
+
+### New tests
+
+| Test | What it guards |
+|---|---|
+| `the_shaders_know_the_same_wind` | wind, field and slant of the light are the same in Rust and in the shaders, and clouds change sides only where they are not drawn |
+| `the_wind_carries_the_clouds_and_nothing_jumps` | movement by the wind only, also over the full hour and with the player anywhere. A pause holds them, the number of entities stays |
+| `no_cloud_touches_the_mountains` | in 60 minutes of wind no land reaches the underside of a cloud |
+| `every_cloud_has_its_shadow_and_the_land_stays_bright` | shadows lie where the sunlight through the cloud ends |
+| `fewer_clouds_are_some_of_all_and_none_is_a_clear_sky` | the three levels |
+| `clouds_open_in_front_of_the_player_and_the_nearest_others` | who is kept in sight, and that nobody is forgotten there |
+| `the_trails_of_an_aircraft_have_a_limit_and_a_pause_holds_them` | at 20, 60 and 150 pictures per second: at most 150 points, none older than its life, no end cut off |
+| `unusable_values_are_refused_by_name`, one new case | the limit of `clouds` |
+
+### Frame times, old against new
+
+1920x1080, VSync off, F-14, release build. Old is the commit before this package. Five legs of 3 seconds each, old and new by turns, five runs each on the 890M and two each on the RTX 5070. Median time of a frame, mean of the runs, in brackets the fastest and the slowest:
+
+| Leg | 890M old | 890M new | RTX 5070 old | RTX 5070 new |
+|---|---|---|---|---|
+| `airfield` | 14.5 ms (14.0 to 15.1) | 14.4 ms (14.0 to 14.8) | 9.5 ms (7.4 to 11.6) | 8.2 ms (8.0 to 8.5) |
+| `sun_sea`, low over the sea into the sun | 10.7 ms (10.1 to 12.1) | 10.5 ms (10.1 to 10.9) | 7.9 ms (6.2 to 9.6) | 7.3 ms (7.2 to 7.5) |
+| `pass` | 15.1 ms (14.7 to 15.5) | 15.2 ms (14.8 to 15.6) | 7.2 ms (6.6 to 7.7) | 7.4 ms (7.2 to 7.6) |
+| `high`, 2800 m | 12.3 ms (11.0 to 15.2) | 11.6 ms (10.8 to 12.1) | 7.6 ms (7.5 to 7.6) | 8.1 ms (7.8 to 8.4) |
+| `cloud`, new: through the place of the largest cloud at 1600 m | 11.9 ms (10.7 to 13.2) | 11.2 ms (10.6 to 11.5) | 7.6 ms (7.5 to 7.7) | 7.9 ms (7.8 to 7.9) |
+
+**No measurable difference on the 890M.** On the RTX 5070 `high` and `cloud` may cost 0.3 to 0.5 ms more, but two runs are too few to be sure. Other programs kept 4 to 9 cores busy all the time, and the laptop was in its power profile
+`low-power`. Two earlier series were thrown away, because up to 20 other processes were at work and runs of the same program differed by up to a factor of two. The last change of `puff.wesl`, the soft opening of clouds, is in two of the five new
+runs on the 890M and in none on the RTX 5070.
+
+### Memory and entities
+
+Old and new program at the same time, F-16, 195 seconds with an enemy, cannon, missiles, flares, three pauses, both cameras and four restarts:
+
+| | Old | New |
+|---|---|---|
+| Memory after 45, 105, 150 and 195 s | 1548, 1585, 1586, 1584 MiB | 1615, 1649, 1650, 1650 MiB |
+| Most entities at once, in 13 parts of the flight | 2385 to 2431 | 2463 to 2509 |
+
+Both stop growing at the same time. The new one has 78 entities more in every part, and needs 64 MiB more. 69 of the 78 are clouds and
+the veil, the others are made once at the start (Bevy keeps resources as entities too).
+
+### Pictures
+
+![Before and after](environment/clouds-before-after.jpg)
+
+### QA report of 05.5
+
+| | |
+|---|---|
+| Version | `53d4e4e` with the changes of this package |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop, hidden window |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings`, `cargo build --release` | PASS |
+| `cargo test`: 358 tests, run in five parts at the same time | PASS, 349 passed, 0 failed, 9 ignored |
+| The nine ignored ones, run on their own: eight hours of flight of enemies, three hours of fights with random input, whole fights, map, clouds and measurements | PASS, no enemy lost to a mountain, no rule broken |
+| Pictures from the same 24 places before and after, in all directions, 135 to 3100 m high, both cameras | PASS after corrections. The first version had puffs that floated above their cloud, was one flat white from above, and let clouds cut into mountains |
+| Low, middle and high flight, all directions, through the largest cloud | PASS, clouds dissolve in front of the camera |
+| A target right behind a large cloud, 2 miles and 1000 m away, with and without the thinning | PASS. Without it the target is lost in white, with it the view is free |
+| View from above: below, inside and above a cloud | PASS. The first version hid the jet below clouds |
+| Smoke, fire, soot, pieces and explosions beside the old program | PASS, they look the same |
+| Nozzle glow, flame, trails, lights and strobes of the player, shadow on water and land | PASS, there and driven by the flight |
+| `clouds` 0, 1 and 2 from the same places | PASS, a clear sky, half and all |
+| `tools/environment.txt` with F-14 and F-16, with a pause and two restarts | PASS, always 2429 and 2417 entities |
+| Encounter A with the F-14, B with the F-16: won, lost, paused, restarted, crashed | PASS, 2476 and 2556 entities after every restart |
+| Pause for two seconds | PASS, not one pixel differs |
+| 195 seconds beside the old program | PASS, nothing grows |
+| Flicker and jumps: 64 pictures, one every 0.1 s, in level flight and through the largest cloud, difference from each to the next | PASS after a correction. At first large puffs were gone from one picture to the next when they came close to the aircraft (difference 0.080, now at most 0.027) |
+| The same as a moving picture, watched by a person | **NOT RUN** |
+| Frame times on 890M and RTX 5070 | PASS as a comparison, see above |
+| Radeon 780M, Windows, physical gamepad | **NOT RUN**, not available |
+| Flight by a person | **NOT RUN**, up to Daniel |
+
+**FAIL:** none open.
+
+### Limits
+
+- In front of a bright cloud the letters of the compass have a contrast of only about 2.4 : 1. They can be read, but not as well as in front of the sky. In front of snow it was 2.0 : 1 before already. The instruments were not part of this package.
+- Clouds are soft discs that face the camera. Right inside a large one single discs can be made out for a moment.
+- When an aircraft behind a cloud is destroyed, the cloud in front of it closes at once.
+- Clouds do not hide anybody from enemies or from a lock, and do not shake the aircraft. They are only for the eye.
+- Enemies have no lights and no trails of their own. The package asked for them on the aircraft of the player only as far as they were cheap and there.
+- The game needs about half a second longer to start, for the height of the clouds above the mountains (measured in the test build).
+
+### Open points
+
+| Point | For |
+|---|---|
+| Lights or short trails for enemies, if fights in front of clouds need them | 05.6 |
+| Darker ground behind the compass | 05.6 or whoever changes the instruments next |
+| `clouds` as a part of cheaper settings for slow graphics | 05.7 |

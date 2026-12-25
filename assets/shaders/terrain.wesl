@@ -7,6 +7,7 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
+import package::shaders::wind::below_clouds;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var grass_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var detailed: sampler;
@@ -16,6 +17,7 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var snow_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var noise_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var smooth_noise: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var clouds_texture: texture_2d<f32>;
 
 /// Texture contrast around 1.0, so the palette below controls the actual colour.
 fn detail(color: vec3<f32>, mean: vec3<f32>, strength: f32) -> vec3<f32> {
@@ -171,10 +173,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.perceptual_roughness = mix(0.96, 0.55, max(wet * beach, snow * 0.4));
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * openness;
 
-    // Baked mountain shadows plus drifting cloud shadows.
-    let drift = vec2(globals.time * 11.0, globals.time * 4.0);
-    let cloud = textureSample(noise_texture, smooth_noise, (p.xz - drift) / 9000.0).b;
-    pbr_input.directional_shadow_factor = data.z * mix(0.45, 1.0, smoothstep(0.60, 0.47, cloud));
+    // Baked mountain shadows plus those of the clouds above.
+    let clouds = textureSample(clouds_texture, smooth_noise, below_clouds(p, globals.time)).r;
+    pbr_input.directional_shadow_factor = data.z * clouds;
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);

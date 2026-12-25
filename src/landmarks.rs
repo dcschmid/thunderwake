@@ -12,7 +12,9 @@ use bevy::{
 };
 
 use crate::{
-    Random, scenery,
+    Random,
+    clouds::CloudShadows,
+    scenery,
     terrain::{self, GroundMaterial, Terrain, TreeExtension, TreeMaterial},
     textures::{self, NoiseTexture},
 };
@@ -613,6 +615,7 @@ pub fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     noise: Res<NoiseTexture>,
+    clouds: Res<CloudShadows>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut shaded: ResMut<Assets<TreeMaterial>>,
@@ -628,7 +631,9 @@ pub fn setup(
                 depth_bias,
                 ..default()
             },
-            extension: TreeExtension {},
+            extension: TreeExtension {
+                clouds: clouds.0.clone(),
+            },
         })
     };
     let (painted, road_paint) = (paint(0.0), paint(ROAD_BIAS));

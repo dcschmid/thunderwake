@@ -1,6 +1,6 @@
 # The world of THUNDERWAKE: art direction and level
 
-The base for all packages of Sprint 05 (written in 05.1, land and materials as of 05.2, landmarks and scenery as of 05.3, light and sky as of 05.4): what the world is, how big it is, how it should look, and what is only there for now. The packages
+The base for all packages of Sprint 05 (written in 05.1, land and materials as of 05.2, landmarks and scenery as of 05.3, light and sky as of 05.4, clouds and wind as of 05.5): what the world is, how big it is, how it should look, and what is only there for now. The packages
 that follow change how the world looks. They do not move the places, ways and limits of this page without a reason in their report.
 
 **Decision:** the coast that is there since Sprint 02 stays, and there is one map. It already has everything the sprint asks for: open sea,
@@ -165,7 +165,7 @@ The sea is flat at height 0. It is turquoise where it is shallow, has surf along
 - One sun from the west-south-west (bearing 240°), 34° high. It gives side light on the way north, which is where the flight begins, and long shadows in the valleys. It never moves: the shadows of the mountains are
   calculated from `environment::SUN_DIRECTION` when the game starts.
 - Sunlight is warm, the shade is lit by the blue sky. Valleys in the shade stay readable.
-- Shadows of the mountains are calculated once, shadows of clouds drift over land and sea. Jets, trees and buildings throw real ones up to 2200 m in front of the camera.
+- Shadows of the mountains are calculated once, and each cloud has its own shadow that drifts over land and sea with it. Jets, trees and buildings throw real ones up to 2200 m in front of the camera.
 - The view into the sun is bright over the water, but never white. It must not hide a target or an instrument.
 
 Everything else about light is one preset, the section `light` of `assets/config/tuning.ron`. A restart (R) applies it while the game runs.
@@ -189,12 +189,29 @@ Everything else about light is one preset, the section `light` of `assets/config
 | Near | to 2 km | shows speed: trees, waves, texture of the ground |
 | Middle | 2 to 8 km | shows the way: coast, valleys, landmarks, targets (they can be chosen up to 6 km) |
 | Far | 8 to 40 km | shows direction: rows of mountains, each paler than the one in front, until they melt into the horizon |
-| Sky | behind it | almost white at the horizon, blue above, small clouds between 1050 and 1750 m |
+| Sky | behind it | almost white at the horizon, blue above, clouds with flat undersides at 1350 m, a thin veil at 7500 m |
 
 The horizon is a clear line or a clear ridge from low down, and soft from high above. Haze separates the layers and never swallows a target within 6 km. It is in the materials of what is drawn in the
 world, so instruments and the marks of targets have none.
 
 Two parts of Bevy make the depth together: its `Atmosphere` the sky and the blue of the air, its `DistanceFog` the haze. Clouds and smoke are drawn after the sky, so `puff.wesl` adds both itself.
+
+### Clouds and wind
+
+A fair day with a steady wind. Everything that moves in the air and on the water moves with it, slowly. Nothing of it changes the flight.
+
+| What | Where | What it is for |
+|---|---|---|
+| Clouds in three sizes, 0.4 to 2 km long, in loose rows along the wind | undersides at 1300 to 1400 m, tops up to 2340 m. Over the mountains they rise and stay above every peak | the same underside for all shows the own height and leads the eye to the horizon |
+| Shadows of these clouds | on land, trees, houses and sea, where the sunlight puts them. At least 42 % of the sunlight is left | movement on the ground, and depth in wide plains |
+| Thin veil of ice clouds | 7500 m, never reached. Almost clear, drawn out into fibres | an empty sky gets a direction, and a layer that hardly moves behind one that does |
+| Gusts on the sea | dark rough lanes and smooth light ones, a few hundred metres wide | movement on open water, where nothing else shows speed |
+
+- The wind blows from the west-north-west to the east-south-east with 12 m/s. It is one constant, `WIND` in `src/clouds.rs`.
+- Clouds are white with a blue-grey underside. They are never dark, and nothing rises in a column. That is the smoke of a damaged aircraft.
+- No cloud is a wall. It opens around the line of sight to the player, gets thin in front of the three nearest other aircraft, and dissolves right in front of the camera. The view from above shows only clouds
+  below the player.
+- Clouds, shadows and veil exist once. `clouds` in the section `graphics` leaves all (2), half of them (1) or none (0), and is read at the start.
 
 ## Only there for now
 
@@ -203,9 +220,10 @@ Two parts of Bevy make the depth together: its `Atmosphere` the sky and the blue
 | Houses, barracks, halls | plain shapes without windows, meant to be seen from 100 m and more | stays, unless a mission leads closer |
 | Containers, boats, vehicles | simple boxes | the same |
 | The full number of trees, rocks and houses is always there within its distance | no levels of detail but the distance | 05.7 |
-| Clouds | one simple kind | 05.5 |
 
 The carrier is not one of them. It is a model of somebody else (CC BY 4.0, listed in `assets/CREDITS.md`) and circles slowly. The plan of the sprint asked for an own one that does not move, but Daniel decided on 2026-12-25 that it stays as it is.
+
+Replaced in 05.5: small ragged clouds that were all alike, and shadows that belonged to none of them.
 
 Replaced in 05.4: the pale sky, the weak haze, and the white water below the sun.
 

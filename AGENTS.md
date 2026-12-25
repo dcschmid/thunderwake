@@ -64,6 +64,7 @@ is not part of the repository.
 | `src/sound.rs`, `tools/build_sounds.py` | what is heard: outcomes become a `Cue`, a cue becomes a `Voice`; and where the files come from |
 | `src/aircraft.rs` | the F-14 and F-16 models and their moving parts |
 | `src/terrain.rs`, `src/environment.rs`, `src/landmarks.rs`, `src/scenery.rs` | the world; its map, ways, limits and look are in `docs/environment/art-direction.md`. `scenery.rs` holds harbour, sea arch and listening station, `landmarks.rs` the rest that is built |
+| `src/clouds.rs`, `assets/shaders/wind.wesl` | clouds, their shadows, the thin veil above them, and the wind that moves them |
 | `src/config.rs`, `assets/config/tuning.ron` | all tuning values, with limits |
 | `src/capture.rs`, `tools/*.txt` | command line and scripted flights |
 | `src/tests.rs` | `Session`: the whole game driven by key presses; `combat::tests::Fight` adds targets |
@@ -128,6 +129,11 @@ run `tools/draw_map.sh`. `tools/environment.txt` is the test flight of Sprint 05
 Light is one preset, the section `light` of `tuning.ron`, and only `environment::light` applies it, also after a restart. The sun is `SUN_DIRECTION` and stands still, because the shadows of the mountains are
 calculated from it. The air is 60 km high and `air` at most 1.5, or the tables of Bevy's atmosphere run out of numbers and a line shows at the horizon. Every new shader for something in the world ends with
 `main_pass_post_lighting_processing` or reads `fog` as `puff.wesl` does, or it stands out of the haze. The haze must leave targets within 6 km alone, a test checks it.
+
+**Clouds follow from the clock.** They are one field that the wind carries along and that repeats, so nothing is spawned or removed in flight, a pause holds them and a restart does not touch them. Their
+shadows are the same field seen from the sun, in one texture. Wind and field are in `clouds.rs` and in `wind.wesl`, a test compares them. Everything that moves in a shader has to fit into one hour a whole
+number of times, because then `globals.time` begins again. Clouds never hide an aircraft (`focus` in `puff.wesl`) and rise over the mountains (`Relief`). Their light is one S-curve more than that of smoke
+(`shade.w`), so changes for clouds must not change the smoke of a fight. Nothing in the world is a sign of damage: no dark smoke, no plume that rises.
 
 `terrain::shape` is the truth about the land. It is sampled every 12 m for the map and every 24 m for the land around it. **What is seen is what is hit:** `Terrain::height` uses the same triangles as
 `chunk_mesh`, so change both together. Nothing is drawn differently at the edge of the map, and chunks nobody can come close to have no fine levels (`REACH`).

@@ -15,7 +15,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
-use crate::{environment::SUN_DIRECTION, landmarks, textures};
+use crate::{clouds::CloudShadows, environment::SUN_DIRECTION, landmarks, textures};
 
 /// Grid spacing in metres: of the map, and of the land around it that is only looked at.
 const SPACING: f32 = 12.0;
@@ -46,6 +46,8 @@ pub struct TerrainExtension {
     #[texture(106)]
     #[sampler(107)]
     noise: Handle<Image>,
+    #[texture(108)]
+    clouds: Handle<Image>,
 }
 
 impl MaterialExtension for TerrainExtension {
@@ -58,11 +60,15 @@ impl MaterialExtension for TerrainExtension {
 #[derive(Resource)]
 pub struct GroundMaterial(pub Handle<TerrainMaterial>);
 
-/// Trees, and everything else on the ground that has to lie in the shade of the mountains.
+/// Trees, and everything else on the ground that has to lie in the shade of mountains and clouds.
 pub type TreeMaterial = ExtendedMaterial<StandardMaterial, TreeExtension>;
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
-pub struct TreeExtension {}
+pub struct TreeExtension {
+    #[texture(100)]
+    #[sampler(101)]
+    pub clouds: Handle<Image>,
+}
 
 impl MaterialExtension for TreeExtension {
     fn fragment_shader() -> ShaderRef {
@@ -900,6 +906,7 @@ pub fn setup(
     mut materials: ResMut<Assets<TerrainMaterial>>,
     mut tree_materials: ResMut<Assets<TreeMaterial>>,
     noise: Res<textures::NoiseTexture>,
+    clouds: Res<CloudShadows>,
     assets: Res<AssetServer>,
 ) {
     let started = std::time::Instant::now();
@@ -922,6 +929,7 @@ pub fn setup(
             sand: textures::load_tiling(&assets, "textures/sand.jpg", true),
             snow: textures::load_tiling(&assets, "textures/snow.jpg", true),
             noise: noise.0.clone(),
+            clouds: clouds.0.clone(),
         },
     });
     let tree_material = tree_materials.add(ExtendedMaterial {
@@ -930,7 +938,9 @@ pub fn setup(
             reflectance: 0.15,
             ..default()
         },
-        extension: TreeExtension {},
+        extension: TreeExtension {
+            clouds: clouds.0.clone(),
+        },
     });
 
     // Build all meshes on all cores: chunks of the ground with their levels of detail, then the trees.

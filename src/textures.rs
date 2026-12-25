@@ -16,7 +16,7 @@ use bevy::{
 pub struct NoiseTexture(pub Handle<Image>);
 
 /// Anisotropic filtering is expensive on integrated GPUs, so only detail textures use it.
-fn tiling_sampler(anisotropy_clamp: u16) -> ImageSamplerDescriptor {
+pub fn tiling_sampler(anisotropy_clamp: u16) -> ImageSamplerDescriptor {
     ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
@@ -220,7 +220,7 @@ fn wants_mipmaps(image: &Image) -> bool {
         && image.data.is_some()
 }
 
-fn add_mipmaps(image: &mut Image) {
+pub fn add_mipmaps(image: &mut Image) {
     let srgb = image.texture_descriptor.format == TextureFormat::Rgba8UnormSrgb;
     let (mut width, mut height) = (image.width() as usize, image.height() as usize);
     let Some(data) = image.data.as_mut() else {

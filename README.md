@@ -231,7 +231,7 @@ values exist twice, as `f14` and `f16`. The section `profiles` lists the guns an
 its flares, the weapons it may carry, the slots for its missiles and what hangs in them at the start. A slot takes only missiles of its classes. Names of weapons are real, all values are made up.
 Edit the file while the game runs and press R to apply everything except the `graphics` section,
 which is read at start-up (only `damage_effects` applies after R as well). If the file contains an impossible value, the game keeps the values in use
-and names the reason on the screen and in the terminal. For slower GPUs, set `antialiasing: 1` first. `damage_effects: 1` shows less smoke and fire, the damage itself stays the same. `volume` in the section `sound` sets
+and names the reason on the screen and in the terminal. For slower GPUs, set `antialiasing: 1` first. `damage_effects: 1` shows less smoke and fire, the damage itself stays the same. `clouds: 1` leaves half of the clouds, `clouds: 0` a clear sky. `volume` in the section `sound` sets
 the loudness of everything, 0.0 is silent.
 
 ## Assets and licences

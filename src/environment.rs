@@ -1,7 +1,7 @@
-//! Sun, sky, sea and clouds.
+//! Sun, sky and sea.
 
 use bevy::{
-    camera::{Exposure, primitives::Aabb, visibility::NoFrustumCulling},
+    camera::{Exposure, visibility::NoFrustumCulling},
     light::{
         Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder,
         DirectionalLightShadowMap, NotShadowCaster, SunDisk, atmosphere::ScatteringMedium,
@@ -20,9 +20,8 @@ use bevy::{
 };
 
 use crate::{
-    Random,
+    clouds::CloudShadows,
     config::{LightTuning, Tuning},
-    flight::{Player, Shown},
     terrain,
     textures::NoiseTexture,
 };
@@ -44,6 +43,8 @@ pub struct WaterExtension {
     settings: WaterSettings,
     #[texture(105)]
     coast_around: Handle<Image>,
+    #[texture(106)]
+    clouds: Handle<Image>,
 }
 
 #[derive(ShaderType, Clone, Debug)]
@@ -71,21 +72,24 @@ pub struct PuffMaterial {
 
 #[derive(ShaderType, Clone, Debug)]
 pub struct PuffSettings {
+    /// w = how ragged the edge is.
     pub lit: Vec4,
+    /// w = 1 for clouds: flat and dark below, and gone in the distance.
     pub shade: Vec4,
     /// xyz = towards the sun, w = opacity.
     pub sun: Vec4,
-    /// xyz = aircraft, w = radius kept clear around the line of sight (0 = off).
-    pub focus: Vec4,
+    /// xyz = an aircraft that must be seen through it, the first one is the player. w = how softly it gets clear
+    /// around the line of sight in metres, 0 = nobody.
+    pub focus: [Vec4; 4],
 }
 
 impl PuffSettings {
     pub fn new(lit: Vec3, shade: Vec3, opacity: f32) -> Self {
         Self {
             lit: lit.extend(1.0),
-            shade: shade.extend(1.0),
+            shade: shade.extend(0.0),
             sun: (-SUN_DIRECTION.normalize()).extend(opacity),
-            focus: Vec4::ZERO,
+            focus: [Vec4::ZERO; 4],
         }
     }
 }
@@ -122,7 +126,7 @@ impl Material for PuffMaterial {
     }
 }
 
-/// `puffs`: centre, radius, random 0..1, height within the cloud 0..1, opacity.
+/// `puffs`: centre, radius, random 0..1, light 0..1, opacity.
 pub fn puff_mesh(puffs: &[(Vec3, f32, f32, f32, f32)]) -> Mesh {
     const CORNERS: [[f32; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
     let (mut positions, mut uvs, mut colors, mut indices) = (vec![], vec![], vec![], vec![]);
@@ -143,22 +147,16 @@ pub fn puff_mesh(puffs: &[(Vec3, f32, f32, f32, f32)]) -> Mesh {
 }
 
 #[derive(Component)]
-pub struct Cloud;
-
-#[derive(Component)]
 pub struct Sea;
-
-#[derive(Resource)]
-pub struct CloudMaterial(Handle<PuffMaterial>);
 
 pub fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut water: ResMut<Assets<WaterMaterial>>,
-    mut puffs: ResMut<Assets<PuffMaterial>>,
     mut mediums: ResMut<Assets<ScatteringMedium>>,
     noise: Res<NoiseTexture>,
     coast: Res<terrain::CoastMap>,
+    clouds: Res<CloudShadows>,
     tuning: Res<Tuning>,
 ) {
     let earth = Atmosphere::earth(mediums.add(air(&tuning.light)));
@@ -212,6 +210,7 @@ pub fn setup(
                 noise: noise.0.clone(),
                 coast: coast.map.clone(),
                 coast_around: coast.around.clone(),
+                clouds: clouds.0.clone(),
                 settings: WaterSettings {
                     map_half: terrain::HALF,
                     glitter: tuning.light.glitter,
@@ -221,8 +220,6 @@ pub fn setup(
         NotShadowCaster,
         NoFrustumCulling,
     ));
-
-    spawn_clouds(&mut commands, &mut meshes, &mut puffs, &noise);
 }
 
 /// Clean air, and the dust in it that glows around the sun.
@@ -280,80 +277,6 @@ pub fn light(
     *used = Some(light.clone());
 }
 
-fn spawn_clouds(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    puffs: &mut Assets<PuffMaterial>,
-    noise: &NoiseTexture,
-) {
-    let mut settings =
-        PuffSettings::new(Vec3::new(3.0, 2.75, 2.45), Vec3::new(0.95, 1.12, 1.36), 0.9);
-    settings.focus.w = 90.0;
-    let material = puffs.add(PuffMaterial {
-        settings,
-        noise: noise.0.clone(),
-    });
-    commands.insert_resource(CloudMaterial(material.clone()));
-
-    let mut random = Random::new(21);
-    for _ in 0..84 {
-        let size = random.range(0.55..1.5);
-        let length = random.range(1.0..2.1);
-        let mut parts: Vec<_> = (0..random.range(18.0..30.0) as usize)
-            .map(|_| {
-                let angle = random.range(0.0..std::f32::consts::TAU);
-                let spread = random.unit().sqrt();
-                let height = random.unit().powf(1.6) * (1.0 - spread * 0.75);
-                let radius = random.range(110.0..230.0) * size * (1.0 - 0.5 * spread);
-                let centre = Vec3::new(
-                    angle.cos() * spread * 420.0 * length,
-                    height * 260.0 + radius * 0.3,
-                    angle.sin() * spread * 330.0,
-                ) * Vec3::new(size, size, size);
-                (centre, radius, random.unit(), 0.25 + height, 0.95)
-            })
-            .collect();
-        // Back-to-front for the usual view from above.
-        parts.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
-        let reach = Vec3::new(1100.0, 650.0, 700.0) * size.max(1.0);
-        commands.spawn((
-            Cloud,
-            Mesh3d(meshes.add(puff_mesh(&parts))),
-            MeshMaterial3d(material.clone()),
-            Transform::from_xyz(
-                random.range(-16_000.0..16_000.0),
-                random.range(1050.0..1750.0),
-                random.range(-15_000.0..15_000.0),
-            )
-            .with_rotation(Quat::from_rotation_y(random.range(-0.5..0.5))),
-            Aabb::from_min_max(-reach, reach),
-            NotShadowCaster,
-        ));
-    }
-}
-
-/// Clouds drift with the wind and wrap around the map; they stay clear of the line of sight.
-pub fn animate(
-    time: Res<Time>,
-    aircraft: Single<&Shown, With<Player>>,
-    material: Res<CloudMaterial>,
-    mut puffs: ResMut<Assets<PuffMaterial>>,
-    mut clouds: Query<&mut Transform, With<Cloud>>,
-) {
-    for mut transform in &mut clouds {
-        transform.translation += Vec3::new(11.0, 0.0, 4.0) * time.delta_secs();
-        for axis in [0, 2] {
-            if transform.translation[axis] > 16_000.0 {
-                transform.translation[axis] -= 32_000.0;
-            }
-        }
-    }
-    if let Some(mut material) = puffs.get_mut(&material.0) {
-        let clear = material.settings.focus.w;
-        material.settings.focus = aircraft.position.extend(clear);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,6 +320,7 @@ mod tests {
                     noise: default(),
                     coast: default(),
                     coast_around: default(),
+                    clouds: default(),
                     settings: WaterSettings {
                         map_half: 1.0,
                         glitter: 0.0,

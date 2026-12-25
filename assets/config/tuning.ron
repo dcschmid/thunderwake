@@ -377,6 +377,7 @@
         shadow_distance: 2200.0,    // metres in front of the camera; the shadows of mountains and clouds reach everywhere
         motion_blur: true,
         damage_effects: 2,          // smoke, fire and pieces of damage: 2 = all, 1 = fewer, for slow graphics
+        clouds: 2,                  // clouds and their shadows: 2 = all, 1 = half of them, 0 = a clear sky
     ),
     sound: (
         volume: 0.8,                // of everything, 0.0 = silent, 1.0 = loudest

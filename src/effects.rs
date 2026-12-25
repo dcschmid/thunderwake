@@ -699,6 +699,7 @@ pub fn update_trails(
             continue;
         }
         if let Some(source) = source
+            && dt > 0.0
             // The wreck of the player leaves none.
             && *flight.get() != GameState::Crashed
         {
@@ -709,10 +710,10 @@ pub fn update_trails(
                 strength,
                 age: 0.0,
             };
-            match trail.points.get(1) {
-                Some(previous) if previous.position.distance(source) < spacing => {
-                    trail.points[0] = point
-                }
+            // The newest one becomes fixed once it is far enough away. Any closer, and the limit cuts off the end.
+            let far = |a: &TrailPoint, b: &TrailPoint| a.position.distance(b.position) >= spacing;
+            match (trail.points.front(), trail.points.get(1)) {
+                (Some(newest), Some(previous)) if !far(newest, previous) => trail.points[0] = point,
                 _ => trail.points.push_front(point),
             }
         }
@@ -1615,6 +1616,63 @@ pub mod tests {
         assert_eq!(newest(&mut world), -99.0);
         world.insert_resource(State::new(GameState::Crashed));
         assert_eq!(newest(&mut world), -99.0, "nothing new behind a wreck");
+    }
+
+    #[test]
+    fn the_trails_of_an_aircraft_have_a_limit_and_a_pause_holds_them() {
+        let (mut world, _) = sky();
+        // High, fast and with the burner, where the trails are longest.
+        let tuning = Tuning::default().flight;
+        let mut high = FlightState::at(Vec3::Y * 3000.0, 0.0, 470.0, &tuning);
+        (high.afterburner, high.speed) = (1.0, 470.0);
+        let mut players = world.query_filtered::<&mut Shown, With<Player>>();
+        *players.single_mut(&mut world).unwrap() = Shown::new(&high);
+        let node = world.spawn(Transform::from_xyz(0.0, 3000.0, 0.0)).id();
+        let trails = [TrailKind::WingTip, TrailKind::Engine(0)].map(|kind| {
+            let mesh = world
+                .resource_mut::<Assets<Mesh>>()
+                .add(empty_ribbon(TRAIL_POINTS));
+            let points = default();
+            let trail = Trail {
+                kind,
+                anchor: node,
+                points,
+            };
+            world.spawn((trail, Mesh3d(mesh))).id()
+        });
+        let points = |world: &World| {
+            trails.map(|trail| {
+                let points = &world.get::<Trail>(trail).unwrap().points;
+                let of = |p: &TrailPoint| (p.position, p.age);
+                points.iter().map(of).collect::<Vec<_>>()
+            })
+        };
+        // Longer than a trail lasts, with few and with many pictures per second.
+        for rate in [20, 60, 150] {
+            for _ in 0..7 * rate {
+                let step = 1.0 / rate as f32;
+                world.get_mut::<Transform>(node).unwrap().translation.z -= 470.0 * step;
+                pass(&mut world, step);
+                for points in points(&world) {
+                    assert!(points.len() <= TRAIL_POINTS, "{} points", points.len());
+                    assert!(points.iter().all(|(_, age)| *age < 1.0));
+                }
+            }
+            for points in points(&world) {
+                let (_, oldest) = points.last().unwrap();
+                assert!(
+                    *oldest > 0.95,
+                    "cut off at {oldest} of its life at {rate} Hz"
+                );
+            }
+        }
+        let before = points(&world);
+        let entities = world.entities().len();
+        for _ in 0..100 {
+            pass(&mut world, 0.0);
+        }
+        assert!(points(&world) == before, "a pause moves nothing");
+        assert_eq!(world.entities().len(), entities);
     }
 
     #[test]

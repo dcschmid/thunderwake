@@ -236,6 +236,8 @@ pub struct GraphicsTuning {
     pub motion_blur: bool,
     /// How much smoke, fire and pieces damage may show, see `wear::Budget`.
     pub damage_effects: u32,
+    /// How many clouds there are, see `clouds::Sky`.
+    pub clouds: u32,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -481,6 +483,7 @@ impl GraphicsTuning {
             // The nearest of the three parts already covers 260 m.
             ("shadow_distance", self.shadow_distance, 500.0..=5000.0),
             ("damage_effects", self.damage_effects as f32, 1.0..=2.0),
+            ("clouds", self.clouds as f32, 0.0..=2.0),
         ]
     }
 }
@@ -697,6 +700,7 @@ pub mod tests {
             ("shadow_distance", "100.0"),
             ("damage_effects", "0"),
             ("damage_effects", "3"),
+            ("clouds", "3"),
         ] {
             let error = with(Aircraft::F14, name, value).expect_err(name);
             assert!(error.contains(name) || name == "min_speed", "{error}");

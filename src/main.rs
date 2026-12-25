@@ -5,6 +5,7 @@ mod alert;
 mod camera;
 mod cannon;
 mod capture;
+mod clouds;
 mod combat;
 mod config;
 mod damage;
@@ -106,6 +107,7 @@ fn main() {
         MaterialPlugin::<terrain::TreeMaterial>::default(),
         MaterialPlugin::<environment::WaterMaterial>::default(),
         MaterialPlugin::<environment::PuffMaterial>::default(),
+        MaterialPlugin::<clouds::VeilMaterial>::default(),
     ))
     .insert_resource(ClearColor(Color::BLACK))
     .insert_resource(GlobalAmbientLight::NONE)
@@ -119,9 +121,11 @@ fn main() {
         Startup,
         (
             textures::create_noise,
+            clouds::plan,
             terrain::setup,
             (
                 environment::setup,
+                clouds::setup,
                 landmarks::setup,
                 (aircraft::setup, effects::setup).chain(),
                 wear::setup,
@@ -142,8 +146,8 @@ fn main() {
             camera::toggle_mode.run_if(not(in_state(GameState::Loading))),
             (landmarks::sail, ending::light_gates),
             flight::show,
-            (environment::light, environment::animate),
-            camera::follow,
+            environment::light,
+            (camera::follow, clouds::drift).chain(),
             effects::explode,
             aircraft::replace_broken_model,
             aircraft::animate,
