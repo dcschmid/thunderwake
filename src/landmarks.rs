@@ -2,6 +2,7 @@
 
 use bevy::{
     asset::RenderAssetUsages,
+    light::NotShadowCaster,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
@@ -34,6 +35,9 @@ const AIRFIELD: Vec3 = Vec3::new(1500.0, 21.0, -1000.0);
 const AIRFIELD_YAW: f32 = 0.21;
 const RUNWAY_LENGTH: f32 = 2400.0;
 const RUNWAY_WIDTH: f32 = 52.0;
+/// The lane in which a damaged aircraft is brought back, see `ending::recover`: half its length along the runway,
+/// its height above it (270 feet on the altimeter) and half its width. The gates at both ends are as wide and as high.
+pub const LANE: Vec3 = Vec3::new(RUNWAY_LENGTH * 0.5, 61.3, 45.0);
 
 /// Centre x, centre z, radius, number of houses.
 const TOWNS: &[(f32, f32, f32, usize)] = &[
@@ -47,6 +51,17 @@ const TOWNS: &[(f32, f32, f32, usize)] = &[
 /// Local X runs along the runway, local +Z points towards the sea.
 pub fn airfield_transform() -> Transform {
     Transform::from_translation(AIRFIELD).with_rotation(Quat::from_rotation_y(AIRFIELD_YAW))
+}
+
+/// The same directions as in `LANE`, from the middle of the runway.
+pub fn in_lane(p: Vec3) -> Vec3 {
+    airfield_transform().rotation.inverse() * (p - AIRFIELD)
+}
+
+/// 1 for a course along the runway, in either direction, and 0 for one across it.
+pub fn along_runway(course: Vec3) -> f32 {
+    let course = airfield_transform().rotation.inverse() * course.with_y(0.0);
+    course.normalize_or_zero().x.abs()
 }
 
 fn airfield_local(p: Vec2) -> Vec2 {
@@ -282,6 +297,10 @@ impl Build {
 
 // ------------------------------------------------------------------------------------------------
 
+/// The gates at both ends of the runway, for a damaged aircraft on its way back.
+#[derive(Component)]
+pub struct Gate;
+
 /// Slowly circling ship.
 #[derive(Component)]
 pub struct Carrier;
@@ -315,6 +334,11 @@ pub fn setup(
     let warm_lamp = materials.add(lamp(LinearRgba::rgb(1.0, 0.75, 0.35)));
     let green_lamp = materials.add(lamp(LinearRgba::rgb(0.1, 1.0, 0.35)));
     let red_lamp = materials.add(lamp(LinearRgba::rgb(1.0, 0.08, 0.04)));
+    // Much larger than a lamp and flown through from close by, so it stays green instead of white.
+    let gate_light = materials.add(StandardMaterial {
+        emissive: LinearRgba::rgb(0.0, 2.2, 0.35),
+        ..lamp(LinearRgba::BLACK)
+    });
     let parked: Handle<WorldAsset> =
         assets.load(GltfAssetLabel::Scene(0).from_asset("models/f14_parked.glb"));
 
@@ -338,6 +362,13 @@ pub fn setup(
             ] {
                 field.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.clone())));
             }
+            field.spawn((
+                Gate,
+                Mesh3d(meshes.add(gates_mesh())),
+                MeshMaterial3d(gate_light),
+                NotShadowCaster,
+                Visibility::Hidden,
+            ));
             for i in 0..5 {
                 let x = -250.0 + i as f32 * 27.0;
                 field.spawn((
@@ -637,6 +668,21 @@ fn runway_edge_lamps() -> Mesh {
         let x = -RUNWAY_LENGTH * 0.5 + i as f32 * RUNWAY_LENGTH / 40.0;
         [-1.0, 1.0].map(|side| Vec3::new(x, 0.3, side * (RUNWAY_WIDTH * 0.5 + 3.0)))
     }))
+}
+
+/// Two posts and a beam at each end of the lane. Only light, nobody can fly into it.
+fn gates_mesh() -> Mesh {
+    const BAR: f32 = 2.5;
+    let mut b = Build::default();
+    for end in [-LANE.x, LANE.x] {
+        for side in [-LANE.z, LANE.z] {
+            let post = Transform::from_xyz(end, 0.0, side);
+            b.cuboid(&post, Vec3::new(BAR, LANE.y, BAR), Vec3::ONE);
+        }
+        let beam = Transform::from_xyz(end, LANE.y, 0.0);
+        b.cuboid(&beam, Vec3::new(BAR, BAR, 2.0 * LANE.z + BAR), Vec3::ONE);
+    }
+    b.mesh()
 }
 
 fn runway_end_lamps(end: f32) -> Mesh {

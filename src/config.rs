@@ -119,6 +119,8 @@ pub struct CombatTuning {
     pub decoy_time: f32,
     pub decoy_range: f32,
     pub decoy_cooldown: f32,
+    pub recovery_speed: f32,
+    pub recovery_time: f32,
 }
 
 /// How enemies fly and attack. They have the flight values of their aircraft and the cannon of everybody,
@@ -154,6 +156,7 @@ pub struct EnemyTuning {
     pub launch_turn_rate: f32,
     pub launch_damage: f32,
     pub decoy_delay: f32,
+    pub gives_up: f32,
 }
 
 /// Response of gamepad sticks and triggers, in shares of their travel.
@@ -377,6 +380,9 @@ impl CombatTuning {
             ("decoy_range", self.decoy_range, 50.0..=10_000.0),
             // Never several in the same moment.
             ("decoy_cooldown", self.decoy_cooldown, 0.2..=60.0),
+            // Never slower than every aircraft can fly, and never in passing.
+            ("recovery_speed", self.recovery_speed, 130.0..=2000.0),
+            ("recovery_time", self.recovery_time, 0.5..=5.0),
         ]
     }
 }
@@ -415,6 +421,7 @@ impl EnemyTuning {
             ("launch_turn_rate", self.launch_turn_rate, 0.01..=1.0),
             ("launch_damage", self.launch_damage, 0.01..=1.0),
             ("decoy_delay", self.decoy_delay, 0.0..=30.0),
+            ("gives_up", self.gives_up, 0.0..=600.0),
         ]
     }
 }
@@ -595,6 +602,9 @@ pub mod tests {
             ("decoy_time", "0.0"),
             ("decoy_range", "inf"),
             ("decoy_cooldown", "0.0"),
+            // Slower than the aircraft can fly.
+            ("recovery_speed", "100.0"),
+            ("recovery_time", "0.0"),
             // More than the full stick.
             ("agility", "1.5"),
             ("cruise_speed", "NaN"),
@@ -627,6 +637,7 @@ pub mod tests {
             // More than the weapon of the player does.
             ("launch_damage", "1.1"),
             ("decoy_delay", "-1.0"),
+            ("gives_up", "inf"),
             ("volume", "11.0"),
             ("damage_effects", "0"),
             ("damage_effects", "3"),

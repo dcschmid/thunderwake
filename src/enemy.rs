@@ -16,8 +16,8 @@ use crate::{
     combat::{Team, combatant},
     config::{EnemyTuning, FlightTuning, Tuning},
     damage::{DamageState, Part},
-    flight::{self, FlightState, Player, Shown, max_turn_rate, wrap_angle},
-    handling::Handling,
+    flight::{self, Crashed, FlightState, Player, Shown, max_turn_rate, wrap_angle},
+    handling::{Handling, Status},
     input::Controls,
     landmarks::Obstacle,
     missile::{Missile, Rack},
@@ -50,6 +50,8 @@ pub enum Phase {
     Reposition,
     /// Mountain ahead or edge of the map. Nothing else counts until that is over.
     Recover,
+    /// Has given up without an engine, and goes down until it hits the ground. The last phase.
+    Down,
 }
 
 /// How far an attack has come. With the cannon it gets further than `Watch` only in `Phase::Engage`, with a
@@ -93,9 +95,15 @@ pub struct Pilot {
     armed: Option<MissileId>,
     gun: bool,
     handling: Handling,
+    /// For how many seconds no engine has worked.
+    powerless: f32,
     /// Seconds since the start. Its hand is never quite steady, and this moves it.
     clock: f32,
 }
+
+/// An enemy has flown into something. It is gone then, and this is its explosion.
+#[derive(Message)]
+pub struct Fallen(pub Crashed);
 
 /// A light at the nose of an enemy, for `effects::draw_aim_lights`.
 #[derive(Component)]
@@ -168,6 +176,7 @@ impl Pilot {
             armed: None,
             gun: true,
             handling: Handling::default(),
+            powerless: 0.0,
             clock: 0.0,
         }
     }
@@ -382,7 +391,20 @@ impl Pilot {
                     self.enter(Phase::Approach);
                 }
             }
-            Phase::Recover => {}
+            Phase::Recover | Phase::Down => {}
+        }
+    }
+
+    /// The end of the fight for one without an engine. No attack any more, and the stick forward: the same flight
+    /// as always ends it at the ground.
+    fn go_down(&mut self) -> Controls {
+        if self.phase != Phase::Down {
+            self.enter(Phase::Down);
+        }
+        self.attack = Attack::Rest(f32::INFINITY);
+        Controls {
+            climb: -1.0,
+            ..default()
         }
     }
 
@@ -539,7 +561,7 @@ impl Pilot {
                     player.velocity.length() - 130.0,
                 )
             }
-            Phase::Approach | Phase::Recover => {
+            Phase::Approach | Phase::Recover | Phase::Down => {
                 let facing = me.forward().dot(way) > 0.5 * way.length();
                 // Whoever has missiles need not hurry towards a player who is coming anyway.
                 let waits = self.armed.is_some() && facing && player.velocity.dot(way) < 0.0;
@@ -709,7 +731,14 @@ pub fn think(
     terrain: Res<Terrain>,
     player: Option<Single<(Entity, &FlightState, &DamageState), With<Player>>>,
     mut enemies: Query<
-        (&FlightState, &mut Pilot, &mut Stick, &Rack, &DamageState),
+        (
+            &FlightState,
+            &mut Pilot,
+            &mut Stick,
+            &Rack,
+            &DamageState,
+            &Status,
+        ),
         Without<Player>,
     >,
     missiles: Query<&Missile>,
@@ -732,7 +761,15 @@ pub fn think(
         .map(|(flight, pilot, ..)| contact(Some(pilot.number), flight))
         .collect();
     let ground = |p: Vec3| terrain.height(p.x, p.z).max(0.0);
-    for (flight, mut pilot, mut stick, rack, damage) in &mut enemies {
+    let dt = time.delta_secs();
+    for (flight, mut pilot, mut stick, rack, damage, &status) in &mut enemies {
+        if status == Status::Emergency {
+            pilot.powerless += dt;
+            if pilot.powerless > tuning.enemy.gives_up {
+                stick.0 = pilot.go_down();
+                continue;
+            }
+        }
         // Whoever cannot attack any more does not warn of an attack either. A missile also needs a lock.
         let works = |part| damage.output(part, &tuning.combat) > 0.0;
         pilot.gun = works(Part::WeaponSystem);
@@ -742,7 +779,7 @@ pub fn think(
         pilot.handling = Handling::of(damage, rack, &tuning.combat);
         let mut others = all.clone();
         others.retain(|other| other.number != Some(pilot.number));
-        stick.0 = pilot.decide(flight, player, &others, ground, &tuning, time.delta_secs());
+        stick.0 = pilot.decide(flight, player, &others, ground, &tuning, dt);
         active += pilot.attack.threat() as u32;
     }
     // Whoever was shot down has ended its attack as well.
@@ -782,6 +819,7 @@ pub fn fly(
     terrain: Res<Terrain>,
     obstacles: Query<(&GlobalTransform, &Obstacle)>,
     mut enemies: Query<(Entity, &Stick, &mut FlightState, &DamageState, &Rack), With<Pilot>>,
+    mut falls: MessageWriter<Fallen>,
 ) {
     for (entity, stick, mut state, damage, rack) in &mut enemies {
         let handling = Handling::of(damage, rack, &tuning.combat);
@@ -790,7 +828,13 @@ pub fn fly(
         flight::keep_in_area(&mut state, &mut input, f.play_radius);
         let from = state.position;
         state.step(input, f, time.delta_secs());
-        if flight::collision(from, state.position, f, &terrain, &obstacles).is_some() {
+        let contact = flight::collision(from, state.position, f, &terrain, &obstacles);
+        if let Some((position, on_water)) = contact {
+            falls.write(Fallen(Crashed {
+                position,
+                velocity: state.velocity(),
+                on_water,
+            }));
             commands.entity(entity).despawn();
         }
     }
@@ -843,6 +887,7 @@ pub mod tests {
             world.init_resource::<Controls>();
             world.init_resource::<Messages<DamageRequest>>();
             world.init_resource::<Messages<Impact>>();
+            world.init_resource::<Messages<Fallen>>();
             let mut ticks = Schedule::default();
             ticks.add_systems(
                 (
@@ -2218,6 +2263,23 @@ pub mod tests {
         println!("{} launches, {hits} hit", seen.len());
         // Who flies straight on is hit, who turns away hard mostly is not.
         assert!(seen.len() >= 20 && hits > 0 && hits < seen.len());
+    }
+
+    #[test]
+    fn nobody_is_warned_of_an_attack_after_the_end_of_the_flight() {
+        let mut fight = scramble_armed(&[(Vec3::new(START.x, 450.0, -100.0), 3.1)]);
+        fight.until(|attack| matches!(attack, Attack::Aim(_)));
+        fight.game.frames(1);
+        assert!(fight.warning().is_some());
+        for _ in 0..2 {
+            fight.game.tap(KeyCode::Backspace);
+            fight.game.frames(1);
+        }
+        assert_eq!(fight.game.state(), GameState::Ejected);
+        // The picture stands still in the middle of the attack.
+        let (pilot, ..) = fight.pilots().pop().unwrap();
+        assert!(matches!(pilot.attack, Attack::Aim(_)));
+        assert_eq!(fight.warning(), None);
     }
 
     #[test]

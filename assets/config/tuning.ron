@@ -285,6 +285,10 @@
         decoy_time: 2.0,            // seconds a burst burns; it lures away one missile
         decoy_range: 900.0,         // and only one that is this close to it
         decoy_cooldown: 2.0,        // seconds between two bursts
+
+        // --- The way back for a damaged aircraft: low and in line above the runway, between the green gates ---
+        recovery_speed: 160.0,      // not faster than this
+        recovery_time: 1.5,         // for so many seconds
     ),
     enemy: (                        // how enemies fly and attack; they have the flight values of the F-16 above
         // --- Movement ---
@@ -320,6 +324,9 @@
         launch_turn_rate: 0.3,      // ... and in wider curves: a hard turn in time is enough
         launch_damage: 0.75,
         decoy_delay: 1.5,           // seconds until it notices a missile and releases flares; launch from close by
+
+        // --- Without any engine ---
+        gives_up: 8.0,              // seconds until the pilot stops fighting and the aircraft goes down
     ),
     input: (                        // gamepad sticks and triggers, share of their travel
         deadzone: 0.15,             // raise it if the aircraft drifts with the stick released

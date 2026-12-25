@@ -12,7 +12,7 @@ use crate::{
     combat::{Hit, Team},
     config::Tuning,
     decoy::Decoy,
-    enemy::{Attack, Pilot},
+    enemy::{Attack, Fallen, Pilot},
     flight::{Crashed, Player, Shown},
     missile::{Impact, Missile},
     target::{Lock, Targeting},
@@ -116,7 +116,7 @@ pub fn play(
     targeting: Res<Targeting>,
     mut hits: MessageReader<Hit>,
     mut impacts: MessageReader<Impact>,
-    mut crashes: MessageReader<Crashed>,
+    (mut crashes, mut falls): (MessageReader<Crashed>, MessageReader<Fallen>),
     voices: Query<&Voice>,
     mut last_lock: Local<Option<(Entity, Lock)>>,
     mut last_aims: Local<EntityHashSet>,
@@ -167,6 +167,9 @@ pub fn play(
     }
     for impact in impacts.read() {
         hear(Cue::Impact, from(impact.position).max(0.4));
+    }
+    for Fallen(end) in falls.read() {
+        hear(Cue::Explosion, from(end.position).max(0.4));
     }
     if crashes.read().count() > 0 {
         hear(Cue::Explosion, 1.0);

@@ -1,0 +1,109 @@
+# Sprint 04.5.8: the ways out of a flight with a damaged aircraft, with either jet (55 s).
+#   cargo run --release -- --aircraft f14 --size 1920x1080 --script tools/emergency.txt --out screenshots/emergency_f14
+#   cargo run --release -- --aircraft f16 --size 1920x1080 --script tools/emergency.txt --out screenshots/emergency_f16
+# Commands are explained in tools/tour.txt. A line `prompt` says what the pilot is asked or told, `flight over` how a flight has ended.
+# There has to be exactly one of the latter between two restarts. The runway runs at 78 degrees, its western end is at 326 / -750.
+# The F-16 has no engine2, and the game says so. The target only stands there as the one who does the damage.
+
+0     help
+0     input 0 0 0 0
+0     target -1085 900 2600 0
+0     pose  -2600 320 1500 40 150
+0.6   shot  00_whole                 # no corner with ways out, no gates
+1     damage enemy player 100 engine1
+1     damage enemy player 100 engine2
+1.6   shot  01_emergency             # EMERGENCY, and what can still be done
+1.8   camera
+3     shot  02_emergency_overview
+3.2   camera
+
+# What is missing at the runway, one after the other. A pose makes everything as new, so the engines fail anew each time
+4     pose  -1043 141 -458 78 130
+4.2   damage enemy player 100 engine1
+4.2   damage enemy player 100 engine2
+4.8   shot  03_gates_from_afar
+5     pose  75 61 -492 78 130
+5.2   damage enemy player 100 engine1
+5.2   damage enemy player 100 engine2
+5.5   shot  04_not_in_line
+5.6   pose  229 131 -729 78 130
+5.8   damage enemy player 100 engine1
+5.8   damage enemy player 100 engine2
+6.1   shot  05_too_high
+6.2   pose  -163 61 -646 78 230
+6.4   damage enemy player 100 engine1
+6.4   damage enemy player 100 engine2
+6.7   shot  06_too_fast
+
+# Through the gate, and recovered. Nothing that is pressed afterwards does anything
+7     pose  -358 61 -604 78 130
+7.2   damage enemy player 100 engine1
+7.2   damage enemy player 100 engine2
+9     shot  07_ready
+10    camera
+11.5  shot  08_ready_overview
+11.7  camera
+13.4  shot  09_hold
+15    state recovered
+15    shot  10_recovered
+15.2  input 1 1 1 1 0 1
+15.3  launch
+15.4  flares
+15.5  eject
+15.6  damage enemy player 100
+16.5  state still_recovered
+16.6  camera
+17.6  shot  11_recovered_overview
+17.8  camera
+18    input 0 0 0 0
+18.2  confirm
+18.8  shot  12_as_new
+18.8  state as_new
+
+# The seat asks first, and forgets the question after 3 seconds
+19.5  eject
+20    shot  13_question
+23    state question_over
+23.2  eject
+23.6  pause
+24    eject
+24.4  state paused
+24.6  pause
+25    eject
+25.5  shot  14_ejected
+25.5  state ejected
+26    camera
+27    shot  15_ejected_overview
+27.2  camera
+27.4  restart
+
+# No way back: without an engine into the sea. The seat is too late
+28    pose  -1385 120 5700 0 190
+28.2  damage enemy player 100 engine1
+28.2  damage enemy player 100 engine2
+28.4  input 0 -1 0 0
+28.8  shot  16_going_down
+33    state crashed
+33    shot  17_crashed
+33.1  eject
+33.4  eject
+34    state still_crashed
+34    input 0 0 0 0
+34.2  restart
+
+# An enemy without an engine gives up after 8 seconds, goes down and is gone, once. The player flies slowly behind it
+35    enemy -1385 250 4300 0
+35    pose  -1385 250 5700 0 110
+35    input 0 0 -1 0
+35.4  damage player enemies 100 engine1
+37    state enemy_hurt
+42.5  input -1 0 -1 0                # turns to where it goes down
+43.3  input 0 0 -1 0
+45.5  shot  18_enemy_goes_down
+46.7  shot  19_enemy_low
+47.5  shot  20_enemy_explodes        # at the lower edge. With the F-16 it falls beside the picture
+53    state enemy_gone
+54    input 0 0 0 0
+54    restart
+54.6  state as_new_again
+55    quit

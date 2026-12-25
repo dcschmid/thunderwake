@@ -823,6 +823,9 @@ mod tests {
         let ahead = Vec3::new(-1385.0, 900.0, 2700.0);
         let mut fight = scramble_armed(&[(ahead, 0.0)]);
         record(&mut fight);
+        // How it flies, not when its pilot gives up.
+        let mut tuning = fight.game.app.world_mut().resource_mut::<Tuning>();
+        tuning.enemy.gives_up = 600.0;
         let enemy = fight.enemy();
         fight.strike(enemy, Engine(0), 100.0);
         let mut highest: f32 = 0.0;

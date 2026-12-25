@@ -6,7 +6,7 @@ islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
 [step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles, flares and chaff, enemies that attack and a [test encounter](#test-encounters) with victory and defeat work. A normal flight has neither enemies nor missions
 yet. To shoot at something without a fight, see [target practice](#target-practice). The last accepted version is 0.0.4, an internal pre-alpha. Its [release record](docs/release/0.0.4.md)
-lists the build, the tests and what is still open. This is 0.0.5-dev.45.7, a development build of [Sprint 04.5](docs/sprint-04.5-report.md).
+lists the build, the tests and what is still open. This is 0.0.5-dev.45.8, a development build of [Sprint 04.5](docs/sprint-04.5-report.md).
 
 ![The F-14 flying into the fjord, and the F-16 turning over the islands](docs/screenshot.jpg)
 
@@ -47,7 +47,7 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 | `--no-vsync` | uncapped frame rate |
 | `--aircraft f16` | fly the F-16 instead of the F-14 |
 | `--encounter a`, `--encounter b` | fight against one enemy or three, see [test encounters](#test-encounters) |
-| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/component_damage.txt` the parts of an aircraft, `tools/flight_damage.txt` what follows from their damage, `tools/visible_damage.txt` what it looks like, `tools/damage_stress.txt` the limits of smoke and fire, `tools/warnings.txt` what the instruments say about it, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/weapon_roles.txt` how they differ, `tools/loadout.txt` what hangs on the aircraft, `tools/countermeasures.txt` flares and chaff, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight, `tools/encounter.txt` the test encounters |
+| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/component_damage.txt` the parts of an aircraft, `tools/flight_damage.txt` what follows from their damage, `tools/visible_damage.txt` what it looks like, `tools/damage_stress.txt` the limits of smoke and fire, `tools/warnings.txt` what the instruments say about it, `tools/emergency.txt` the ways out of a flight, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/weapon_roles.txt` how they differ, `tools/loadout.txt` what hangs on the aircraft, `tools/countermeasures.txt` flares and chaff, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight, `tools/encounter.txt` the test encounters |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one. Under X11 this only works with the GPU that
 draws the desktop; with the other one the game stops at the start. Wayland has no such limit.
@@ -67,6 +67,7 @@ draws the desktop; with the other one the game stops at the start. Wayland has n
 | Launch a missile at the locked target | L or V | D-pad right |
 | Choose another kind of missile | N | Back (Select) |
 | Release flares and chaff | M or B | D-pad left |
+| Eject | Backspace twice within three seconds | press the left stick twice |
 | Switch camera | C | Y |
 | Pause | Esc | Start |
 | Restart | R | X |
@@ -180,7 +181,18 @@ The instruments say it as well:
   the list keeps it. `PULL UP`, `FUEL LEAK` and `EMERGENCY` (no thrust any more) stay as long as they are true. Firing with weapons that have failed shows the reason again.
 - **`RADIO`** above the line of the target says the most important thing in a few words. It can only be read so far, there are no voices.
 
-White letters on red are a warning, orange ones on black a caution. All of this is a rule of the game with made-up values, in the section `combat` of `assets/config/tuning.ron`.
+White letters on red are a warning, orange ones on black a caution.
+
+As soon as something is critical or has failed, two lines above the altitude say what you can still do:
+
+- **`RUNWAY`** with its distance and direction. Bring the aircraft back to the airfield: two green gates stand at the ends of the runway then. Fly through one of them, not higher than its beam (270 ft on the altimeter), not faster than
+  311 knots and along the runway, and hold that for a second and a half. Near the runway the line at the top says what is still missing: `NOT IN LINE`, `TOO HIGH`, `TOO FAST`, then `HOLD`. The way in from the sea in the west is
+  free, in the east there are hills. The flight ends as `RECOVERED`, right where you are: there is no landing, and wheels do not matter. You can get there without an engine, too.
+- **`EJECT`** ends the flight at any time, also with an intact aircraft. The first press only asks, and the question goes away after three seconds.
+
+Both abort a test encounter that is not decided yet, which is neither a victory nor a defeat. An encounter that was won stays won. An enemy without an engine gives up after eight seconds and goes down; it counts as destroyed.
+
+All of this is a rule of the game with made-up values, in the sections `combat` and `enemy` of `assets/config/tuning.ron`.
 
 `MISSILE LOCK` means that an enemy aims a missile at you. A second and a half later it launches, the line turns into a red `MISSILE`, and a beep goes on
 until the missile is gone. Press M or B (D-pad left) then: one press releases flares and chaff, and the missile flies to them instead of you. The line `FLARES` at the bottom
@@ -278,5 +290,5 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
   calculated from data of the real aircraft; no detailed feedback on them yet. No physical gamepad was tested.
 - Only the fight can be heard. There is no engine sound, no wind and no music.
 - Trees and town houses have no collision.
-- You cannot land; touching the runway or the carrier deck counts as a crash.
+- You cannot land; touching the runway or the carrier deck counts as a crash. A damaged aircraft is brought back above the runway, not on it.
 - Aircraft names, markings and trademarks were not legally reviewed for a commercial release.

@@ -4,8 +4,8 @@ Inserted between Sprint 04 (`v0.0.4`) and Sprint 05 at Daniel's request. Not to 
 this sprint are 04.5.1 to 04.5.9, their versions 0.0.5-dev.45.1 to 0.0.5-dev.45.9. Sprint 05 stays `v0.0.5`.
 
 Status: **04.5.1 to 04.5.6 done** (aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged, what damage does to flight, weapons and
-lock, what damage looks like), **04.5.7 built and checked** (warnings, list of the systems, radio cues), to be tried by Daniel. Daniel approved 04.5.2, 04.5.3 and 04.5.4 on 2026-12-25; no playtest by a person is on record for any
-of the seven.
+lock, what damage looks like), **04.5.7 and 04.5.8 built and checked** (warnings, list of the systems, radio cues; emergency, runway, seat and one end for each flight), committed at Daniel's request, to be tried by Daniel. Daniel approved
+04.5.2, 04.5.3 and 04.5.4 on 2026-12-25; no playtest by a person is on record for any of the eight.
 
 ## Kickoff: what is there
 
@@ -864,3 +864,114 @@ voices of Sprint 09/10 can answer to it.
 | `Status::Emergency` | the state behind both, until the restart |
 
 **Next:** 04.5.8, when Daniel hands it over.
+
+## 04.5.8 Emergency, runway, seat and crash
+
+A flight with a badly damaged aircraft now has an end that the player can choose: back over the runway, or out of the aircraft. Every flight ends exactly once.
+
+### What was there
+
+| Subject | Before | Now |
+|---|---|---|
+| End of a flight | `GameState::Crashed`, the only one, always through `flight::crash` | also `Ejected` and `Recovered`, in the same enum. No second state machine, no component for it |
+| Result of an encounter | `Won` or `Lost` | also `Aborted`, for whoever leaves before it is decided. `encounter::judge` stays the only one that decides |
+| Emergency | `Status::Emergency` and its warning, but no way on except R or the ground | the same status, plus the two ways out in the instruments |
+| Airfield | runway, tower and hangars in the training area, touching them is a crash | the place to bring a damaged aircraft back to. Touching it is still a crash |
+| Restart | everything as new | the same, also after the new ends |
+| Enemies without an engine | flew on slowly and fought for ever | give up after 8 s, go down and are gone |
+
+### Emergency
+
+- From `Status::Severe` on (anything critical or failed) two lines above the altitude name the ways out: `RUNWAY  2.5 NM  AHEAD` and `EJECT   BACKSPACE / LS x2`. The warnings of 04.5.7 stay as they are.
+- The player keeps the controls that the damage leaves. Nothing steers for them.
+
+### Runway
+
+| Rule | Value |
+|---|---|
+| Open for | an aircraft in `Severe` or `Emergency`. An intact one flies over the runway as it likes |
+| Place | above the runway: 2400 m long, 90 m wide, up to 270 ft on the altimeter. Two green gates at its ends show it and are only lit while it is open |
+| Direction | along the runway within 25 degrees, both ways, no roll and no loop |
+| Speed | at most 160 m/s, 311 knots (`recovery_speed`) |
+| Time | 1.5 s without a break (`recovery_time`) |
+
+- Near the runway one line says what is still missing, one thing at a time: `NOT IN LINE`, `TOO HIGH`, `TOO FAST`, `FLY THROUGH THE GATE`, `HOLD  1.1 S`.
+- The flight ends as `RECOVERED` where the aircraft is. No teleport, no landing, no wheels. All numbers are made up for the game.
+- The carrier is no way back. `carrier_capable` stays a value of the profile (F-14 yes, F-16 no) for a later mission, and nothing asks for it yet.
+
+### Seat
+
+Backspace, or a press of the left stick, asks `EJECT?` for three seconds; the second press ends the flight as `EJECTED`. It works in every flight, also with an intact aircraft. The press of the left stick was the last free input
+of the gamepad. No pilot, no parachute, no fall: the picture stands still and says that the pilot is safe.
+
+### One end
+
+- Whoever ends a flight first looks whether `NextState` is unchanged. In the same frame a crash comes first, then pause and restart, then the seat. In the same tick a hit that ends the aircraft comes before the runway.
+- After `Ejected` and `Recovered` virtual time stands still. Shots, missiles and flares are removed, the lock is cleared, warnings, radio and the ways out are gone. Nothing that is pressed does anything until the restart.
+- In an encounter a defeat counts more than a victory, and a victory more than leaving. Who ejects after a victory has still won.
+
+### Enemies
+
+The same `Status` as for the player. Eight seconds without any engine (`gives_up`), then `Phase::Down`: no attack any more and the stick forward, and the ground ends it by the same rule as always. It counts once and cannot be hit
+afterwards. An enemy that flies into something now has an explosion and its sound; before, it was simply gone.
+
+### Found on the way
+
+- The first real flight showed `MISSILE LOCK` in the picture after `EJECTED`, because the enemies stand still while they aim. The warning is hidden after every end now, with a test for it.
+- `TOO HIGH` first named the height above the runway, which is not what the altimeter shows. It names the number on the altimeter now.
+- The gates first were as bright as the lamps of the runway: white from close by and with a shadow. They are green now and cast none.
+- East of the runway a hill rises 48 m above it, almost as high as the gate. The way in from the sea in the west is free, and the runway is long enough to go down above it.
+
+### Left out on purpose
+
+- **A landing, wheels, an approach with instruments, the carrier:** no simulation of a landing, says the package.
+- **Pilot, parachute, rescue, rewards, missions:** there are none yet.
+- **Voices and new sounds:** Sprint 09/10. The new explosion uses the sound that was there.
+
+### QA report of 04.5.8
+
+| | |
+|---|---|
+| Version | 0.0.5-dev.45.8, tag `v0.0.5-dev.45.8`; object IDs of the source in the [release record](release/0.0.5-dev.45.8.md) |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop; program of the archive (release build) |
+| Baseline | `v0.0.5-dev.45.7`, `3dd4bad` |
+
+| ID | Expected | Evidence | Result |
+|---|---|---|---|
+| E01 | One emergency that can be recovered and one crash that cannot, each once, with either jet | tests `a_damaged_aircraft_is_brought_back_once_and_stays_where_it_is` (both jets, four frame rates), `without_an_engine_both_jets_reach_the_runway_over_the_real_terrain`, `a_flight_ends_in_one_way_only`; real game with both jets, `tools/emergency.txt`: one line `flight over` for each flight | PASS |
+| E02 | Seat, crash, abort, pause and restart cannot decide anything twice or bring inputs back | tests `the_seat_asks_before_it_does_anything`, `after_every_end_a_restart_is_a_fresh_flight` (54 restarts), `leaving_the_aircraft_aborts_the_encounter_once`, `an_enemy_without_an_engine_gives_up_and_counts_once`, `nobody_is_warned_of_an_attack_after_the_end_of_the_flight`, `the_rules_hold_whatever_the_player_does` with the seat; real game: fire, missile, flares, seat and a hit after `RECOVERED` change nothing | PASS |
+| E03 | The runway: no teleport, no simulation of a landing, clear when it is not available | the way per frame is never longer than the speed allows; `an_intact_aircraft_flies_over_the_runway_as_it_likes`, `what_is_missing_at_the_runway_is_named_one_after_the_other`, `the_gates_are_lit_for_a_damaged_aircraft_only` | PASS. The carrier as a way back: deferred, not part of this package |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings` | PASS |
+| `cargo test`: 333 tests, run in five parts at the same time | PASS, 326 passed, 7 ignored (five print measurements, two are long searches) |
+| Way back without an engine over the real terrain, flown by a program | PASS: 59 to 69 s from the start of a flight and from a place far in the east, with either jet, without touching anything |
+| The fight against 04.5.7: flight, attacks, missiles of enemies and flight values | PASS, all lines identical |
+| The same, 72 whole encounters | Different on purpose: the same winner in every group, but in three of the twelve groups, all with three enemies, fights end earlier. The largest change: a beginner in the F-16, median 125 s instead of 147 s, longest 146 s instead of 172 s |
+| Real game from the archive, 12 scripted flights: `tools/emergency.txt` (both jets), an aborted encounter B (F-14) and a won encounter A with the seat afterwards (F-16), encounters A and B, one attacking enemy, 24 restarts, flares, damage to the flight, visible damage, everything broken at 1280x720 | PASS by the logs, no error in them |
+| Entities after each of 24 restarts, F-14 | PASS, always 1709 (1702 before: the gates and the new lines) |
+| Pause, crash and restart, both views | PASS: the seat forgets nothing and decides nothing in a pause, every restart is a fresh flight, the camera can be changed after every end |
+| Pictures looked at | both jets, both views, 1920x1080 and 1280x720 with the help panel: emergency, gates from afar and close by, every hint, all ends, an aborted and a won encounter, an enemy that goes down |
+| Playtest by a person: is the runway fair, is the seat safe from accidents | **NOT RUN**, up to Daniel |
+| Keyboard and physical gamepad in the hands of a person | **NOT RUN**; the new inputs are only tested by simulated presses |
+| Frame times, 60 FPS at 1920x1080 on a Radeon 780M | **NOT RUN** |
+| Windows | **NOT RUN**, not available |
+
+### Open points
+
+- **To be tried by Daniel:** whether the runway is easy enough to find and hold, whether three seconds and two presses are right for the seat, and whether a press of the left stick happens by accident in a hard fight. It takes
+  two within three seconds, but no person with a gamepad has tried it.
+- Whether 8 seconds until an enemy gives up are right. Fights against three enemies end a little earlier than in 04.5.7, see above.
+- The open points of 04.5.7 and the levels of difficulty remain.
+
+### For 04.5.9
+
+| Name | Use |
+|---|---|
+| `GameState::over` | asks for every end at once |
+| `tools/emergency.txt` | all three ends with either jet, for the final check |
+| `gives_up`, `recovery_speed`, `recovery_time` | the values to balance |
+
+**Next:** 04.5.9, when Daniel hands it over.

@@ -16,8 +16,10 @@ use crate::{
     decoy::Dispenser,
     effects::EffectAssets,
     encounter::{Encounter, Stage},
+    ending::{self, WayOut},
     enemy::{Attack, Pilot, Weapon},
     flight::{FEET, KNOTS, Player, SPEED_OF_SOUND, Shown, wrap_angle},
+    handling::Status,
     input::Actions,
     missile::{Missile, Rack, Readiness},
     target::{Aim, Lock, Targeting},
@@ -45,6 +47,8 @@ const METRES_PER_MILE: f32 = 1852.0;
 const SYSTEMS: usize = 8;
 /// Warnings at the same time.
 const ALERTS: usize = 2;
+/// Ways out of the flight: the runway and the seat.
+const WAYS: usize = 2;
 /// How to begin anew, on the screen after a crash and after a victory.
 const AGAIN: &str = "R / X / ENTER / A   fly again";
 /// How to find the enemies at the start of an encounter.
@@ -72,6 +76,10 @@ pub enum Line {
     System(usize),
     /// Warnings in the middle, the most urgent one first.
     Alert(usize),
+    /// Below them: what the pilot is asked, or what is missing at the runway.
+    Prompt,
+    /// What can still be done with a damaged aircraft.
+    Way(usize),
     Radio,
 }
 
@@ -274,6 +282,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
             for (index, size) in [22.0, 16.0].into_iter().enumerate().take(ALERTS) {
                 top.spawn(line(Line::Alert(index), size, 12.0));
             }
+            top.spawn(line(Line::Prompt, 18.0, 12.0));
         });
 
     // Speed and engine, bottom left
@@ -393,6 +402,22 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
             panel.spawn((Readout::Altitude, text("0", 44.0, true, INK)));
             panel.spawn((Readout::Ground, text("", 15.0, false, FAINT)));
             panel.spawn((Readout::Camera, text("", 15.0, false, INK)));
+        });
+
+    // Ways out, above the altitude
+    commands
+        .spawn(corner(Node {
+            right: px(34),
+            bottom: px(166),
+            width: px(240),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(2),
+            ..default()
+        }))
+        .with_children(|column| {
+            for index in 0..WAYS {
+                column.spawn(line(Line::Way(index), 13.0, 10.0));
+            }
         });
 
     // Target and notice, bottom centre
@@ -539,6 +564,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
              L V    missile           D-PAD right\n\
              N      next missile      BACK\n\
              M B    flares + chaff    D-PAD left\n\
+             BACKSPACE x2   eject     LS press x2\n\
              C      camera            Y\n\
              R      restart           X\n\
              ESC    pause             START\n\
@@ -773,22 +799,7 @@ pub fn update(
             "ESC / START   resume\nR / X   restart\nF10   quit\n\nTuning: edit assets/config/tuning.ron, then restart"
                 .into(),
         )),
-        GameState::Crashed => Some(match encounter {
-            None => ("AIRCRAFT LOST", AGAIN.into()),
-            // Lost afterwards, which does not change the result.
-            Some(encounter) if encounter.stage() == Stage::Won => (
-                "AIRCRAFT LOST",
-                format!("The encounter was already won\n\n{AGAIN}"),
-            ),
-            Some(encounter) => (
-                "ENCOUNTER LOST",
-                format!(
-                    "Aircraft lost, {} of {} enemies destroyed\n\n{AGAIN}",
-                    encounter.enemies() - encounter.left(),
-                    encounter.enemies()
-                ),
-            ),
-        }),
+        ending => Some(last_words(*ending, encounter.as_deref())),
     };
     banner.set_if_neq(if screen.is_some() {
         Visibility::Inherited
@@ -807,6 +818,38 @@ pub fn update(
             }
         }
     }
+}
+
+/// The screen at the end of a flight: how it has ended, and what that means for the encounter.
+fn last_words(ending: GameState, encounter: Option<&Encounter>) -> (&'static str, String) {
+    let (title, aircraft) = match ending {
+        GameState::Ejected => ("EJECTED", "Pilot safe, aircraft lost"),
+        GameState::Recovered => ("RECOVERED", "Aircraft back at the airfield"),
+        _ => ("AIRCRAFT LOST", ""),
+    };
+    let result = encounter.map(|encounter| {
+        let destroyed = encounter.enemies() - encounter.left();
+        let count = format!("{destroyed} of {} enemies destroyed", encounter.enemies());
+        match encounter.stage() {
+            // What comes afterwards does not change the result.
+            Stage::Won => "The encounter was already won".into(),
+            Stage::Aborted => format!("Encounter aborted, {count}"),
+            _ => format!("Aircraft lost, {count}"),
+        }
+    });
+    let lost = encounter.is_some_and(|encounter| encounter.stage() == Stage::Lost);
+    let title = if lost { "ENCOUNTER LOST" } else { title };
+    let mut body = String::new();
+    for line in [Some(aircraft.to_string()), result].into_iter().flatten() {
+        if !line.is_empty() {
+            body += &line;
+            body.push('\n');
+        }
+    }
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    (title, body + AGAIN)
 }
 
 /// Letters and what is behind them. Light on red is a warning, orange on black a caution, and the words say the same.
@@ -828,13 +871,14 @@ fn paint(tint: Color) -> (TextColor, BackgroundColor) {
     }
 }
 
-/// Systems, warnings and the radio, as `alert` has worked them out.
+/// Systems, warnings and the radio, as `alert` has worked them out, and the ways out from `ending`.
 pub fn show_lines(
     time: Res<Time>,
     state: Res<State<GameState>>,
     tuning: Res<Tuning>,
     alerts: Res<Alerts>,
-    damage: Single<&DamageState, With<Player>>,
+    way: Res<WayOut>,
+    player: Single<(&DamageState, &Status, &Shown), With<Player>>,
     mut lines: Query<(
         &Line,
         &mut Text,
@@ -847,15 +891,23 @@ pub fn show_lines(
     let t = &tuning.combat;
     let blink = time.elapsed_secs().fract() < 0.6;
     let flying = *state.get() == GameState::Flying;
-    let systems = alert::systems(&damage, t);
+    let (damage, &status, aircraft) = *player;
+    let systems = alert::systems(damage, t);
+    let (prompt, ways) = if flying {
+        (way.prompt(t), ending::ways(status, aircraft))
+    } else {
+        default()
+    };
     for (line, mut text, mut color, mut plate, mut node, mut visibility) in &mut lines {
         let mut lit = true;
         let content = match *line {
             Line::System(index) => systems.get(index).cloned(),
             Line::Alert(index) => alerts.now().get(index).map(|alert| {
                 lit = blink || !alert.blinks();
-                (alert.text(&damage, t), alert.level())
+                (alert.text(damage, t), alert.level())
             }),
+            Line::Prompt => prompt.clone().map(|text| (text, Level::Caution)),
+            Line::Way(index) => ways.get(index).map(|way| (way.clone(), Level::Caution)),
             Line::Radio => {
                 let cue = alerts.radio().filter(|_| flying);
                 cue.map(|cue| (format!("RADIO  {}", cue.text()), Level::Calm))
@@ -924,11 +976,11 @@ pub fn mark_target(
     let way = position - aircraft.position;
     let (view, lens) = *camera;
     let seen = on_screen(view, lens, window.size(), position);
-    let mut line = format!("{word}  {:.1} NM", way.length() / METRES_PER_MILE);
-    if seen.is_none() {
-        line += "  ";
-        line += side(way, aircraft.heading);
-    }
+    let line = if seen.is_none() {
+        format!("{word}  {}", distance_and_side(way, aircraft.heading))
+    } else {
+        format!("{word}  {:.1} NM", way.length() / METRES_PER_MILE)
+    };
     if text.0 != line {
         text.0 = line;
     }
@@ -965,6 +1017,7 @@ pub fn mark_target(
 /// The warning of an attack comes before the first shot and names the side, because most attacks come from
 /// outside the picture. A missile in the air counts most, then who fires, then who aims, then the nearest.
 pub fn warn_of_attack(
+    state: Res<State<GameState>>,
     aircraft: Single<(Entity, &Shown), With<Player>>,
     enemies: Query<(&Pilot, &Transform)>,
     missiles: Query<(&Missile, &Transform)>,
@@ -995,6 +1048,8 @@ pub fn warn_of_attack(
         .map(|(missile, _)| (0, missile.position - aircraft.position))
         .chain(attacks)
         .min_by(|a, b| a.0.cmp(&b.0).then(a.1.length().total_cmp(&b.1.length())));
+    // Whose flight is over is attacked by nobody, although the enemies may stand still in the middle of it.
+    let threat = threat.filter(|_| !state.get().over());
     let Some((rank, way)) = threat else {
         visibility.set_if_neq(Visibility::Hidden);
         return;
@@ -1116,6 +1171,7 @@ pub fn show_encounter(
         Stage::Active => format!("ENEMIES LEFT  {left} OF {all}"),
         Stage::Won => "WON".into(),
         Stage::Lost => "LOST".into(),
+        Stage::Aborted => "ABORTED".into(),
     };
     let line = format!("{}\n{goal}", encounter.profile.title());
     if text.0 != line {
@@ -1210,6 +1266,12 @@ fn on_screen(view: &Transform, lens: &Projection, size: Vec2, point: Vec3) -> Op
     // Depth runs from 1 at the front to 0 far away. Behind the camera it is outside of that.
     (inside && (0.0..=1.0).contains(&place.z))
         .then(|| Vec2::new(0.5 + place.x / 2.0, 0.5 - place.y / 2.0))
+}
+
+/// How far away something is, and which way to turn towards it.
+pub fn distance_and_side(way: Vec3, heading: f32) -> String {
+    let miles = way.length() / METRES_PER_MILE;
+    format!("{miles:.1} NM  {}", side(way, heading))
 }
 
 /// Which way to turn towards something out of sight.

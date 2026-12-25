@@ -11,6 +11,7 @@ use std::f32::consts::PI;
 use bevy::prelude::*;
 
 use crate::{
+    GameState,
     combat::{self, Hit},
     config::Tuning,
     damage::DamageState,
@@ -65,6 +66,8 @@ pub enum Stage {
     Won,
     /// The player is gone, shot down or flown into something. Counts more than `Won` in the same tick.
     Lost,
+    /// The player has left before it was decided, by the seat or back to the airfield. Neither won nor lost.
+    Aborted,
 }
 
 #[derive(Resource, Clone, PartialEq, Debug)]
@@ -102,7 +105,7 @@ impl Encounter {
     }
 
     pub fn over(&self) -> bool {
-        matches!(self.stage, Stage::Won | Stage::Lost)
+        matches!(self.stage, Stage::Won | Stage::Lost | Stage::Aborted)
     }
 
     /// How many there were at the start.
@@ -123,8 +126,11 @@ pub fn plugin(app: &mut App, profile: Profile) {
         .add_systems(PostStartup, combat::reset);
 }
 
+/// Last in every tick, and once more when a flight ends between two ticks.
 pub fn judge(
     time: Res<Time>,
+    state: Res<State<GameState>>,
+    next: Res<NextState<GameState>>,
     tuning: Res<Tuning>,
     mut encounter: ResMut<Encounter>,
     mut hits: MessageReader<Hit>,
@@ -135,12 +141,19 @@ pub fn judge(
     if encounter.over() {
         return;
     }
+    let state = match *next {
+        NextState::Pending(next) => next,
+        _ => *state.get(),
+    };
+    let left = matches!(state, GameState::Ejected | GameState::Recovered);
     encounter.clock += time.delta_secs();
     encounter.left = enemies.iter().count();
     if !player.alive() {
         encounter.stage = Stage::Lost;
     } else if encounter.left == 0 {
         encounter.stage = Stage::Won;
+    } else if left {
+        encounter.stage = Stage::Aborted;
     } else if hit || encounter.clock >= tuning.enemy.attack_grace {
         encounter.stage = Stage::Active;
     }
@@ -467,6 +480,73 @@ mod tests {
     }
 
     #[test]
+    fn leaving_the_aircraft_aborts_the_encounter_once() {
+        for profile in PROFILES {
+            for (won, stage, title) in [
+                (false, Stage::Aborted, "EJECTED"),
+                (true, Stage::Won, "EJECTED"),
+            ] {
+                let mut fight = start(profile);
+                let all = fight.enemies();
+                fight.strike(all[0], Part::Hull, 100.0);
+                if won {
+                    for &enemy in &all {
+                        fight.strike(enemy, Part::Hull, 100.0);
+                    }
+                    fight.game.frames(2);
+                    assert_eq!(fight.stage(), Stage::Won);
+                } else if profile == Profile::A {
+                    // It is decided already.
+                    continue;
+                }
+                for _ in 0..2 {
+                    fight.game.tap(KeyCode::Backspace);
+                    fight.game.frames(1);
+                }
+                assert_eq!(fight.game.state(), GameState::Ejected);
+                assert_eq!(fight.stage(), stage);
+                // Whoever is hit or falls now changes nothing any more.
+                let left = fight.enemies().len();
+                for enemy in fight.enemies() {
+                    fight.strike(enemy, Part::Hull, 100.0);
+                }
+                fight.game.fly(3.0);
+                assert_eq!((fight.stage(), fight.enemies().len()), (stage, left));
+                assert_eq!(fight.game.screen(), Some(title.into()));
+                let ends = fight.game.app.world().resource::<Stages>().0.clone();
+                let ends = ends
+                    .iter()
+                    .filter(|s| matches!(s, Stage::Won | Stage::Lost));
+                assert_eq!(ends.count(), won as usize);
+                fight.game.tap(KeyCode::Enter);
+                fight.game.frames(1);
+                assert_eq!(fight.stage(), Stage::Ready);
+                assert_eq!(fight.enemies().len(), all.len());
+            }
+        }
+    }
+
+    #[test]
+    fn an_enemy_without_an_engine_gives_up_and_counts_once() {
+        let mut fight = start(Profile::A);
+        fight.game.fly(1.0);
+        let enemy = fight.enemies()[0];
+        fight.strike(enemy, Part::Engine(0), 100.0);
+        let mut seconds = 0.0;
+        while !fight.encounter().over() {
+            fight.game.fly(0.25);
+            seconds += 0.25;
+            assert!(seconds < 45.0, "an endless enemy");
+        }
+        assert!(seconds > 8.0, "after {seconds} s");
+        assert_eq!((fight.stage(), fight.encounter().left), (Stage::Won, 0));
+        assert_eq!(fight.log().hits.len(), 1, "nobody has shot it down");
+        fight.game.fly(5.0);
+        let stages = &fight.game.app.world().resource::<Stages>().0;
+        assert_eq!(stages.iter().filter(|s| **s == Stage::Won).count(), 1);
+    }
+
+    #[test]
     fn an_enemy_that_flies_into_the_sea_counts_as_destroyed() {
         let mut fight = start(Profile::B);
         for left in [2, 1, 0] {
@@ -725,6 +805,7 @@ mod tests {
         flights: usize,
         won: usize,
         lost: usize,
+        aborted: usize,
         pauses: usize,
         launches: usize,
         flares: usize,
@@ -774,7 +855,7 @@ mod tests {
             if now_and_then(&mut random, 40.0) {
                 fight.game.tap(KeyR);
                 restarted = true;
-            } else if before.0 == GameState::Crashed && now_and_then(&mut random, 1.5) {
+            } else if before.0.over() && now_and_then(&mut random, 1.5) {
                 fight
                     .game
                     .tap(if random.unit() < 0.5 { Enter } else { Escape });
@@ -791,7 +872,12 @@ mod tests {
                 },
             ) {
                 fight.game.tap(Escape);
-                restarted = before.0 == GameState::Crashed;
+                restarted = before.0.over();
+            } else if now_and_then(&mut random, 60.0) {
+                // The seat, if nothing comes between the two presses.
+                fight.game.tap(Backspace);
+                fight.game.frames(1);
+                fight.game.tap(Backspace);
             } else if let Some((target, _)) = target
                 && hunting
                 && fight.health(target).is_some()
@@ -826,8 +912,8 @@ mod tests {
             clock += frame;
 
             let state = fight.game.state();
-            // Who crashes in the very frame of the press sees the crash first, see `game_flow`.
-            restarted &= before.0 == GameState::Crashed || state != GameState::Crashed;
+            // Whose flight ends in the very frame of the press sees that first, see `game_flow`.
+            restarted &= before.0.over() || !state.over();
             if restarted {
                 assert_eq!(state, GameState::Flying);
                 // Everything as new, and nothing more or less than in the first flight.
@@ -918,16 +1004,21 @@ mod tests {
             let next = fight.stage();
             if stage != next {
                 assert!(
-                    !matches!(stage, Stage::Won | Stage::Lost),
+                    !matches!(stage, Stage::Won | Stage::Lost | Stage::Aborted),
                     "{stage:?} to {next:?}"
                 );
                 tally.won += (next == Stage::Won) as usize;
                 tally.lost += (next == Stage::Lost) as usize;
+                tally.aborted += (next == Stage::Aborted) as usize;
                 stage = next;
             } else if fight.encounter().over() {
                 assert_eq!(fight.log().hits.len(), before.2, "a hit after the end");
             }
-            assert!(state != GameState::Crashed || fight.encounter().over());
+            assert!(!state.over() || fight.encounter().over());
+            if before.0.over() {
+                assert_eq!(state, before.0, "a flight ends once");
+                assert_eq!(fight.log().hits.len(), before.2, "a hit after the end");
+            }
             assert_eq!(fight.enemies().is_empty(), fight.encounter().left == 0);
             tally.hits += fight.log().hits.len() - before.2;
             let loops = fight.game.flight().looping();
@@ -980,7 +1071,7 @@ mod tests {
             assert!(sum(|t| t.flights) > all.len() && sum(|t| t.pauses) > 0);
             assert!(sum(|t| t.won) > 0 && sum(|t| t.lost) > 0);
             assert!(sum(|t| t.launches) > 0 && sum(|t| t.hits) > 0 && sum(|t| t.loops) > 0);
-            assert!(sum(|t| t.flares) > 0);
+            assert!(sum(|t| t.flares) > 0 && sum(|t| t.aborted) > 0);
         });
     }
 

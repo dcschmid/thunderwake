@@ -1795,6 +1795,7 @@ mod tests {
         launch: false,
         next_weapon: false,
         flares: false,
+        eject: false,
         pause: true,
         restart: false,
         confirm: false,

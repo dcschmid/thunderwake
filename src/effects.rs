@@ -20,7 +20,7 @@ use crate::{
     config::Tuning,
     damage::DamageState,
     decoy::Decoy,
-    enemy::{AimLight, Pilot},
+    enemy::{AimLight, Fallen, Pilot},
     environment::{PuffMaterial, PuffSettings, puff_mesh},
     flight::{Crashed, FlightState, Player, SPEED_OF_SOUND, Shown},
     missile::{Impact, Missile},
@@ -1122,11 +1122,12 @@ pub struct Blast {
 }
 
 /// The end of an aircraft. That of the player is always a `Crashed`, whatever has caused it, so its last
-/// `Hit` does not count here.
+/// `Hit` does not count here. An enemy is either shot down or has `Fallen`, never both.
 pub fn explode(
     mut commands: Commands,
     mut crashes: MessageReader<Crashed>,
     mut hits: MessageReader<Hit>,
+    mut falls: MessageReader<Fallen>,
     effects: Res<EffectAssets>,
     mut puffs: ResMut<Assets<PuffMaterial>>,
     mut rig: Single<&mut Rig>,
@@ -1141,6 +1142,9 @@ pub fn explode(
             on_water: false,
         };
         blow_up(&mut commands, &effects, &mut puffs, &end);
+    }
+    for Fallen(end) in falls.read() {
+        blow_up(&mut commands, &effects, &mut puffs, end);
     }
     if let Some(crash) = crashes.read().last() {
         rig.trauma = 1.0;
@@ -1352,6 +1356,29 @@ pub mod tests {
 
         fn hurt_left(&self) -> f32 {
             self.game.app.world().resource::<EffectAssets>().hurt
+        }
+    }
+
+    #[test]
+    fn an_enemy_that_flies_into_the_sea_explodes_once() {
+        for fps in [240.0, 60.0, 8.0] {
+            let ahead = PLACE - Vec3::Z * 900.0;
+            let mut fight = crate::enemy::tests::scramble(&[(ahead, 0.0)]);
+            fight.game.fps = fps;
+            fight.game.frames(1);
+            let enemy = fight.enemies()[0];
+            let world = fight.game.app.world_mut();
+            world.get_mut::<FlightState>(enemy).unwrap().position.y = -5.0;
+            fight.tick();
+            fight.game.frames(1);
+            assert!(fight.enemies().is_empty(), "at {fps} FPS");
+            let world = fight.game.app.world_mut();
+            let mut lights = world.query::<(&Blast, &PointLight)>();
+            assert_eq!(lights.iter(world).count(), 1, "at {fps} FPS");
+            assert_eq!(fight.count::<Flash>(), 0, "nobody has hit it");
+            assert_eq!(fight.log().crashes, 0, "it is not the player");
+            fight.game.fly(12.0);
+            assert_eq!(fight.count::<Blast>(), 0);
         }
     }
 

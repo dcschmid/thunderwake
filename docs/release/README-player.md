@@ -1,4 +1,4 @@
-# THUNDERWAKE 0.0.5-dev.45.7
+# THUNDERWAKE 0.0.5-dev.45.8
 
 Internal development build, not a public release. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast, alone or against
 enemies that shoot back. There are no missions, no menu and no music yet.
@@ -42,10 +42,11 @@ card that draws the desktop; with the other one the game stops at the start. Way
 | Missile at the locked target | L or V | D-pad right |
 | Another kind of missile | N | Back (Select) |
 | Flares and chaff | M or B | D-pad left |
+| Eject | Backspace twice within three seconds | press the left stick twice |
 | Switch camera | C | Y |
 | Pause | Esc | Start |
 | Restart | R | X |
-| After a victory or defeat: again | R or Enter | X or A |
+| After the end of a flight or a victory: again | R or Enter | X or A |
 | Help, FPS display | H, F3 | D-pad down, up |
 | Quit | F10 | - |
 
@@ -54,7 +55,7 @@ game pauses when its window loses the focus.
 
 ## Fighting
 
-Shoot down every enemy to win. If you are shot down or fly into something before that, the encounter is lost.
+Shoot down every enemy to win. If you are shot down or fly into something before that, the encounter is lost. If you leave it before, it is aborted.
 
 1. **Find:** the enemies are too far away to be seen at first. K shows where the nearest one is.
 2. **Lock:** keep it ahead of you and in range for about a second, until `LOCKED` appears. Until then the line below says what is missing: `NOT AHEAD`,
@@ -96,7 +97,14 @@ most important thing in a few words, so far only in writing.
 
 You can see it from outside: soot on what is damaged, smoke from what is badly damaged, fire or sparks where something has failed, and a pale trail of leaking fuel.
 
-R repairs everything.
+## With a damaged aircraft
+
+As soon as something is critical or has failed, two lines above the altitude say what you can still do. R repairs everything and starts again at any time.
+
+- **`RUNWAY`** shows how far the airfield is and on which side. Two green gates stand there now. Fly through one of them: along the runway, not higher than the beam (270 ft on the altimeter) and not faster than 311 knots,
+  and hold that for a second and a half. The line at the top says what is still missing. Come in from the sea in the west, there are hills in the east. The flight ends as `RECOVERED`; you do not have to land.
+- **`EJECT`**: press Backspace (left stick) and once more within three seconds. This works at any time and ends the flight.
+- An enemy without an engine gives up after a few seconds and goes down. It counts as destroyed.
 
 ## The two aircraft
 
@@ -118,7 +126,7 @@ the loudness, 0.0 is silent.
 - Only the fight can be heard: no engine, no wind, no music, no voices. Warnings about damage are silent.
 - Enemies are hard to see from more than about 600 m. The bracket of the target shows where they are.
 - The parked F-14s on the airfield and the carrier are still an older model with other colours.
-- Trees and town houses have no collision. You cannot land.
+- Trees and town houses have no collision. You cannot land, touching the runway is a crash.
 - From above, a dark rectangle can show at the end of the carrier's wake.
 - A thin, faint yellow line can show in front of the distant mountains.
 

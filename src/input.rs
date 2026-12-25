@@ -38,6 +38,8 @@ pub struct Actions {
     pub next_weapon: bool,
     /// Releases flares and chaff, see `decoy::release`.
     pub flares: bool,
+    /// Leaves the aircraft when it is pressed twice, see `ending::eject`.
+    pub eject: bool,
     pub pause: bool,
     pub restart: bool,
     pub confirm: bool,
@@ -126,6 +128,8 @@ pub fn read_input(
         flares: keys.any_just_pressed([KeyCode::KeyM, KeyCode::KeyB]),
         // Between those two, so one key is enough for both hands.
         next_weapon: keys.just_pressed(KeyCode::KeyN),
+        // Far away from everything else, and it asks before it does anything.
+        eject: keys.just_pressed(KeyCode::Backspace),
         pause: keys.just_pressed(KeyCode::Escape),
         restart: keys.just_pressed(KeyCode::KeyR),
         confirm: keys.just_pressed(KeyCode::Enter),
@@ -145,7 +149,7 @@ pub fn read_input(
             trigger(GamepadButton::RightTrigger2) - trigger(GamepadButton::LeftTrigger2),
         );
         // Bevy's names: RightTrigger is RB, LeftTrigger is LB, North is Y, West is X, South is A,
-        // East is B, RightThumb is a press of the right stick, Select is the small button left of the middle.
+        // East is B, the thumbs are presses of the sticks, Select is the small button left of the middle.
         let tapped = |button| pad.pressed(button) || pad.just_pressed(button);
         c.afterburner |= pad.pressed(GamepadButton::RightTrigger);
         c.roll |= tapped(GamepadButton::LeftTrigger);
@@ -155,6 +159,7 @@ pub fn read_input(
         a.launch |= pad.just_pressed(GamepadButton::DPadRight);
         a.next_weapon |= pad.just_pressed(GamepadButton::Select);
         a.flares |= pad.just_pressed(GamepadButton::DPadLeft);
+        a.eject |= pad.just_pressed(GamepadButton::LeftThumb);
         a.pause |= pad.just_pressed(GamepadButton::Start);
         a.restart |= pad.just_pressed(GamepadButton::West);
         a.confirm |= pad.just_pressed(GamepadButton::South);
@@ -449,6 +454,10 @@ mod tests {
             restart: true,
             ..default()
         };
+        let eject = Actions {
+            eject: true,
+            ..default()
+        };
         for (name, press, expected) in [
             ("C", key(KeyCode::KeyC), camera),
             ("Escape", key(KeyCode::Escape), pause),
@@ -471,12 +480,8 @@ mod tests {
             ("X", button(GamepadButton::West), restart),
             ("N", key(KeyCode::KeyN), next_weapon),
             ("Select", button(GamepadButton::Select), next_weapon),
-            // Free for later.
-            (
-                "left stick",
-                button(GamepadButton::LeftThumb),
-                Actions::default(),
-            ),
+            ("Backspace", key(KeyCode::Backspace), eject),
+            ("left stick", button(GamepadButton::LeftThumb), eject),
         ] {
             let mut rig = Rig::new();
             let pad = rig.connect();

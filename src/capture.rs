@@ -22,6 +22,7 @@ use crate::{
     decoy::{Decoy, Dispenser},
     effects,
     encounter::{Encounter, Profile, Stage},
+    ending::WayOut,
     enemy::{Attack, Phase, Pilot, Squadron, Weapon},
     flight::{FlightState, Player},
     handling::StatusChanged,
@@ -164,6 +165,7 @@ pub fn plugin(app: &mut App, options: Options) {
             print_missiles,
             print_enemies,
             print_encounter,
+            print_ending,
         ),
     );
 }
@@ -174,6 +176,26 @@ fn print_encounter(encounter: Option<Res<Encounter>>, mut last: Local<Option<Sta
     if last.replace(encounter.stage()) != Some(encounter.stage()) {
         println!("         {}", encounter_line(&encounter));
     }
+}
+
+/// One line when a flight is over, and when the pilot is asked or told something about that.
+fn print_ending(
+    state: Res<State<GameState>>,
+    way: Res<WayOut>,
+    tuning: Res<Tuning>,
+    mut last: Local<(bool, String)>,
+) {
+    let state = *state.get();
+    if state.over() && !last.0 {
+        println!("         flight over: {state:?}");
+    }
+    // Without the seconds, which change all the time.
+    let prompt = way.prompt(&tuning.combat).unwrap_or_default();
+    let prompt = prompt.split("HOLD").next().unwrap_or_default().to_string();
+    if prompt != last.1 && !prompt.is_empty() {
+        println!("         prompt {prompt}");
+    }
+    *last = (state.over(), prompt);
 }
 
 fn encounter_line(encounter: &Encounter) -> String {
@@ -479,6 +501,7 @@ fn run_script(
             "launch" => actions.launch = true,
             "next_weapon" => actions.next_weapon = true,
             "flares" => actions.flares = true,
+            "eject" => actions.eject = true,
             "pause" => actions.pause = true,
             "restart" => actions.restart = true,
             "confirm" => actions.confirm = true,

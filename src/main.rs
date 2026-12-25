@@ -11,6 +11,7 @@ mod damage;
 mod decoy;
 mod effects;
 mod encounter;
+mod ending;
 mod enemy;
 mod environment;
 mod flight;
@@ -50,7 +51,18 @@ pub enum GameState {
     Loading,
     Flying,
     Paused,
+    /// The three ways a flight ends, and nothing else says that it is over. Only a restart leads out of them.
     Crashed,
+    /// The pilot has left the aircraft, see `ending::eject`.
+    Ejected,
+    /// The damaged aircraft is back at the airfield, see `ending::recover`.
+    Recovered,
+}
+
+impl GameState {
+    pub fn over(self) -> bool {
+        matches!(self, Self::Crashed | Self::Ejected | Self::Recovered)
+    }
 }
 
 fn main() {
@@ -126,7 +138,7 @@ fn main() {
         Update,
         (
             camera::toggle_mode.run_if(not(in_state(GameState::Loading))),
-            landmarks::sail,
+            (landmarks::sail, ending::light_gates),
             flight::show,
             environment::animate,
             camera::follow,
@@ -179,10 +191,11 @@ fn main() {
 
 /// Pausing stops virtual time, and with it the simulation ticks.
 fn states(app: &mut App) {
+    ending::plugin(app);
     app.init_state::<GameState>()
         .init_resource::<input::Carried>()
         .add_message::<WindowFocused>()
-        .add_systems(Update, (game_flow, change_state).chain())
+        .add_systems(Update, (game_flow, ending::eject, change_state).chain())
         .add_systems(
             OnEnter(GameState::Paused),
             |mut time: ResMut<Time<Virtual>>| time.pause(),
@@ -223,10 +236,10 @@ fn game_flow(
     if actions.quit {
         exit.write(AppExit::Success);
     }
-    // A crash in this frame decides what comes next. Pausing over it would crash a second time on
-    // resume, restarting over it would show its explosion on the new flight.
-    let crashing = matches!(*next, NextState::Pending(GameState::Crashed));
-    if state == GameState::Loading || crashing {
+    // The end of the flight in this frame decides what comes next. Pausing over it would crash a second time
+    // on resume, restarting over it would show its explosion on the new flight.
+    let ending = matches!(*next, NextState::Pending(next) if next.over());
+    if state == GameState::Loading || ending {
         return;
     }
     left_window |= std::mem::take(&mut *away);
@@ -239,7 +252,7 @@ fn game_flow(
     }
     let won = encounter.is_some_and(|encounter| encounter.stage() == Stage::Won);
     let retry = match state {
-        GameState::Crashed => actions.confirm || actions.pause,
+        _ if state.over() => actions.confirm || actions.pause,
         // The flight goes on after a victory, and so does the pause.
         GameState::Flying => won && actions.confirm,
         _ => false,

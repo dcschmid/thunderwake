@@ -227,8 +227,8 @@ pub fn update(
     let mut statuses = statuses.read().filter(|news| news.target == player);
     let emergency = statuses.any(|news| news.to == Status::Emergency);
     let state = *state.get();
-    // The screen after a crash says it all.
-    if state == GameState::Crashed || !damage.alive() {
+    // The screen at the end of a flight says it all.
+    if state.over() || !damage.alive() {
         *alerts = default();
         return;
     }

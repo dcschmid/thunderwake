@@ -7,8 +7,8 @@
 //!
 //! Order within a tick: `flight::fly`, `enemy::think`, `enemy::fly`, `cannon::fire`, `cannon::fly_shots`,
 //! `missile::enemies_launch`, `decoy::enemies_release`, `missile::fly`, `decoy::drift`, `apply_damage`,
-//! `remove_destroyed`, `handling::watch`, `target::track`, `encounter::judge`. So a shot sees where everybody
-//! is now and counts in the tick in which it hits, and nobody aims at a target that is gone.
+//! `remove_destroyed`, `handling::watch`, `target::track`, `ending::recover`, `encounter::judge`. So a shot sees
+//! where everybody is now and counts in the tick in which it hits, and nobody aims at a target that is gone.
 
 use bevy::prelude::*;
 
@@ -21,7 +21,8 @@ use crate::{
     damage::{Condition, DamageState, Part, Spot},
     decoy::{self, Decoy, Dispenser},
     encounter::{self, Encounter},
-    enemy::{self, Squadron},
+    ending::{self, WayOut},
+    enemy::{self, Fallen, Squadron},
     flight::{self, Crashed, FlightState, Player},
     handling::{self, Status, StatusChanged},
     hud,
@@ -132,6 +133,7 @@ pub fn plugin(app: &mut App) {
         .add_message::<ConditionChanged>()
         .add_message::<StatusChanged>()
         .add_message::<Impact>()
+        .add_message::<Fallen>()
         .add_message::<RadioCue>()
         .init_resource::<Alerts>()
         .init_resource::<TestTargets>()
@@ -159,6 +161,7 @@ pub fn plugin(app: &mut App) {
                 remove_destroyed,
                 handling::watch,
                 target::track,
+                ending::recover,
                 encounter::judge.run_if(resource_exists::<Encounter>),
             )
                 .chain()
@@ -181,7 +184,9 @@ pub fn plugin(app: &mut App) {
                 .before(hud::mark_target)
                 .run_if(in_state(GameState::Flying)),
         )
-        .add_systems(OnEnter(GameState::Crashed), clear_air);
+        .add_systems(OnEnter(GameState::Crashed), clear_air)
+        .add_systems(OnEnter(GameState::Ejected), clear_air)
+        .add_systems(OnEnter(GameState::Recovered), clear_air);
 }
 
 fn apply_damage(
@@ -297,12 +302,16 @@ pub fn reset(
     encounter: Option<ResMut<Encounter>>,
     // Kept when all targets are gone, otherwise the next restart would load it from the disk again.
     mut model: Local<Handle<WorldAsset>>,
-    (mut targeting, mut alerts): (ResMut<Targeting>, ResMut<Alerts>),
+    (mut targeting, mut alerts, mut way): (ResMut<Targeting>, ResMut<Alerts>, ResMut<WayOut>),
     mut requests: ResMut<Messages<DamageRequest>>,
     mut hits: ResMut<Messages<Hit>>,
     mut changes: ResMut<Messages<ConditionChanged>>,
     mut news: ResMut<Messages<StatusChanged>>,
-    (mut impacts, mut cues): (ResMut<Messages<Impact>>, ResMut<Messages<RadioCue>>),
+    (mut impacts, mut cues, mut falls): (
+        ResMut<Messages<Impact>>,
+        ResMut<Messages<RadioCue>>,
+        ResMut<Messages<Fallen>>,
+    ),
     player: Single<Entity, With<Player>>,
     others: Query<Entity, (With<Team>, Without<Player>)>,
 ) {
@@ -312,7 +321,9 @@ pub fn reset(
     news.clear();
     impacts.clear();
     cues.clear();
+    falls.clear();
     *alerts = default();
+    *way = default();
     *targeting = default();
     if let Some(mut encounter) = encounter {
         encounter.restart(squadron.0.len());

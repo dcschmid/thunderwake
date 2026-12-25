@@ -54,6 +54,7 @@ is not part of the repository.
 | `src/target.rs` | choosing a target, the lock of the selected missile and what is in its way; `Targeting::locked` for guided weapons |
 | `src/enemy.rs` | enemies: the pilot, its phases, its attacks and its `Stick`, their start places and colour |
 | `src/encounter.rs` | the test encounter: its two profiles, its stages, and who has won |
+| `src/ending.rs` | the ways out that are no crash: the seat (`eject`), and a damaged aircraft back above the runway (`recover`) |
 | `src/missile.rs` | missiles left on an aircraft (`Rack`) slot by slot, the selected kind, launch, flight, hits, for both sides |
 | `src/stores.rs` | missiles and pylons that are seen on an aircraft, and the shape of each kind |
 | `src/wear.rs` | what damage looks like: soot, smoke, fire, sparks, pieces, and the limits for all of them |
@@ -91,9 +92,14 @@ is not part of the repository.
   `hit.target`, not for the team, to know whether it was the player.
 - **Every sound ends by itself.** A `Voice` counts its own time and there are at most four of a kind, because without a sound device Bevy plays and
   removes nothing. Keep the length in `Cue::sound` and in the file the same.
-- **The end of a flight** always goes through `flight::crash`. After it nothing counts any more, not even in the rest of the frame.
+- **A flight ends once.** `GameState` alone says how: `Crashed` (always through `flight::crash`), `Ejected` or `Recovered` (both in `ending.rs`). Ask `GameState::over`, not for one of them. Whoever ends a flight
+  first looks whether `NextState` is `Unchanged`, so the first one counts. After it nothing counts any more, not even in the rest of the frame, and only a restart leads out. A wreck falls on, but after the other two the picture
+  stands still: no pilot, no fall, no landing.
+- **The lane above the runway is one constant,** `landmarks::LANE`, for the rule and for the gates that are seen. It is open from `Status::Severe` on. Nothing moves the aircraft there. The carrier is no way back, and
+  `carrier_capable` stays a mere value of the profile until a mission asks for it.
+- **No endless enemy.** Without any engine a pilot gives up after `gives_up` seconds: `Phase::Down`, no attack, stick forward, until the ground ends it as it always does. Its explosion is `Fallen`, never a `Hit`.
 - **An encounter has one result.** Only `encounter::judge` changes the stage, last in the tick and never back. A defeat counts more than a victory in the same tick.
-  After either one no hit counts any more. A flight without `--encounter` has no `Encounter` resource, so ask for `Option<Res<Encounter>>`.
+  Who leaves before it is decided has `Aborted` it, which is neither. After any of them no hit counts any more. A flight without `--encounter` has no `Encounter` resource, so ask for `Option<Res<Encounter>>`.
 - **A pause stops virtual time**, and the fight with it. Use `Time`, not `Time<Real>`.
 - **A restart leaves nothing behind.** Whatever a feature creates is removed in `combat::reset` or `effects::reset`. A test counts the entities.
 - **Weapons come from profiles.** What an aircraft carries is in the section `profiles` of `tuning.ron`. Everything that is fired knows its
