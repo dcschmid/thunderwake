@@ -611,7 +611,8 @@ mod tests {
                 let world = fight.game.app.world();
                 assert_eq!(*world.resource::<Targeting>(), default(), "{how}");
                 let rack = world.get::<Rack>(fight.player).unwrap();
-                assert_eq!(*rack, Rack::new(Tuning::default().combat.missiles), "{how}");
+                let loadout = Tuning::default().profile(Aircraft::F14).loadout;
+                assert_eq!(*rack, Rack::new(loadout.missile, loadout.missiles), "{how}");
                 fight.game.release(&[key]);
                 fight.game.frames(1);
             }
@@ -735,8 +736,9 @@ mod tests {
         fight.game.frames(1);
         let fresh = fight.game.entities();
         let t = Tuning::default();
-        let (enemies, full) = (profile.enemies().len(), t.combat.missiles);
-        let most_shots = (t.combat.fire_rate * t.combat.shot_lifetime).ceil() as usize + 1;
+        let own = Aircraft::F14;
+        let (enemies, full) = (profile.enemies().len(), t.profile(own).loadout.missiles);
+        let most_shots = (t.gun(own).fire_rate * t.gun(own).lifetime).ceil() as usize + 1;
         let mut tally = Tally {
             flights: 1,
             ..default()
@@ -939,7 +941,7 @@ mod tests {
                 let most = if hit.target == fight.player {
                     t.enemy.launch_damage
                 } else {
-                    t.combat.missile_damage
+                    t.missile(own).damage
                 };
                 let (left, cost) = (hit.health_left, health - hit.health_left);
                 assert!(
@@ -1161,7 +1163,8 @@ mod tests {
             fight.game.frames(1);
         }
         let rack = fight.game.app.world().get::<Rack>(fight.player).unwrap();
-        outcome.launched = Tuning::default().combat.missiles - rack.left();
+        let full = Tuning::default().profile(Aircraft::F14).loadout.missiles;
+        outcome.launched = full - rack.left();
         let dispenser = fight.game.app.world().get::<Dispenser>(fight.player);
         outcome.bursts.0 = Tuning::default().combat.decoys - dispenser.unwrap().left();
         outcome.won = fight.stage() == Stage::Won;

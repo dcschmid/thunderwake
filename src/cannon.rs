@@ -14,6 +14,7 @@ use crate::{
     flight::{FlightState, first_contact},
     input::Controls,
     landmarks::Obstacle,
+    profile::GunId,
     terrain::Terrain,
 };
 
@@ -21,13 +22,18 @@ use crate::{
 /// outside the sphere in which the aircraft itself is hit.
 const MUZZLE: f32 = 11.0;
 
-#[derive(Component, Clone, Copy, Default, PartialEq, Debug)]
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub struct Cannon {
+    gun: GunId,
     /// Seconds until the next shot may leave.
     cooldown: f32,
 }
 
 impl Cannon {
+    pub fn new(gun: GunId) -> Self {
+        Self { gun, cooldown: 0.0 }
+    }
+
     /// One tick. True if a shot leaves in it, at most `rate` times per second.
     fn shoots(&mut self, trigger: bool, rate: f32, dt: f32) -> bool {
         if self.cooldown > 0.0 {
@@ -46,6 +52,8 @@ impl Cannon {
 pub struct Shot {
     owner: Entity,
     pub team: Team,
+    /// What it was fired from. That says what a hit costs.
+    gun: GunId,
     pub position: Vec3,
     pub velocity: Vec3,
     /// Seconds since it was fired.
@@ -58,6 +66,7 @@ impl Shot {
         Self {
             owner: Entity::PLACEHOLDER,
             team,
+            gun: GunId::FIRST,
             position,
             velocity,
             age,
@@ -82,10 +91,10 @@ pub fn fire(
         Option<&Stick>,
     )>,
 ) {
-    let t = &tuning.combat;
     for (owner, flight, &team, health, mut cannon, stick) in &mut aircraft {
+        let gun = tuning.profiles.gun(cannon.gun);
         let trigger = stick.map_or(controls.fire, |stick| stick.0.fire) && health.alive();
-        if !cannon.shoots(trigger, t.fire_rate, time.delta_secs()) {
+        if !cannon.shoots(trigger, gun.fire_rate, time.delta_secs()) {
             continue;
         }
         let position = flight.position + flight.forward() * MUZZLE;
@@ -93,8 +102,9 @@ pub fn fire(
             Shot {
                 owner,
                 team,
+                gun: cannon.gun,
                 position,
-                velocity: flight.velocity() + flight.forward() * t.shot_speed,
+                velocity: flight.velocity() + flight.forward() * gun.speed,
                 age: 0.0,
             },
             Transform::from_translation(position),
@@ -123,6 +133,7 @@ pub fn fly_shots(
 ) {
     let dt = time.delta_secs();
     for (entity, mut shot) in &mut shots {
+        let gun = tuning.profiles.gun(shot.gun);
         let (from, way) = (shot.position, shot.velocity * dt);
         shot.position += way;
         shot.age += dt;
@@ -145,10 +156,10 @@ pub fn fly_shots(
                 attacker: shot.owner,
                 team: shot.team,
                 target,
-                amount: tuning.combat.shot_damage,
+                amount: gun.damage,
             });
         }
-        if hit.is_some() || wall.is_some() || shot.age >= tuning.combat.shot_lifetime {
+        if hit.is_some() || wall.is_some() || shot.age >= gun.lifetime {
             commands.entity(entity).despawn();
         }
     }
@@ -332,7 +343,7 @@ mod tests {
                 let mut fight = range();
                 fight.game.fps = fps;
                 // One in every second tick, or the rest of the frame may be too short for a shot.
-                fight.tuning().combat.fire_rate = 60.0;
+                fight.gun().fire_rate = 60.0;
                 let (player, enemy) = (fight.player, fight.enemy());
                 fight.game.hold(&[KeyCode::KeyJ]);
                 fight.game.fly(1.0);
@@ -392,8 +403,8 @@ mod tests {
             let enemy = fight.enemy();
             let world = fight.game.app.world_mut();
             world.entity_mut(enemy).insert(HitRadius(1.0));
-            fight.tuning().combat.shot_speed = speed;
-            fight.tuning().combat.shot_damage = 0.1;
+            fight.gun().speed = speed;
+            fight.gun().damage = 0.1;
             for step in 0..45 {
                 let distance = 200.0 + step as f32;
                 fight.game.place(PLACE + Vec3::Z * distance, 0.0, 190.0);
@@ -450,7 +461,7 @@ mod tests {
         for (gap, speed) in [(4.0, 5000.0), (4.0, 900.0), (100.0, 900.0)] {
             for swapped in [false, true] {
                 let mut fight = range();
-                fight.tuning().combat.shot_speed = speed;
+                fight.gun().speed = speed;
                 let (old, new) = (fight.enemy(), fight.spawn(Team::Enemy));
                 let (near, far) = if swapped { (new, old) } else { (old, new) };
                 fight.put(near, PLACE + Vec3::Z * 600.0);
@@ -560,8 +571,8 @@ mod tests {
         for (rate, lifetime, most) in [(7.0, 1.4, 11), (60.0, 5.0, 301)] {
             let mut fight = range();
             fight.game.place(Vec3::new(0.0, 1500.0, 0.0), 0.0, 190.0);
-            fight.tuning().combat.fire_rate = rate;
-            fight.tuning().combat.shot_lifetime = lifetime;
+            fight.gun().fire_rate = rate;
+            fight.gun().lifetime = lifetime;
             fight.game.hold(&[KeyCode::KeyJ]);
             let mut highest = 0;
             for _ in 0..60 * 12 {
@@ -618,7 +629,7 @@ mod tests {
             (700.0, 900.0, 92.0),
         ] {
             let mut fight = range();
-            fight.tuning().combat.shot_speed = speed;
+            fight.gun().speed = speed;
             let enemy = fight.enemy();
             fight.put(enemy, PLACE + Vec3::Z * target);
             fight.game.app.world_mut().spawn((

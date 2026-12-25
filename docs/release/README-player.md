@@ -1,6 +1,6 @@
-# THUNDERWAKE 0.0.4
+# THUNDERWAKE 0.0.5-dev.45.1
 
-Internal pre-alpha, not a public release. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast, alone or against
+Internal development build, not a public release. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast, alone or against
 enemies that shoot back. There are no missions, no menu and no music yet.
 
 ## Start
@@ -73,7 +73,8 @@ Enemies always warn before they attack:
 - **F-14:** faster with the afterburner (Mach 1.38), turns tighter when slow, reacts more heavily. Its wings sweep back with speed.
 - **F-16:** Mach 1.21, picks up speed faster, turns tighter when fast, rolls and loops more quickly.
 
-Weapons are the same for both. All values are in `assets/config/tuning.ron`. Edit the file while the game runs and press R to apply them; `volume` sets
+Weapons are still the same for both: an M61A1 Vulcan and eight AIM-9 Sidewinders. All values are in `assets/config/tuning.ron`, those of weapons and what
+each aircraft carries in the section `profiles`. A `tuning.ron` of version 0.0.4 does not fit any more. Edit the file while the game runs and press R to apply them; `volume` sets
 the loudness, 0.0 is silent.
 
 ## Known limitations

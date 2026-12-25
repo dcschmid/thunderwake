@@ -17,6 +17,7 @@ mod input;
 mod landmarks;
 mod loading;
 mod missile;
+mod profile;
 mod sound;
 mod target;
 mod terrain;

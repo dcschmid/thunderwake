@@ -96,16 +96,109 @@
             play_radius: 11200.0,
         ),
     ),
-    combat: (                       // shared by all aircraft
+    // What each aircraft is and carries. Names of weapons are real, all values are made up for this game, and
+    // Short, Medium and Long are classes of this game. An id is a to z and 0 to 9 and must not change.
+    profiles: (
+        guns: [                     // endless ammunition
+            (
+                id: "m61a1",
+                name: "M61A1 Vulcan",
+                visual: Tracer,         // how a shot is drawn
+                fire_rate: 7.0,         // shots per second while the button is held
+                damage: 8.0,            // health lost per hit
+                speed: 900.0,           // added to the speed of the aircraft that fires
+                lifetime: 1.4,          // seconds until a shot that hits nothing disappears; sets the range
+            ),
+        ],
+        // Only for a locked target. All four still have the same values; only the AIM-9 is in a loadout yet.
+        missiles: [
+            (
+                id: "aim9",
+                name: "AIM-9 Sidewinder",
+                role: Short,
+                visual: Missile,
+                damage: 40.0,           // health lost per hit
+                cooldown: 1.5,          // seconds between two launches
+                speed: 700.0,           // reached after the launch, which happens at the speed of the aircraft
+                acceleration: 350.0,
+                turn_rate: 120.0,       // degrees per second; lower = wider curves, easier to dodge
+                reach: 12.0,            // metres added to `hit_radius`, so it need not touch its target
+                lifetime: 8.0,          // seconds until it disappears, whatever it does
+            ),
+            (
+                id: "aim7",
+                name: "AIM-7 Sparrow",
+                role: Medium,
+                visual: Missile,
+                damage: 40.0,
+                cooldown: 1.5,
+                speed: 700.0,
+                acceleration: 350.0,
+                turn_rate: 120.0,
+                reach: 12.0,
+                lifetime: 8.0,
+            ),
+            (
+                id: "aim120",
+                name: "AIM-120 AMRAAM",
+                role: Medium,
+                visual: Missile,
+                damage: 40.0,
+                cooldown: 1.5,
+                speed: 700.0,
+                acceleration: 350.0,
+                turn_rate: 120.0,
+                reach: 12.0,
+                lifetime: 8.0,
+            ),
+            (
+                id: "aim54",
+                name: "AIM-54 Phoenix",
+                role: Long,
+                visual: Missile,
+                damage: 40.0,
+                cooldown: 1.5,
+                speed: 700.0,
+                acceleration: 350.0,
+                turn_rate: 120.0,
+                reach: 12.0,
+                lifetime: 8.0,
+            ),
+        ],
+        // Variants are provisional: the models are not tied to one.
+        aircraft: [
+            (
+                id: "f14",
+                name: "F-14 Tomcat",
+                variant: "F-14A",
+                engine_count: 2,        // as many as the model has
+                carrier_capable: true,
+                weapons: ["m61a1", "aim9", "aim7", "aim54"],    // everything it may carry
+                loadout: (              // what it starts with; a restart brings it back
+                    gun: "m61a1",
+                    missile: "aim9",
+                    missiles: 8,        // enemies have `enemy_missiles` of the section `combat`
+                ),
+            ),
+            (
+                id: "f16",
+                name: "F-16 Fighting Falcon",
+                variant: "F-16C",
+                engine_count: 1,
+                carrier_capable: false,
+                weapons: ["m61a1", "aim9", "aim120"],
+                loadout: (
+                    gun: "m61a1",
+                    missile: "aim9",
+                    missiles: 8,
+                ),
+            ),
+        ],
+    ),
+    combat: (                       // shared by all aircraft and all weapons
         player_health: 100.0,
         enemy_health: 100.0,
         hit_radius: 10.0,           // sphere around the aircraft centre; the jets are 15 and 19 m long
-
-        // --- Cannon, endless ammunition ---
-        fire_rate: 7.0,             // shots per second while the button is held
-        shot_damage: 8.0,           // health lost per hit
-        shot_speed: 900.0,          // added to the speed of the aircraft that fires
-        shot_lifetime: 1.4,         // seconds until a shot that hits nothing disappears; sets the range
 
         // --- Target selection and lock ---
         target_range: 6000.0,       // enemies up to this distance can be chosen
@@ -114,16 +207,8 @@
         lock_time: 0.8,             // seconds in the aim until the lock is complete
         lock_grace: 0.25,           // seconds out of the aim until it is lost
 
-        // --- Guided missiles, only for a locked target ---
-        missiles: 8,                // per flight, a restart brings them back
-        missile_damage: 40.0,       // health lost per hit
-        missile_cooldown: 1.5,      // seconds between two launches
-        missile_speed: 700.0,       // reached after the launch, which happens at the speed of the aircraft
-        missile_acceleration: 350.0,
-        missile_turn_rate: 120.0,   // degrees per second; lower = wider curves, easier to dodge
-        missile_reach: 12.0,        // metres added to the hit_radius: it need not touch its target
-        missile_lifetime: 8.0,      // seconds until it disappears, whatever it does
-        missile_linger: 0.5,        // the same after it has lost its target
+        // --- Guided missiles, only for a locked target; the values of each one are in `profiles` ---
+        missile_linger: 0.5,        // seconds until one disappears after it has lost its target
         missile_blast: 100.0,       // metres around flares that a missile explodes in; the closer, the more damage
         enemy_missiles: 2,          // of each enemy; what they do is in the section `enemy`
 
@@ -149,7 +234,7 @@
         clearance: 120.0,           // above ground and sea, higher than every building
         separation: 160.0,          // closer than this to anybody it turns away
 
-        // --- Attack with the cannon of the section `combat`: these values are the difficulty ---
+        // --- Attack with the gun of the section `profiles`: these values are the difficulty ---
         attackers: 1,               // so many at once at most, 0 = nobody ever fires
         attack_grace: 6.0,          // seconds after the start without any attack
         attack_range: 1400.0,       // from this distance on
@@ -165,7 +250,7 @@
         launch_warning: 1.5,        // seconds it aims visibly before the missile leaves
         launch_time: 1.5,           // only if the missile needs at least this long to the player: time for an answer
         launch_range: 2800.0,       // and not from further away than this
-        launch_speed: 480.0,        // slower than that of the player ...
+        launch_speed: 480.0,        // these three replace the values of its missile: slower than that of the player ...
         launch_turn_rate: 45.0,     // ... and in wider curves: a hard turn in time is enough
         launch_damage: 30.0,
         decoy_delay: 1.5,           // seconds until it notices a missile and releases flares; launch from close by

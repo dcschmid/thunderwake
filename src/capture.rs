@@ -220,13 +220,15 @@ fn print_missiles(
     released: Query<&Decoy, Added<Decoy>>,
     mut gone: RemovedComponents<Missile>,
     mut impacts: MessageReader<Impact>,
+    tuning: Res<Tuning>,
     player: Single<(&Rack, &Dispenser), With<Player>>,
 ) {
     let (rack, dispenser) = *player;
     for missile in &launched {
+        let weapon = &tuning.profiles.missile(missile.weapon()).id;
         match missile.team() {
-            Team::Player => println!("         missile launched, {} left", rack.left()),
-            Team::Enemy => println!("         enemy missile launched"),
+            Team::Player => println!("         missile launched, {} left, {weapon}", rack.left()),
+            Team::Enemy => println!("         enemy missile launched, {weapon}"),
         }
     }
     for decoy in &released {

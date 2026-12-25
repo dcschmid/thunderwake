@@ -628,7 +628,7 @@ mod tests {
     use crate::{
         aircraft::{Aircraft, Pose},
         camera,
-        combat::{self, Team, combatant},
+        combat::{self, Team, tests::equipped},
         input::Actions,
     };
 
@@ -1716,7 +1716,7 @@ mod tests {
                 Shown::new(&state),
                 Pose::default(),
                 state,
-                combatant(Team::Player, &Tuning::default().combat),
+                equipped(Team::Player, &Tuning::default()),
                 Transform::default(),
                 Visibility::default(),
             ));

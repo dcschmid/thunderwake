@@ -22,6 +22,7 @@ use crate::{
     flight::{self, Crashed, FlightState, Player},
     hud,
     missile::{self, Impact, Missile, Rack},
+    profile::AircraftProfile,
     target::{self, Targeting},
 };
 
@@ -58,21 +59,23 @@ impl Health {
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub struct HitRadius(pub f32);
 
-/// What makes an aircraft part of the fight, as new.
+/// What makes an aircraft part of the fight, as new and with the weapons of its profile.
 pub fn combatant(
     team: Team,
+    profile: &AircraftProfile,
     t: &CombatTuning,
 ) -> (Team, Health, HitRadius, Cannon, Rack, Dispenser) {
+    let loadout = profile.loadout;
     let (health, missiles, decoys) = match team {
-        Team::Player => (t.player_health, t.missiles, t.decoys),
+        Team::Player => (t.player_health, loadout.missiles, t.decoys),
         Team::Enemy => (t.enemy_health, t.enemy_missiles, t.enemy_decoys),
     };
     (
         team,
         Health(health),
         HitRadius(t.hit_radius),
-        Cannon::default(),
-        Rack::new(missiles),
+        Cannon::new(loadout.gun),
+        Rack::new(loadout.missile, missiles),
         Dispenser::new(decoys),
     )
 }
@@ -241,6 +244,7 @@ fn clear_air(
 pub fn reset(
     mut commands: Commands,
     tuning: Res<Tuning>,
+    flown: Res<Aircraft>,
     assets: Res<AssetServer>,
     targets: Res<TestTargets>,
     squadron: Res<Squadron>,
@@ -262,16 +266,19 @@ pub fn reset(
         encounter.restart(squadron.0.len());
     }
     commands.run_system_cached(clear_air);
-    commands
-        .entity(*player)
-        .insert(combatant(Team::Player, &tuning.combat));
+    commands.entity(*player).insert(combatant(
+        Team::Player,
+        tuning.profile(*flown),
+        &tuning.combat,
+    ));
     for entity in &others {
         commands.entity(entity).despawn();
     }
     for &(team, place) in &targets.0 {
-        *model = assets.load(GltfAssetLabel::Scene(0).from_asset(Aircraft::F16.model()));
+        let kind = Aircraft::F16;
+        *model = assets.load(GltfAssetLabel::Scene(0).from_asset(kind.model()));
         let mut target = commands.spawn((
-            combatant(team, &tuning.combat),
+            combatant(team, tuning.profile(kind), &tuning.combat),
             place,
             Visibility::default(),
             WorldAssetRoot(model.clone()),
@@ -286,7 +293,10 @@ pub fn reset(
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::tests::Session;
+    use crate::{
+        profile::{GunProfile, MissileProfile},
+        tests::Session,
+    };
 
     pub const PLACE: Vec3 = Vec3::new(-1385.0, 400.0, 4000.0);
 
@@ -300,6 +310,15 @@ pub mod tests {
     pub struct Log {
         pub hits: Vec<Hit>,
         pub crashes: usize,
+    }
+
+    /// The player in an F-14 and enemies in what they fly, as in a normal game.
+    pub fn equipped(team: Team, tuning: &Tuning) -> impl Bundle + use<> {
+        let kind = match team {
+            Team::Player => Aircraft::F14,
+            Team::Enemy => enemy::AIRCRAFT,
+        };
+        combatant(team, tuning.profile(kind), &tuning.combat)
     }
 
     impl Fight {
@@ -348,7 +367,7 @@ pub mod tests {
 
         pub fn spawn_at(&mut self, team: Team, position: Vec3) -> Entity {
             let bundle = (
-                combatant(team, &Tuning::default().combat),
+                equipped(team, &Tuning::default()),
                 Transform::from_translation(position),
             );
             self.game.app.world_mut().spawn(bundle).id()
@@ -361,6 +380,15 @@ pub mod tests {
 
         pub fn tuning(&mut self) -> Mut<'_, Tuning> {
             self.game.app.world_mut().resource_mut::<Tuning>()
+        }
+
+        /// The values of the gun and of the missile that the player has.
+        pub fn gun(&mut self) -> &mut GunProfile {
+            self.tuning().into_inner().gun_mut(Aircraft::F14)
+        }
+
+        pub fn missile(&mut self) -> &mut MissileProfile {
+            self.tuning().into_inner().missile_mut(Aircraft::F14)
         }
 
         pub fn request(&mut self, attacker: Entity, team: Team, target: Entity, amount: f32) {

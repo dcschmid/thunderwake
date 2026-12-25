@@ -84,6 +84,15 @@ impl Aircraft {
         }
     }
 
+    /// Engines of the model.
+    pub fn nozzles(self) -> u32 {
+        let nozzles = self
+            .nodes()
+            .iter()
+            .filter(|n| n.starts_with("anchor_nozzle"));
+        nozzles.count() as u32
+    }
+
     /// 0 = wings spread, 1 = swept. The real F-14 follows the Mach number; here 180 to 330 m/s.
     fn sweep(self, speed: f32) -> f32 {
         match self {
@@ -226,13 +235,15 @@ pub fn setup(
     assets: Res<AssetServer>,
 ) {
     let start = FlightState::start(&tuning.flight);
+    let profile = tuning.profile(*aircraft);
+    info!("flying {}", tuning.profiles.describe(profile));
     commands
         .spawn((
             Player,
             Shown::new(&start),
             Pose::neutral(*aircraft, start.speed),
             start,
-            combatant(Team::Player, &tuning.combat),
+            combatant(Team::Player, profile, &tuning.combat),
             Transform::default(),
             Visibility::default(),
         ))

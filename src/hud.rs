@@ -1290,7 +1290,7 @@ mod tests {
     fn missiles_are_counted_and_ready_means_ready() {
         let mut fight = Fight::new();
         assert_eq!(fight.missile_status(), "MISSILES 8  NO LOCK");
-        fight.tuning().combat.missile_damage = 1.0;
+        fight.missile().damage = 1.0;
         fight.game.place(PLACE + Vec3::Z * 2900.0, 0.0, 190.0);
         fight.game.tap(KeyCode::KeyK);
         fight.game.fly(0.5);

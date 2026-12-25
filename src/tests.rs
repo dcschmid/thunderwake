@@ -21,7 +21,7 @@ use super::*;
 use crate::{
     aircraft::{Aircraft, ModelProblem, Pose},
     camera::CameraMode,
-    combat::{Team, combatant},
+    combat::{Team, tests::equipped},
     flight::{FEET, KNOTS, Shown},
     hud::Readout,
     input::Controls,
@@ -108,7 +108,7 @@ impl Session {
             Shown::new(&start),
             Pose::default(),
             start,
-            combatant(Team::Player, &Tuning::default().combat),
+            equipped(Team::Player, &Tuning::default()),
             Transform::default(),
             Visibility::default(),
         ));
@@ -773,7 +773,7 @@ fn locking_and_launching_change_neither_the_flight_nor_the_picture() {
         let ahead = Vec3::new(-1385.0, 135.0, 4200.0);
         for place in [ahead, ahead + Vec3::X * 300.0] {
             s.app.world_mut().spawn((
-                combatant(Team::Enemy, &Tuning::default().combat),
+                equipped(Team::Enemy, &Tuning::default()),
                 Transform::from_translation(place),
             ));
         }
@@ -805,7 +805,7 @@ fn locking_and_launching_change_neither_the_flight_nor_the_picture() {
     let world = locking.app.world_mut();
     let rack = world.query_filtered::<&Rack, With<Player>>();
     let left = { rack }.single(world).unwrap().left();
-    let full = Tuning::default().combat.missiles;
+    let full = Tuning::default().profile(Aircraft::F14).loadout.missiles;
     assert!(left < full, "there was a launch");
 }
 

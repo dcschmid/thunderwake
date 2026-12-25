@@ -5,7 +5,11 @@ use std::{ops::RangeInclusive, path::PathBuf};
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use crate::{aircraft::Aircraft, enemy};
+use crate::{
+    aircraft::Aircraft,
+    enemy,
+    profile::{AircraftProfile, GunProfile, Profiles, ProfilesFile},
+};
 
 const DEFAULTS: &str = include_str!("../assets/config/tuning.ron");
 
@@ -16,6 +20,8 @@ pub struct Tuning {
     pub flight: FlightTuning,
     /// The values of the aircraft that all enemies fly.
     pub enemy_flight: FlightTuning,
+    /// Weapons, and what each aircraft is and carries.
+    pub profiles: Profiles,
     pub combat: CombatTuning,
     pub enemy: EnemyTuning,
     pub input: InputTuning,
@@ -31,6 +37,7 @@ pub struct Tuning {
 #[serde(deny_unknown_fields)]
 struct TuningFile {
     flight: FlightSets,
+    profiles: ProfilesFile,
     combat: CombatTuning,
     enemy: EnemyTuning,
     input: InputTuning,
@@ -82,30 +89,18 @@ pub struct FlightTuning {
     pub play_radius: f32,
 }
 
-/// Shared by all aircraft.
+/// Shared by all aircraft and all weapons. What belongs to one weapon is in its profile.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CombatTuning {
     pub player_health: f32,
     pub enemy_health: f32,
     pub hit_radius: f32,
-    pub fire_rate: f32,
-    pub shot_damage: f32,
-    pub shot_speed: f32,
-    pub shot_lifetime: f32,
     pub target_range: f32,
     pub lock_range: f32,
     pub lock_angle: f32,
     pub lock_time: f32,
     pub lock_grace: f32,
-    pub missiles: u32,
-    pub missile_damage: f32,
-    pub missile_cooldown: f32,
-    pub missile_speed: f32,
-    pub missile_acceleration: f32,
-    pub missile_turn_rate: f32,
-    pub missile_reach: f32,
-    pub missile_lifetime: f32,
     pub missile_linger: f32,
     pub missile_blast: f32,
     pub enemy_missiles: u32,
@@ -256,13 +251,24 @@ impl Tuning {
             ("", file.sound.limits()),
         ];
         for (set, limits) in sets {
-            for (name, value, allowed) in limits {
-                // Also false for NaN.
-                if !allowed.contains(&value) {
-                    let (from, to) = allowed.into_inner();
-                    return Err(format!("{set}{name} is {value}, allowed is {from} to {to}"));
-                }
+            check(set, limits)?;
+        }
+        let profiles = Profiles::read(file.profiles)?;
+        for profile in profiles.all() {
+            let id = &profile.id;
+            let aircraft = Aircraft::from_id(id).ok_or(format!("there is no aircraft \"{id}\""))?;
+            let (engines, nozzles) = (profile.engine_count, aircraft.nozzles());
+            if engines != nozzles {
+                return Err(format!(
+                    "{id}: engine_count is {engines}, its model has {nozzles}"
+                ));
             }
+        }
+        if let Some(missing) = Aircraft::ALL
+            .into_iter()
+            .find(|aircraft| profiles.aircraft(aircraft.id()).is_none())
+        {
+            return Err(format!("{} has no profile", missing.id()));
         }
         let set = |aircraft| match aircraft {
             Aircraft::F14 => &file.flight.f14,
@@ -272,6 +278,7 @@ impl Tuning {
             aircraft,
             flight: set(aircraft).clone(),
             enemy_flight: set(enemy::AIRCRAFT).clone(),
+            profiles,
             combat: file.combat,
             enemy: file.enemy,
             input: file.input,
@@ -281,9 +288,32 @@ impl Tuning {
             problem: None,
         })
     }
+
+    /// What this aircraft is and carries.
+    pub fn profile(&self, aircraft: Aircraft) -> &AircraftProfile {
+        let profile = self.profiles.aircraft(aircraft.id());
+        profile.expect("`parse` refuses a file without it")
+    }
+
+    /// The gun this aircraft starts with.
+    pub fn gun(&self, aircraft: Aircraft) -> &GunProfile {
+        self.profiles.gun(self.profile(aircraft).loadout.gun)
+    }
 }
 
-type Limits = Vec<(&'static str, f32, RangeInclusive<f32>)>;
+pub type Limits = Vec<(&'static str, f32, RangeInclusive<f32>)>;
+
+/// Refuses the first value outside of its limits, by its name and that of its set.
+pub fn check(set: &str, limits: Limits) -> Result<(), String> {
+    for (name, value, allowed) in limits {
+        // Also false for NaN.
+        if !allowed.contains(&value) {
+            let (from, to) = allowed.into_inner();
+            return Err(format!("{set}{name} is {value}, allowed is {from} to {to}"));
+        }
+    }
+    Ok(())
+}
 
 impl CombatTuning {
     fn limits(&self) -> Limits {
@@ -291,28 +321,11 @@ impl CombatTuning {
             ("player_health", self.player_health, 1.0..=100_000.0),
             ("enemy_health", self.enemy_health, 1.0..=100_000.0),
             ("hit_radius", self.hit_radius, 1.0..=100.0),
-            // At most one shot per tick. Together with the lifetime this also limits their number.
-            ("fire_rate", self.fire_rate, 0.1..=60.0),
-            ("shot_damage", self.shot_damage, 0.1..=100_000.0),
-            ("shot_speed", self.shot_speed, 100.0..=5000.0),
-            ("shot_lifetime", self.shot_lifetime, 0.1..=5.0),
             ("target_range", self.target_range, 100.0..=30_000.0),
             ("lock_range", self.lock_range, 100.0..=self.target_range),
             ("lock_angle", self.lock_angle, 1.0..=90.0),
             ("lock_time", self.lock_time, 0.01..=10.0),
             ("lock_grace", self.lock_grace, 0.0..=5.0),
-            ("missiles", self.missiles as f32, 0.0..=99.0),
-            ("missile_damage", self.missile_damage, 0.1..=100_000.0),
-            ("missile_cooldown", self.missile_cooldown, 0.0..=60.0),
-            ("missile_speed", self.missile_speed, 100.0..=5000.0),
-            (
-                "missile_acceleration",
-                self.missile_acceleration,
-                1.0..=100_000.0,
-            ),
-            ("missile_turn_rate", self.missile_turn_rate, 1.0..=720.0),
-            ("missile_reach", self.missile_reach, 0.0..=500.0),
-            ("missile_lifetime", self.missile_lifetime, 0.1..=30.0),
             ("missile_linger", self.missile_linger, 0.0..=5.0),
             ("missile_blast", self.missile_blast, 1.0..=1000.0),
             ("enemy_missiles", self.enemy_missiles as f32, 0.0..=99.0),
@@ -456,14 +469,42 @@ pub fn asset_dir() -> PathBuf {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::profile::MissileProfile;
 
     /// The built-in file with one value replaced, flight values in the set of this aircraft.
     fn with(aircraft: Aircraft, name: &str, value: &str) -> Result<Tuning, String> {
-        let set = DEFAULTS.find(&format!(" {}: (", aircraft.id())).unwrap();
+        let text = replaced(&format!(" {}: (", aircraft.id()), name, value);
+        Tuning::parse(&text, aircraft)
+    }
+
+    /// The text of the built-in file with another value for the first `name` after `place`.
+    pub fn replaced(place: &str, name: &str, value: &str) -> String {
+        let set = DEFAULTS.find(place).expect(place);
         let start = set + DEFAULTS[set..].find(&format!(" {name}: ")).expect(name) + name.len() + 3;
         let end = start + DEFAULTS[start..].find(',').unwrap();
-        let text = format!("{}{value}{}", &DEFAULTS[..start], &DEFAULTS[end..]);
-        Tuning::parse(&text, aircraft)
+        format!("{}{value}{}", &DEFAULTS[..start], &DEFAULTS[end..])
+    }
+
+    pub fn parse(text: &str) -> Result<Tuning, String> {
+        Tuning::parse(text, Aircraft::F14)
+    }
+
+    /// For tests that need a weapon with other values.
+    impl Tuning {
+        pub fn gun_mut(&mut self, aircraft: Aircraft) -> &mut GunProfile {
+            let id = self.profile(aircraft).loadout.gun;
+            self.profiles.gun_mut(id)
+        }
+
+        pub fn missile(&self, aircraft: Aircraft) -> &MissileProfile {
+            self.profiles
+                .missile(self.profile(aircraft).loadout.missile)
+        }
+
+        pub fn missile_mut(&mut self, aircraft: Aircraft) -> &mut MissileProfile {
+            let id = self.profile(aircraft).loadout.missile;
+            self.profiles.missile_mut(id)
+        }
     }
 
     #[test]
@@ -485,24 +526,12 @@ pub mod tests {
             ("player_health", "0.0"),
             ("enemy_health", "NaN"),
             ("hit_radius", "-8.0"),
-            ("fire_rate", "0.0"),
-            ("shot_damage", "-8.0"),
-            ("shot_speed", "inf"),
-            ("shot_lifetime", "60.0"),
             ("target_range", "inf"),
             // Further than an enemy can be chosen.
             ("lock_range", "7000.0"),
             ("lock_angle", "0.0"),
             ("lock_time", "0.0"),
             ("lock_grace", "-1.0"),
-            ("missiles", "1000"),
-            ("missile_damage", "0.0"),
-            ("missile_cooldown", "NaN"),
-            ("missile_speed", "0.0"),
-            ("missile_acceleration", "0.0"),
-            ("missile_turn_rate", "-90.0"),
-            ("missile_reach", "-1.0"),
-            ("missile_lifetime", "inf"),
             ("missile_linger", "-0.5"),
             ("missile_blast", "0.0"),
             ("enemy_missiles", "1000"),
@@ -581,6 +610,17 @@ pub mod tests {
                 for value in [*range.start(), *range.end()] {
                     if let Ok(tuning) = with(aircraft, name, &format!("{value:?}")) {
                         all.push((format!("{} {name} {value}", aircraft.id()), tuning));
+                    }
+                }
+            }
+            // The weapons it starts with.
+            let (gun, missile) = (tuning.gun(aircraft), tuning.missile(aircraft));
+            for (id, limits) in [(&gun.id, gun.limits()), (&missile.id, missile.limits())] {
+                for (name, _, range) in limits {
+                    for value in [*range.start(), *range.end()] {
+                        let text = replaced(&format!("id: \"{id}\""), name, &format!("{value:?}"));
+                        let tuning = Tuning::parse(&text, aircraft).unwrap();
+                        all.push((format!("{} {id} {name} {value}", aircraft.id()), tuning));
                     }
                 }
             }

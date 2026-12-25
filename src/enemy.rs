@@ -237,7 +237,7 @@ impl Pilot {
         dt: f32,
     ) -> Controls {
         let (f, t) = (&tuning.enemy_flight, &tuning.enemy);
-        let shot_speed = tuning.combat.shot_speed;
+        let shot_speed = tuning.gun(AIRCRAFT).speed;
         let (clearance, seconds) = self.caution(t);
         let (slope, way_out) = rising_ground(me, clearance, seconds, &ground);
         self.time += dt;
@@ -385,7 +385,7 @@ impl Pilot {
         tuning: &Tuning,
         dt: f32,
     ) {
-        let (t, shot_speed) = (&tuning.enemy, tuning.combat.shot_speed);
+        let (t, shot_speed) = (&tuning.enemy, tuning.gun(AIRCRAFT).speed);
         let chance = player.is_some_and(|player| self.chance(me, player, ground, tuning));
         let (near_enough, burst) = match self.weapon {
             Weapon::Cannon => (ALIGNED, t.burst_time),
@@ -426,7 +426,7 @@ impl Pilot {
         let closing = way.normalize_or_zero().dot(me.velocity() - player.velocity);
         let off = me
             .forward()
-            .angle_between(lead(me, player, tuning.combat.shot_speed));
+            .angle_between(lead(me, player, tuning.gun(AIRCRAFT).speed));
         let begun = self.attack.threat();
         let weapon = if begun {
             self.weapon
@@ -646,7 +646,7 @@ pub fn spawn(
                 Pose::neutral(AIRCRAFT, state.speed),
                 Transform::from_translation(position).with_rotation(state.rotation(f)),
                 state,
-                combatant(Team::Enemy, &tuning.combat),
+                combatant(Team::Enemy, tuning.profile(AIRCRAFT), &tuning.combat),
                 Visibility::default(),
             ))
             .with_children(|jet| {
@@ -778,7 +778,10 @@ pub mod tests {
     use crate::{
         GameState,
         cannon::{self, Shot},
-        combat::{DamageRequest, TestTargets, tests::Fight},
+        combat::{
+            DamageRequest, TestTargets,
+            tests::{Fight, equipped},
+        },
         config, effects,
         hud::AttackWarning,
         missile::{self, Impact},
@@ -846,7 +849,7 @@ pub mod tests {
             }
             let tuning = self.world.resource::<Tuning>().clone();
             let state = FlightState::at(player, 0.0, 200.0, &tuning.flight);
-            let combat = combatant(Team::Player, &tuning.combat);
+            let combat = equipped(Team::Player, &tuning);
             let place = Transform::default();
             self.player = self.world.spawn((Player, state, combat, place)).id();
             for (number, &(position, heading)) in places.iter().enumerate() {
@@ -854,7 +857,7 @@ pub mod tests {
                     Pilot::new(number as u32, &tuning.enemy),
                     Stick::default(),
                     FlightState::at(position, heading, 200.0, &tuning.enemy_flight),
-                    combatant(Team::Enemy, &tuning.combat),
+                    equipped(Team::Enemy, &tuning),
                     Transform::default(),
                 ));
             }
@@ -1272,9 +1275,10 @@ pub mod tests {
     /// The same, but without missiles. A restart brings them back.
     pub fn scramble(places: &[(Vec3, f32)]) -> Fight {
         let mut fight = scramble_armed(places);
+        let weapon = Tuning::default().profile(AIRCRAFT).loadout.missile;
         let world = fight.game.app.world_mut();
         for (mut rack, _) in world.query::<(&mut Rack, &Pilot)>().iter_mut(world) {
-            *rack = Rack::new(0);
+            *rack = Rack::new(weapon, 0);
         }
         fight
     }
@@ -1736,7 +1740,7 @@ pub mod tests {
                                 position: me.position,
                                 velocity: me.velocity(),
                             };
-                            let aim = lead(&state, player, tuning.combat.shot_speed);
+                            let aim = lead(&state, player, tuning.gun(AIRCRAFT).speed);
                             let off = state.forward().angle_between(aim).to_degrees();
                             // One degree for the tick in between.
                             let most = match pilot.weapon {
@@ -1782,7 +1786,7 @@ pub mod tests {
 
     /// The rules of a fair fight, for everything that was seen.
     fn assert_fair(seen: &[Seen], tuning: &Tuning, how: &str) {
-        let (c, t) = (&tuning.combat, &tuning.enemy);
+        let t = &tuning.enemy;
         // Less than two ticks.
         let nearly = 0.015;
         for a in seen {
@@ -1790,7 +1794,8 @@ pub mod tests {
             if let Some((fires, _)) = a.fires {
                 assert!(fires - a.from > t.warning_time - nearly, "{how}: {a:?}");
                 assert!(a.to - fires < t.burst_time + nearly, "{how}: {a:?}");
-                let most = (t.burst_time * c.fire_rate).ceil() as usize * t.attackers as usize;
+                let most = (t.burst_time * tuning.gun(AIRCRAFT).fire_rate).ceil() as usize
+                    * t.attackers as usize;
                 assert!((1..=most).contains(&a.shots), "{how}: {a:?}");
             } else {
                 assert_eq!(a.shots, 0, "{how}: {a:?}");
@@ -2070,7 +2075,7 @@ pub mod tests {
             assert_eq!(request.target, player, "through the friend, not into it");
             assert_eq!(Some(request.attacker), last);
             assert_eq!(request.team, Team::Enemy);
-            assert_eq!(request.amount, Tuning::default().combat.shot_damage);
+            assert_eq!(request.amount, Tuning::default().gun(AIRCRAFT).damage);
         }
     }
 
@@ -2272,7 +2277,7 @@ pub mod tests {
         assert_eq!(fight.game.state(), GameState::Crashed);
         assert_eq!(fight.game.screen(), Some("AIRCRAFT LOST".into()));
         assert_eq!(fight.enemies(), enemies, "nobody else was hurt");
-        let step = Tuning::default().combat.shot_damage;
+        let step = Tuning::default().gun(AIRCRAFT).damage;
         let mut left = 100.0;
         for hit in &fight.log().hits {
             left = f32::max(left - step, 0.0);

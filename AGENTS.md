@@ -46,6 +46,7 @@ is not part of the repository.
 | `src/main.rs` | plugins, order of the systems in a frame, game states, pause and restart |
 | `src/flight.rs` | `FlightState`, the one truth about the flight, and the crash |
 | `src/input.rs` | keyboard and gamepad to `Controls` (held) and `Actions` (pressed) |
+| `src/profile.rs` | what each aircraft is and carries, and the values of every weapon; checks them when the file is read |
 | `src/combat.rs` | teams, health, damage, destruction, reset; order of the fight within a tick |
 | `src/cannon.rs` | rate of fire, shots, hits |
 | `src/target.rs` | choosing a target and the lock; `Targeting::locked` for guided weapons |
@@ -84,8 +85,10 @@ is not part of the repository.
   After either one no hit counts any more. A flight without `--encounter` has no `Encounter` resource, so ask for `Option<Res<Encounter>>`.
 - **A pause stops virtual time**, and the fight with it. Use `Time`, not `Time<Real>`.
 - **A restart leaves nothing behind.** Whatever a feature creates is removed in `combat::reset` or `effects::reset`. A test counts the entities.
-- **New tuning values** need a field in `config.rs`, a limit, a commented line in `tuning.ron` and a case in the test for refused values. Both
-  aircraft share the values for combat; flight values exist once per aircraft.
+- **Weapons come from profiles.** What an aircraft carries is in the section `profiles` of `tuning.ron`. Everything that is fired knows its
+  weapon by a `GunId` or `MissileId`, and no code of the fight asks which aircraft it came from. All values are made up; only names of weapon families are real.
+- **New tuning values** need a field in `config.rs` (of weapons in `profile.rs`), a limit, a commented line in `tuning.ron` and a case in the test for refused values. Both
+  aircraft share the values in the section `combat`; flight values and profiles exist once per aircraft.
 - **New controls** use only free inputs, for keyboard and gamepad. Add them to the help panel, the README and the tests. Y and C always
   switch the camera, RB and Shift are the afterburner, X and R restart.
 

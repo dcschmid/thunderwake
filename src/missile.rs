@@ -10,12 +10,13 @@ use bevy::prelude::*;
 use crate::{
     cannon::{Scenery, entry},
     combat::{self, DamageRequest, Health, HitRadius, Team},
-    config::{CombatTuning, Tuning},
+    config::Tuning,
     decoy::Decoy,
     encounter::Encounter,
     enemy::Pilot,
     flight::{FlightState, Player},
     input::Actions,
+    profile::{MissileId, MissileProfile},
     target::Targeting,
 };
 
@@ -27,6 +28,7 @@ const BURST: f32 = 15.0;
 /// The missiles an aircraft still carries.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub struct Rack {
+    weapon: MissileId,
     left: u32,
     /// Seconds until the next one may leave.
     cooldown: f32,
@@ -42,8 +44,9 @@ pub enum Readiness {
 }
 
 impl Rack {
-    pub fn new(missiles: u32) -> Self {
+    pub fn new(weapon: MissileId, missiles: u32) -> Self {
         Self {
+            weapon,
             left: missiles,
             cooldown: 0.0,
         }
@@ -72,23 +75,24 @@ impl Rack {
         (owner, team): (Entity, Team),
         target: Entity,
         flight: &FlightState,
-        t: &CombatTuning,
+        t: &MissileProfile,
     ) -> impl Bundle + use<> {
         self.left -= 1;
-        self.cooldown = t.missile_cooldown;
+        self.cooldown = t.cooldown;
         let right = Vec3::new(flight.heading.cos(), 0.0, flight.heading.sin());
         let position = flight.position - right.cross(flight.forward()) * DROP;
         (
             Missile {
                 owner,
                 team,
+                weapon: self.weapon,
                 target: Some(target),
                 lure: None,
                 position,
                 direction: flight.forward(),
                 speed: flight.speed,
                 age: 0.0,
-                remaining: t.missile_lifetime,
+                remaining: t.lifetime,
             },
             Transform::from_translation(position),
             Visibility::default(),
@@ -100,6 +104,7 @@ impl Rack {
 pub struct Missile {
     owner: Entity,
     team: Team,
+    weapon: MissileId,
     /// The one it was launched at, and the only one it can hit. `None` once it has lost it.
     target: Option<Entity>,
     /// The burst it flies to since it was fooled. Then it has no target any more.
@@ -119,6 +124,10 @@ impl Missile {
         self.team
     }
 
+    pub fn weapon(&self) -> MissileId {
+        self.weapon
+    }
+
     pub fn age(&self) -> f32 {
         self.age
     }
@@ -136,6 +145,7 @@ impl Missile {
         Self {
             owner: Entity::PLACEHOLDER,
             team,
+            weapon: MissileId::FIRST,
             target: Some(target),
             lure: None,
             position,
@@ -166,7 +176,8 @@ pub fn launch(
     let (owner, flight, &team, mut rack) = player.into_inner();
     let ready = rack.readiness(targeting.locked().is_some()) == Readiness::Ready;
     if let Some(target) = targeting.locked().filter(|_| actions.launch && ready) {
-        commands.spawn(rack.launch((owner, team), target, flight, &tuning.combat));
+        let weapon = tuning.profiles.missile(rack.weapon);
+        commands.spawn(rack.launch((owner, team), target, flight, weapon));
     }
 }
 
@@ -179,7 +190,8 @@ pub fn enemies_launch(
 ) {
     for (owner, pilot, flight, &team, mut rack) in &mut enemies {
         if pilot.launches() && rack.readiness(true) == Readiness::Ready {
-            commands.spawn(rack.launch((owner, team), *player, flight, &tuning.combat));
+            let weapon = tuning.profiles.missile(rack.weapon);
+            commands.spawn(rack.launch((owner, team), *player, flight, weapon));
         }
     }
 }
@@ -208,8 +220,10 @@ pub fn fly(
         rack.cooldown = (rack.cooldown - dt).max(0.0);
     }
     for (entity, mut missile) in &mut missiles {
+        let weapon = tuning.profiles.missile(missile.weapon);
+        // The same weapon for both sides, but how dangerous it is to the player is a question of difficulty.
         let (top_speed, turn_rate, damage) = match missile.team {
-            Team::Player => (t.missile_speed, t.missile_turn_rate, t.missile_damage),
+            Team::Player => (weapon.speed, weapon.turn_rate, weapon.damage),
             Team::Enemy => (e.launch_speed, e.launch_turn_rate, e.launch_damage),
         };
         let from = missile.position;
@@ -229,7 +243,7 @@ pub fn fly(
             (hunted && *team != missile.team && health.alive() && ahead).then_some((
                 target,
                 centre,
-                radius.0 + t.missile_reach,
+                radius.0 + weapon.reach,
             ))
         });
         let lure = missile.lure.and_then(|burst| {
@@ -247,7 +261,7 @@ pub fn fly(
         }
         // Launched by something faster, it stays as fast.
         if missile.speed < top_speed {
-            missile.speed = (missile.speed + t.missile_acceleration * dt).min(top_speed);
+            missile.speed = (missile.speed + weapon.acceleration * dt).min(top_speed);
         }
         let way = missile.direction * missile.speed * dt;
         missile.position += way;
@@ -306,6 +320,7 @@ mod tests {
     use super::*;
     use crate::{
         GameState,
+        aircraft::Aircraft,
         combat::tests::{Fight, PLACE},
         landmarks::Obstacle,
         target::tests::{START, range},
@@ -316,6 +331,12 @@ mod tests {
     const FRAME_RATES: [f64; 5] = [8.0, 30.0, 60.0, 144.0, 240.0];
     /// What the player carries.
     const FULL: u32 = 8;
+
+    fn full() -> Rack {
+        let loadout = Tuning::default().profile(Aircraft::F14).loadout;
+        assert_eq!(loadout.missiles, FULL);
+        Rack::new(loadout.missile, FULL)
+    }
 
     /// Every tick of every missile, and when each was launched.
     #[derive(Resource, Default)]
@@ -392,7 +413,7 @@ mod tests {
             for key in [KeyL, KeyV] {
                 let mut fight = missile_range();
                 fight.game.fps = fps;
-                assert_eq!(fight.rack(), Rack::new(FULL));
+                assert_eq!(fight.rack(), full());
                 let target = fight.lock_on();
                 let flight = fight.game.flight();
                 fight.game.tap(key);
@@ -494,7 +515,7 @@ mod tests {
         for fps in FRAME_RATES {
             let mut fight = missile_range();
             fight.game.fps = fps;
-            fight.tuning().combat.missile_damage = 1.0;
+            fight.missile().damage = 1.0;
             fight.game.place(START + Vec3::Z * 1500.0, 0.0, 190.0);
             fight.lock_on();
             fight.game.hold(&[KeyL]);
@@ -513,7 +534,7 @@ mod tests {
         for fps in FRAME_RATES {
             let mut fight = missile_range();
             fight.game.fps = fps;
-            fight.tuning().combat.missile_damage = 1.0;
+            fight.missile().damage = 1.0;
             let target = fight.lock_on();
             // Hammering on the button, and never getting closer.
             for _ in 0..(14.0 * fps) as usize / 2 {
@@ -558,7 +579,8 @@ mod tests {
 
     #[test]
     fn it_turns_and_accelerates_within_its_limits() {
-        let t = Tuning::default().combat;
+        let tuning = Tuning::default();
+        let t = tuning.missile(Aircraft::F14);
         let from = PLACE + Vec3::new(0.0, 100.0, 1500.0);
         for (degrees, speed) in [(0.0, 190.0), (20.0, 285.0), (60.0, 470.0), (85.0, 900.0)] {
             for axis in [Vec3::Y, Vec3::X, Vec3::new(0.6, 0.8, 0.0)] {
@@ -575,15 +597,15 @@ mod tests {
                 let mut axis = Vec3::ZERO;
                 for &now in &fight.flown().ticks {
                     let turn = last.direction.angle_between(now.direction).to_degrees();
-                    assert!(turn <= t.missile_turn_rate * TICK + 0.05, "{what}: {turn}");
+                    assert!(turn <= t.turn_rate * TICK + 0.05, "{what}: {turn}");
                     // In one curve, without swinging from side to side.
                     let around = last.direction.cross(now.direction);
                     // The angle is only exact to 0.02 degrees, so 0.06 back and forth do not count.
                     assert!(axis.dot(around) >= -1e-6, "{what}");
                     axis = around;
                     let gain = now.speed - last.speed;
-                    assert!((-1e-3..=t.missile_acceleration * TICK + 1e-3).contains(&gain));
-                    assert!(now.speed <= t.missile_speed.max(speed) + 1e-3, "{what}");
+                    assert!((-1e-3..=t.acceleration * TICK + 1e-3).contains(&gain));
+                    assert!(now.speed <= t.speed.max(speed) + 1e-3, "{what}");
                     let step = now.position - last.position;
                     let expected = now.direction * now.speed * TICK;
                     assert!(step.distance(expected) < 2e-3, "{what}");
@@ -650,7 +672,7 @@ mod tests {
         for fps in [8.0, 60.0, 144.0] {
             let mut fight = missile_range();
             fight.game.fps = fps;
-            fight.tuning().combat.missile_cooldown = 0.0;
+            fight.missile().cooldown = 0.0;
             let target = fight.lock_on();
             for _ in 0..4 {
                 fight.game.tap(KeyL);
@@ -827,7 +849,7 @@ mod tests {
             (700.0, 60.0, 700.0),
         ] {
             let mut fight = missile_range();
-            fight.tuning().combat.missile_speed = speed;
+            fight.missile().speed = speed;
             let enemy = fight.enemy();
             fight.put(enemy, PLACE + Vec3::Z * target);
             fight.game.app.world_mut().spawn((
@@ -869,7 +891,7 @@ mod tests {
         let entities = fight.game.entities();
         for round in 0..12 {
             // The restart has read the values from the file again.
-            fight.tuning().combat.missile_damage = 1.0;
+            fight.missile().damage = 1.0;
             fight.game.place(START + Vec3::Z * 1000.0, 0.0, 190.0);
             fight.lock_on();
             for _ in 0..=round % 4 {
@@ -892,7 +914,7 @@ mod tests {
             fight.game.release(&[KeyL, KeyR, KeyW, KeyA, ShiftLeft]);
             assert_eq!(fight.game.state(), GameState::Flying);
             assert!(fight.missiles().is_empty(), "round {round}");
-            assert_eq!(fight.rack(), Rack::new(FULL), "round {round}");
+            assert_eq!(fight.rack(), full(), "round {round}");
             assert_eq!(fight.game.entities(), entities, "round {round}");
             let enemy = fight.enemy();
             assert_eq!(fight.health(enemy), Some(100.0), "round {round}");
@@ -910,7 +932,8 @@ mod tests {
             // A target without a pilot carries some and never launches one.
             let enemy = fight.enemy();
             let rack = *fight.game.app.world().get::<Rack>(enemy).unwrap();
-            assert_eq!(rack, Rack::new(2));
+            let weapon = Tuning::default().profile(Aircraft::F16).loadout.missile;
+            assert_eq!(rack, Rack::new(weapon, 2));
             fight.game.fly(3.0);
             assert!(fight.flown().launches.is_empty());
 
@@ -927,8 +950,8 @@ mod tests {
             assert_eq!(fight.health(fight.player), Some(70.0), "{fps} FPS");
             // It came as close as it has to, and not to where the aircraft was drawn.
             let gap = fight.flown().impacts[0].distance(fight.log().hits[0].position);
-            let t = Tuning::default().combat;
-            let near = t.hit_radius + t.missile_reach;
+            let t = Tuning::default();
+            let near = t.combat.hit_radius + t.missile(Aircraft::F16).reach;
             assert!((gap - near).abs() < 0.1, "{fps} FPS: {gap} m");
         }
     }

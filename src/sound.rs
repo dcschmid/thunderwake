@@ -343,7 +343,7 @@ mod tests {
         assert!((14..=15).contains(&heard.len()), "{}", heard.len());
 
         // As fast as the tuning allows, for a long time.
-        fight.tuning().combat.fire_rate = 60.0;
+        fight.gun().fire_rate = 60.0;
         fight.game.hold(&[KeyCode::KeyJ]);
         for _ in 0..300 {
             fight.game.frames(1);
