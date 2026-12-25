@@ -84,14 +84,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let uv = select(p.xz / 74.0, wall_uv, steep);
         let uv_dx = select(dx.xz / 74.0, wall_dx, steep);
         let uv_dy = select(dy.xz / 74.0, wall_dy, steep);
-        // Close up the fine layer dominates; larger turned layers take over with distance and
-        // break up the tiling on big walls.
-        let turn = mat2x2(0.187, 0.140, -0.140, 0.187);
+        // Close up the fine layer dominates. With distance two large ones take over. They are stretched
+        // along the fall of the wall and pushed about by noise, or they look like a pavement of huge stones.
         let grey = vec3(0.3, 0.6, 0.1);
-        let coarse = textureSampleGrad(rock_texture, detailed, turn * uv, turn * uv_dx, turn * uv_dy).rgb;
+        let fall = select(vec2(1.0, 1.0), vec2(1.0, 0.42), steep);
+        let push = vec2(medium - 0.5, broad - 0.5) * 1.3;
+        let turn_huge = mat2x2(0.071, -0.043, 0.043, 0.071);
+        var coarse = textureSampleGrad(rock_texture, detailed, turn_huge * (uv * fall - push), turn_huge * (uv_dx * fall), turn_huge * (uv_dy * fall)).rgb;
+        let share = 0.55 * smoothstep(0.08, 0.22, near);
+        if share > 0.0 {
+            let turn = mat2x2(0.187, 0.140, -0.140, 0.187);
+            let large = textureSampleGrad(rock_texture, detailed, turn * (uv * fall + push), turn * (uv_dx * fall), turn * (uv_dy * fall)).rgb;
+            coarse = mix(coarse, large, share);
+        }
         let close = near * near * near * smoothstep(0.25, 0.75, medium * 0.4 + fine * 0.8);
         var rock_sample = mix(vec3(dot(coarse, grey)), coarse, 0.25) / vec3(0.118, 0.112, 0.090);
-        rock_sample = mix(vec3(1.0), rock_sample, mix(0.45, 0.8, near));
+        rock_sample = mix(vec3(1.0), rock_sample, mix(0.6, 0.8, near));
         if close > 0.02 {
             let detail_sample = textureSampleGrad(rock_texture, detailed, uv, uv_dx, uv_dy).rgb;
             let sharp = mix(vec3(dot(detail_sample, grey)), detail_sample, 0.25) / vec3(0.118, 0.112, 0.090);

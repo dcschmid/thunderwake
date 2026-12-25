@@ -38,6 +38,8 @@ pub struct WaterExtension {
     coast: Handle<Image>,
     #[uniform(104)]
     settings: WaterSettings,
+    #[texture(105)]
+    coast_around: Handle<Image>,
 }
 
 #[derive(ShaderType, Clone, Debug)]
@@ -203,7 +205,8 @@ pub fn setup(
             },
             extension: WaterExtension {
                 noise: noise.0.clone(),
-                coast: coast.0.clone(),
+                coast: coast.map.clone(),
+                coast_around: coast.around.clone(),
                 settings: WaterSettings {
                     map_half: terrain::HALF,
                 },

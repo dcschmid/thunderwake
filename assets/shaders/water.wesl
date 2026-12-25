@@ -8,7 +8,7 @@ import bevy_pbr::render::{
 };
 
 struct WaterSettings {
-    /// Half the edge length of the area covered by the coast map, metres.
+    /// Half the edge length of the area covered by the coast map, metres. The map around it covers twice as much.
     map_half: f32,
 };
 
@@ -17,6 +17,12 @@ struct WaterSettings {
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var coast_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var clamped: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> settings: WaterSettings;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var coast_around_texture: texture_2d<f32>;
+
+/// 1 within a coast map, 0 beyond it, with a soft edge.
+fn within(uv: vec2<f32>) -> f32 {
+    return 1.0 - smoothstep(0.485, 0.5, max(abs(uv.x - 0.5), abs(uv.y - 0.5)));
+}
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -34,9 +40,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.N = normalize(vec3(tilt.x, 1.0, tilt.y));
 
     let map_uv = p / (2.0 * settings.map_half) + 0.5;
-    let coast = textureSample(coast_texture, clamped, map_uv);
-    let edge = max(abs(map_uv.x - 0.5), abs(map_uv.y - 0.5));
-    let on_map = 1.0 - smoothstep(0.485, 0.5, edge);
+    var coast = textureSampleLevel(coast_texture, clamped, map_uv, 0.0);
+    var on_map = within(map_uv);
+    if on_map < 1.0 {
+        // Beyond the map the coast goes on.
+        let around_uv = map_uv * 0.5 + 0.25;
+        coast = mix(textureSampleLevel(coast_around_texture, clamped, around_uv, 0.0), coast, on_map);
+        on_map = within(around_uv);
+    }
     let depth = mix(40.0, coast.r * 42.0 - 2.0, on_map);
     let sunlight = mix(1.0, coast.g, on_map);
 

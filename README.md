@@ -269,7 +269,7 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 333 passed (2026-12-25) |
+| `cargo test` | 337 passed (2026-12-25) |
 | Three hours of simulated fights with random input, pauses and restarts | no rule of the fight broken |
 | Encounter A and B, played by a program with real key events | won, lost, paused and restarted, always the same number of entities after a restart |
 | Encounter B at 1920x1080, everybody firing, with flares, VSync off, other programs running | 90 to 103 FPS on Radeon 890M, 119 to 132 FPS on RTX 5070 Laptop |
@@ -280,7 +280,7 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | 24 restarts from turns, crashes, pauses and the map edge | same start and same number of entities each time |
 | Fullscreen with VSync under Wayland (hidden KWin session) | steady 60 FPS |
 | One minute of random input, camera switches and restarts | no errors, longest frame 16 ms, memory steady at about 850 MiB |
-| NVIDIA RTX 5070 Laptop | runs, uses about 1.1 GB of graphics memory at 1920x1080 |
+| NVIDIA RTX 5070 Laptop | runs, uses about 1.3 GB of graphics memory at 1920x1080 |
 | Windows | code type-checks for Windows, **never built or started there** |
 
 ## Known limitations

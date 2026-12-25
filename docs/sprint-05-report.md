@@ -2,7 +2,7 @@
 
 The packages of this sprint are 05.1 to 05.9. It ends with the internal mini-release `v0.0.5`, which is a package of its own (05.9).
 
-Status: **05.1 built, checked and committed at Daniel's request on 2026-12-25.** Nobody has flown it by hand yet.
+Status: **05.1 and 05.2 built, checked and committed at Daniel's request on 2026-12-25.** Nobody has flown either by hand yet.
 
 ## 05.1 Environment art direction and level blockout
 
@@ -117,3 +117,115 @@ Each cell: average FPS / time of the 95 % frame in ms / share of frames over 16.
 | The carrier circles slowly and is a model of somebody else (CC BY 4.0). The plan asks for an own one that stands still. To be decided by Daniel: keep it, or build an own one | 05.3 |
 | 60 FPS on the Radeon 780M is not confirmed. The faster 890M does not hold it over the pass with default settings | 05.7 |
 | Whether the warning at the edge is early enough in the mountains, felt by a person | 05.6 |
+
+## 05.2 Terrain, coastline and surfaces
+
+The land now goes on beyond the edge of the map as if there were none, rock looks like rock, the mountains stand in groups, and what is seen is exactly what is hit. Flight, camera, controls, fights, ways and limits are the same.
+
+### What was there
+
+Pictures from 18 places before the first change showed that the land within the map was in order: smooth coast, surf, forest, meadows, snow. The crash already asked the real heights of land and sea
+(since Sprint 02), and solid buildings have their own boxes. So nothing was built anew. These were the faults:
+
+| Fault | Cause |
+|---|---|
+| At the edge of the map the beach jumped, surf and shallow water ended, trees stopped at a straight line, mountains turned into white domes | beyond the map there was one height every 384 m, no trees, no depth for the water and no shadows |
+| Sunlit walls looked like a pavement of stones as large as houses | one photo of stones, enlarged to 317 m, the same everywhere |
+| From high above all mountains looked alike | one height for all of them |
+| Beyond the map the crash asked another height than the one that was drawn | the picture had 384 m between two heights, the crash had none |
+| On the map picture and crash differed a little within each square of 12 m | two triangles are drawn, the crash asked a curved surface between four points |
+
+### What was changed
+
+| File | Change |
+|---|---|
+| `src/terrain.rs` | A second grid around the map, 49 x 49 km, one height every 24 m, with the same chunks, levels of detail, shading data and skirts. Trees as far beyond the map as they can be seen. The land at the horizon takes its slope from the land itself, so it has rock instead of domes. `height` follows the triangles that are drawn. Mountains in high and low groups. Fine levels are left out where nobody can come close |
+| `assets/shaders/terrain.wesl` | Rock far away from two sizes of the same photo, stretched down the wall and pushed about by noise |
+| `assets/shaders/water.wesl`, `src/environment.rs` | A second coast map for shallow water, surf and shadows beyond the map |
+| `docs/environment/` | Art direction and map as they are now |
+
+No new asset, dependency, control or tuning value. The five photos of the ground are the CC0 ones that were there.
+
+**The mountains.** Each has the shape it had, only its height is multiplied by 0.5 to 1.05, in groups about 6 km wide. The groups were placed so that the fjord and the pass keep their walls. Coast, islands, valleys, airfield, towns and all
+start places did not move.
+
+### Picture and crash
+
+The drawn ground and the ground of the crash were compared over the whole land of the map:
+
+| | Before | Now |
+|---|---|---|
+| Difference on the map | 0.4 m on average, over 1 m on 11 % of the land, up to 17 m on sharp ridges | none (below 0.05 m, `what_is_seen_is_what_is_hit`) |
+| Difference 12.4 km from the middle, beyond the map | 22 m on average, up to 116 m | none |
+
+Nothing was added to the crash itself: it still looks at every metre of the way, at sea level 0, at the boxes of solid buildings, and goes through the one `flight::crash`. `nobody_gets_through_the_ground` flies 6000 times with afterburner
+into mountains and sea from everywhere. What is only for the eye (trees, houses and more) is listed in the [art direction](environment/art-direction.md#solid-and-not-solid).
+
+Lower mountains also make the edge safer. Of 1800 flights over it at 300 m above the ground 47 are lost with the stick back at the warning, before it were 140. At 600 m it is 1 instead of 21.
+
+### Frame times, old against new
+
+1920x1080, VSync off, F-14, release build, same computer and power profile as the [baseline](#baseline). Old is the archive `v0.0.4.5`.
+
+Whole test flights gave no clear answer on the 890M: once the new program was faster, once 15 % slower, and each time the second of the two won. So both were flown eight times in the order old, new, new,
+old, old, new, new, old, for 25 seconds each, with hardly any other program running. Median time of a frame on the **Radeon 890M**, mean of four runs, in brackets the fastest and the slowest:
+
+| Leg | Old | New |
+|---|---|---|
+| `pass` | 12.8 ms (11.8 to 14.0) | 12.5 ms (12.1 to 13.1) |
+| `mountains` | 10.9 ms (9.9 to 12.3) | 10.9 ms (10.5 to 11.4) |
+| `islands` | 8.5 ms (7.7 to 9.9) | 8.0 ms (7.8 to 8.2) |
+| `high` | 9.1 ms (8.2 to 11.0) | 8.8 ms (8.5 to 9.1) |
+| `airfield` | 11.8 ms (11.4 to 12.2) | 12.0 ms (11.6 to 12.4) |
+
+**No measurable difference.** The same program varies more between two runs than old and new differ. In the one pair of whole flights without load from other programs the new one had 66 to 111 FPS on average, lowest at the pass, where 16 % of the frames took longer than
+16.8 ms. So low above land the 890M still does not hold 60 FPS all the time with default settings (05.7).
+
+**RTX 5070:** 135 to 153 FPS on all legs, before 134 to 156, one pair of whole flights.
+
+| What it costs | Old | New |
+|---|---|---|
+| Building the land at the start | 0.8 s | 2.1 to 2.5 s without load |
+| Graphics memory, RTX 5070 | 1124 MiB | 1270 MiB |
+| Entities in free flight | 1708 F-14, 1696 F-16 | 2051 F-14, 2039 F-16 |
+
+### Pictures
+
+![Before and after](environment/terrain-before-after.jpg)
+
+### QA report of 05.2
+
+| | |
+|---|---|
+| Version | `2c99bf1` with the changes of this package |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop, hidden window |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings`, `cargo build --release` | PASS |
+| `cargo test`: 345 tests, run in five parts at the same time | PASS, 337 passed, 0 failed, 8 ignored |
+| The two long searches over the new land: eight hours of flight of enemies, three hours of fights with random input | PASS, no enemy lost to a mountain, no rule broken |
+| Files of textures, models and shaders are found | PASS, no error of the game in any log |
+| 18 places before and after, eleven views close to the edge and straight down on it, F-14 and F-16 | PASS: no gap, no step, no double surface seen |
+| Edge in the north, north-east, west, south and in the east with afterburner, F-16 | PASS, back each time |
+| Crash with afterburner into a wall, into the sea and into land at the edge of the map | PASS, the wreck lies on the surface that is seen |
+| Restart: whole test flight, crashes, encounters | PASS, the same number of entities after each |
+| Fight: encounter A with the F-14, encounter B with the F-16, each won, lost, paused and restarted | PASS |
+| Frame times on 890M and RTX 5070 | PASS as a comparison: not slower than before. **60 FPS on the 890M: not stable at the pass** |
+| Shimmering in motion, seen by a person | **NOT RUN**, single pictures cannot show it |
+| Radeon 780M, Windows, physical gamepad | **NOT RUN**, not available |
+| Flight by a person | **NOT RUN**, up to Daniel |
+
+**FAIL:** none open.
+
+### Open points
+
+| Point | For |
+|---|---|
+| Whether the lower mountains in the west, north-east and east please. One line in `terrain::shape` (`group`) decides it | Daniel |
+| The start takes about 1.5 s longer, behind the title | 05.7, if it disturbs |
+| 150 MB more graphics memory | 05.7 |
+| Very close to a wall the photo of the rock looks stretched, and edges show where it changes from one side to the other | seen only in the last second before a crash, left as it is |
+| Trees, buildings, carrier and its wake | 05.3 |
+| The bright water in the south-west, haze | 05.4 |

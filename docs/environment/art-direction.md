@@ -1,6 +1,6 @@
 # The world of THUNDERWAKE: art direction and level
 
-The base for all packages of Sprint 05: what the world is, how big it is, how it should look, and what is only there for now. The packages
+The base for all packages of Sprint 05 (written in 05.1, land and materials as of 05.2): what the world is, how big it is, how it should look, and what is only there for now. The packages
 that follow change how the world looks. They do not move the places, ways and limits of this page without a reason in their report.
 
 **Decision:** the coast that is there since Sprint 02 stays, and there is one map. It already has everything the sprint asks for: open sea,
@@ -18,9 +18,11 @@ North is up. The picture shows 24.6 x 24.6 km, one pixel is 24 m. It is drawn fr
 | Axes | x to the east, y up, z to the **south**. Heading 0 is north, 90 east | `src/flight.rs` |
 | Unit | 1 unit is 1 m. 100 m/s are shown as 194 kt | |
 | Detailed map | 12,288 m from the middle to each side, one height every 12 m | `src/terrain.rs` |
+| Land around it | to 24,576 m, one height every 24 m, with trees as far as they can be seen. Nobody gets there, except for the first 121 m | the same |
+| Land at the horizon | to 34,560 m, one height every 384 m. At least 12 km away from everybody | the same |
 | Flying area | a circle of 11,200 m. Beyond it the autopilot turns back | `play_radius` |
 | Ceiling | 3200 m above the sea | `ceiling` |
-| Highest land in the flying area | 1986 m at (2412, -10932) | test `look_at_the_map` |
+| Highest land in the flying area | 2023 m at (-1464, -9924) | test `look_at_the_map` |
 | Land and sea in the flying area | 51 % and 49 % | the same |
 | Start | (-1385, 5700), 135 m, 190 m/s, heading 0 | `START_POSITION` |
 | Enemies of the encounters | A: (-1385, 450, -100), coming south. B: two more within 1200 m of it | `src/encounter.rs` |
@@ -44,7 +46,7 @@ At 285 m/s the ground passes at 285 m in a second. Whatever is smaller than abou
 |---|---|---|
 | **The bay** in the south | Open water with ten islands, wide sky. Room for fights | the carrier, the lighthouse on its small island, the steep east island (540 m) |
 | **The coastal plain** in the middle | Flat, forest and meadows, a long beach | the runway with its lights, the tower, three places with houses |
-| **Fjord and mountains** in the north | Water between walls, then rock and snow up to 1986 m | the bends of the fjord, the side arm, the pass, the green valley behind it |
+| **Fjord and mountains** in the north | Water between walls, then rock and snow up to 2023 m. High groups stand around the fjord and the pass, lower and greener land lies in the west, north-east and east | the bends of the fjord, the side arm, the pass, the green valley behind it |
 
 Who is lost finds the way by one rule: the sea is south, the mountains are north, and the airfield is between them.
 
@@ -54,7 +56,7 @@ Who is lost finds the way by one rule: the sea is south, the mountains are north
 |---|---|---|---|
 | Start to the fjord | white | 3.8 km | open sea |
 | Fjord, pass and the valley behind the airfield | yellow | 24.8 km | 670 m at (-1270, -8500) |
-| Side arm to the west | light blue | 8.5 km | 620 m at (-4740, -3380) |
+| Side arm to the west | light blue | 8.5 km | 610 m at (-4880, -3260) |
 
 A full turn needs 470 to 490 m at the speed of the start, 860 to 930 m at full throttle and 1420 to 2150 m with afterburner. So at the speed of the
 start both aircraft can turn around **anywhere** in the valleys, and nobody can be trapped. At full throttle the narrow places need a climb. No way
@@ -76,9 +78,9 @@ The F-14 at full throttle, 1800 flights over the edge in all directions, lost to
 
 | Height above the ground | Straight on, no autopilot | Autopilot, hands off | Autopilot, stick back at the warning |
 |---|---|---|---|
-| 100 m | 694 | 739 | 385 |
-| 300 m | 499 | 525 | 140 |
-| 600 m | 295 | 296 | 21 |
+| 100 m | 670 | 716 | 264 |
+| 300 m | 424 | 405 | 47 |
+| 600 m | 157 | 133 | 1 |
 
 So the autopilot is hardly more dangerous than flying on, and pulling up saves most flights. Nearly all that are lost with the stick back hit within two seconds, because the
 mountain was right in front of them already.
@@ -89,7 +91,7 @@ This is why the limits stay as they are. The numbers come from `cargo test look_
 
 | Solid: touching it is the end | Not solid: one flies through |
 |---|---|
-| ground and sea, at every place | trees |
+| ground and sea, at every place, also beyond the map: exactly the triangles that are drawn close up | trees |
 | tower and hangars of the airfield | houses and church towers, barracks, fuel tanks, radar dome, vehicles |
 | lighthouse | parked aircraft |
 | hull and island of the carrier | gates above the runway, clouds, smoke |
@@ -115,6 +117,19 @@ The average of each surface before light, as the shader has it today. New surfac
   surfaces.
 - The aircraft are grey. The ground below them is darker or clearly more coloured, never the same grey over a wide area.
 
+### Surfaces
+
+`assets/shaders/terrain.wesl` mixes five textures by height, slope and noise. Nothing is painted by hand.
+
+| Surface | Where | Size of the pattern |
+|---|---|---|
+| Sand | up to about 8 m above the sea, dark and shiny where it is wet | 23 m |
+| Meadow and forest floor | flat land, paler from 350 m up | 34 m close up, 171 m far away |
+| Rock | from a slope of about 30° on | 74 m close up. Far away 0.3 and 0.9 km, stretched down the walls and pushed about by noise, so that nobody sees the same stones again and again |
+| Snow | from about 860 m up, give or take 300 m, not on walls | 140 m |
+
+The sea is flat at height 0. It is turquoise where it is shallow, has surf along every coast, also beyond the map, and moves only by its light.
+
 ### Light
 
 - One sun from the west-south-west (bearing 240°), 34° high. It gives side light on the way north, which is where the flight begins, and long shadows in the valleys.
@@ -136,9 +151,6 @@ The horizon is always a clear line or a clear ridge. Haze separates the layers a
 
 | What | What is wrong with it | Replaced or decided in |
 |---|---|---|
-| Land beyond the detailed map | one height every 384 m: angular beaches, a straight coast, no trees behind a straight line, and in the north smooth white domes instead of rock | 05.2 |
-| The same land when somebody hits it | the crash asks the exact height, the picture shows the coarse one. Only the F-14 with afterburner gets there, for about 100 m, before the autopilot has turned it | 05.2 |
-| Thin yellow line in front of distant mountains | sand of the coarse land, seen from the side | 05.2 |
 | Trees | one kind, cones with five sides | 05.3 |
 | Houses, barracks, tower, hangars | plain boxes with roofs | 05.3 |
 | Aircraft parked on carrier and airfield | an older F-14 with another paint than ours | 05.3 |
@@ -146,6 +158,8 @@ The horizon is always a clear line or a clear ridge. Haze separates the layers a
 | End of the wake of the carrier | a dark rectangle in some views | 05.3 |
 | Sky, haze, the bright water in the south-west | a first setting | 05.4 |
 | Clouds | one simple kind | 05.5 |
+
+Replaced in 05.2: the coarse land right behind the edge of the map, where beach, surf, trees and rock stopped at a straight line, and the pavement of huge stones on the walls.
 
 ## The test flight
 

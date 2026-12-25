@@ -17,13 +17,16 @@ use bevy::{
 
 use crate::{environment::SUN_DIRECTION, landmarks, textures};
 
-/// Grid spacing in metres.
+/// Grid spacing in metres: of the map, and of the land around it that is only looked at.
 const SPACING: f32 = 12.0;
+const SPACING_AROUND: f32 = 24.0;
 const CHUNK_QUADS: usize = 128;
 const CHUNKS: usize = 16;
 const GRID: usize = CHUNKS * CHUNK_QUADS + 1;
-/// The detailed map spans -HALF..HALF on both axes.
+/// The detailed map spans -HALF..HALF on both axes, the land around it twice as far.
 pub const HALF: f32 = (GRID - 1) as f32 * SPACING * 0.5;
+/// Nobody gets farther away from the middle than this: `play_radius`, and the way until the autopilot has turned.
+const REACH: f32 = 13_300.0;
 
 pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainExtension>;
 
@@ -62,14 +65,25 @@ impl MaterialExtension for TreeExtension {
     }
 }
 
+/// `GRID` x `GRID` heights around the middle of the world.
+struct Grid {
+    spacing: f32,
+    heights: Vec<f32>,
+}
+
+/// The land, from the map to what is seen from its edge.
 #[derive(Resource)]
 pub struct Terrain {
-    heights: Vec<f32>,
+    map: Grid,
+    around: Grid,
 }
 
 /// Depth and mountain shadow for the water shader: R = depth (0..40 m), G = sunlight.
 #[derive(Resource, Clone)]
-pub struct CoastMap(pub Handle<Image>);
+pub struct CoastMap {
+    pub map: Handle<Image>,
+    pub around: Handle<Image>,
+}
 
 // ------------------------------------------------------------------------------------------------
 // Shape of the land. x = east, y = south, metres.
@@ -169,6 +183,9 @@ fn ridged(mut p: Vec2, octaves: u32) -> f32 {
     sum
 }
 
+/// No mountain is higher.
+const HIGHEST: f32 = 2100.0;
+
 /// Distance to a waypoint line and the interpolated floor height there.
 fn valley_distance(p: Vec2, line: &[Vec3]) -> (f32, f32) {
     line.windows(2)
@@ -200,7 +217,9 @@ pub fn shape(p: Vec2) -> f32 {
     if mountains > 0.0 && inland > -50.0 {
         let ridge = ridged(p / 3300.0 + warp * 0.16, 7);
         let cliffs = smooth(-50.0, 260.0, inland);
-        h += mountains * cliffs * (120.0 + 1750.0 * ridge.powf(1.55));
+        // High groups, as around the fjord and the pass, and lower, greener land between them.
+        let group = 0.5 + 0.55 * smooth(-0.35, 0.3, noise(p / 6200.0 + 3.1));
+        h += mountains * cliffs * (120.0 + 1750.0 * group * ridge.powf(1.55));
     }
 
     for &(x, z, radius, peak) in ISLANDS {
@@ -231,108 +250,144 @@ pub fn shape(p: Vec2) -> f32 {
     h.lerp(elevation, flat)
 }
 
-impl Terrain {
-    #[cfg(test)]
-    pub fn flat(height: f32) -> Self {
-        Self {
-            heights: vec![height; GRID * GRID],
-        }
-    }
-
-    pub fn generate() -> Self {
-        let mut heights = vec![0.0; GRID * GRID];
-        parallel_rows(&mut heights, GRID, |row, line| {
+impl Grid {
+    fn new(spacing: f32, height: impl Fn(Vec2) -> f32 + Sync) -> Self {
+        let mut grid = Self {
+            spacing,
+            heights: vec![0.0; GRID * GRID],
+        };
+        let half = grid.half();
+        parallel_rows(&mut grid.heights, GRID, |row, line| {
             for (column, h) in line.iter_mut().enumerate() {
-                *h = shape(grid_position(column, row));
+                *h = height(Vec2::new(column as f32, row as f32) * spacing - half);
             }
         });
-        Self { heights }
+        grid
     }
 
-    /// Bilinear height at a world position. Outside the detailed map the height function is used.
-    pub fn height(&self, x: f32, z: f32) -> f32 {
-        let gx = (x + HALF) / SPACING;
-        let gz = (z + HALF) / SPACING;
-        if gx < 0.0 || gz < 0.0 || gx >= (GRID - 1) as f32 || gz >= (GRID - 1) as f32 {
-            return shape(Vec2::new(x, z));
-        }
-        let (ix, iz) = (gx as usize, gz as usize);
-        let (fx, fz) = (gx - ix as f32, gz - iz as f32);
-        let top = self.at(ix, iz).lerp(self.at(ix + 1, iz), fx);
-        let bottom = self.at(ix, iz + 1).lerp(self.at(ix + 1, iz + 1), fx);
-        top.lerp(bottom, fz)
+    fn half(&self) -> f32 {
+        (GRID - 1) as f32 * self.spacing * 0.5
+    }
+
+    fn place(&self, column: usize, row: usize) -> Vec2 {
+        Vec2::new(column as f32, row as f32) * self.spacing - self.half()
     }
 
     fn at(&self, column: usize, row: usize) -> f32 {
         self.heights[row * GRID + column]
     }
 
-    fn at_clamped(&self, column: i32, row: i32) -> f32 {
-        let limit = GRID as i32 - 1;
-        self.at(
-            column.clamp(0, limit) as usize,
-            row.clamp(0, limit) as usize,
-        )
-    }
-
-    fn normal(&self, column: usize, row: usize) -> Vec3 {
-        let (c, r) = (column as i32, row as i32);
-        let dx = self.at_clamped(c - 1, r) - self.at_clamped(c + 1, r);
-        let dz = self.at_clamped(c, r - 1) - self.at_clamped(c, r + 1);
-        Vec3::new(dx, 2.0 * SPACING, dz).normalize()
-    }
-
-    /// 1 on open ground, lower in gullies and valley floors.
-    fn openness(&self, column: usize, row: usize) -> f32 {
-        let h = self.at(column, row);
-        let mut around = 0.0;
-        for (dx, dz) in [
-            (0, 1),
-            (1, 0),
-            (0, -1),
-            (-1, 0),
-            (1, 1),
-            (-1, 1),
-            (1, -1),
-            (-1, -1),
-        ] {
-            for step in [4, 14] {
-                around += self.at_clamped(column as i32 + dx * step, row as i32 + dz * step);
-            }
+    /// Height on the two triangles that are drawn for this cell close up, so what is seen is what is hit.
+    fn height(&self, p: Vec2) -> Option<f32> {
+        let cell = (p + self.half()) / self.spacing;
+        if cell.min_element() < 0.0 || cell.max_element() >= (GRID - 1) as f32 {
+            return None;
         }
-        (1.0 - (around / 16.0 - h) / 110.0).clamp(0.45, 1.0)
-    }
-
-    /// Soft mountain shadow at a point, 1 = full sun. Replaces far shadow maps.
-    fn sunlight(&self, column: usize, row: usize, height: f32) -> f32 {
-        let sun = -SUN_DIRECTION.normalize();
-        let rise = sun.y / sun.xz().length();
-        let step = sun.xz().normalize();
-        let (mut light, mut distance) = (1.0f32, 2.5f32);
-        while distance < 260.0 {
-            let c = column as f32 + step.x * distance;
-            let r = row as f32 + step.y * distance;
-            if c < 0.0 || r < 0.0 || c >= (GRID - 1) as f32 || r >= (GRID - 1) as f32 {
-                break;
-            }
-            let ray = height + 2.0 + rise * distance * SPACING;
-            if ray > 2100.0 {
-                break;
-            }
-            let clearance = ray - self.at(c as usize, r as usize);
-            light = light.min(0.5 + clearance / (distance * SPACING * 0.05));
-            if light <= 0.0 {
-                return 0.0;
-            }
-            distance *= 1.06;
-            distance += 0.6;
-        }
-        light.clamp(0.0, 1.0)
+        let (column, row) = (cell.x as usize, cell.y as usize);
+        let (x, z) = (cell.x.fract(), cell.y.fract());
+        let (right, below) = (self.at(column + 1, row), self.at(column, row + 1));
+        Some(if x + z < 1.0 {
+            let corner = self.at(column, row);
+            corner + (right - corner) * x + (below - corner) * z
+        } else {
+            let corner = self.at(column + 1, row + 1);
+            corner + (below - corner) * (1.0 - x) + (right - corner) * (1.0 - z)
+        })
     }
 }
 
-fn grid_position(column: usize, row: usize) -> Vec2 {
-    Vec2::new(column as f32 * SPACING - HALF, row as f32 * SPACING - HALF)
+impl Terrain {
+    #[cfg(test)]
+    pub fn flat(height: f32) -> Self {
+        let flat = |spacing| Grid {
+            spacing,
+            heights: vec![height; GRID * GRID],
+        };
+        Self {
+            map: flat(SPACING),
+            around: flat(SPACING_AROUND),
+        }
+    }
+
+    pub fn generate() -> Self {
+        let map = Grid::new(SPACING, shape);
+        // Below the map it only has to agree with it.
+        let around = Grid::new(SPACING_AROUND, |p| {
+            map.height(p).unwrap_or_else(|| shape(p))
+        });
+        Self { map, around }
+    }
+
+    /// Height of the ground at a world position, exactly as it is drawn close up.
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        let p = Vec2::new(x, z);
+        self.map
+            .height(p)
+            .or_else(|| self.around.height(p))
+            .unwrap_or_else(|| shape(p))
+    }
+
+    /// Height of the nearest point, for everything that looks at many of them. None beyond the land around the map.
+    fn nearest(&self, p: Vec2) -> Option<f32> {
+        for grid in [&self.map, &self.around] {
+            let cell = ((p + grid.half()) / grid.spacing).round();
+            if cell.min_element() >= 0.0 && cell.max_element() < GRID as f32 {
+                return Some(grid.at(cell.x as usize, cell.y as usize));
+            }
+        }
+        None
+    }
+
+    /// `reach`: how far to both sides the slope is measured.
+    fn normal(&self, p: Vec2, reach: f32) -> Vec3 {
+        let at = |p: Vec2| self.nearest(p).unwrap_or_else(|| shape(p));
+        let slope = |way: Vec2| at(p - way * reach) - at(p + way * reach);
+        Vec3::new(slope(Vec2::X), 2.0 * reach, slope(Vec2::Y)).normalize()
+    }
+
+    /// 1 on open ground, lower in gullies and valley floors.
+    fn openness(&self, p: Vec2, height: f32) -> f32 {
+        let mut around = 0.0;
+        for (dx, dz) in [
+            (0.0, 1.0),
+            (1.0, 0.0),
+            (0.0, -1.0),
+            (-1.0, 0.0),
+            (1.0, 1.0),
+            (-1.0, 1.0),
+            (1.0, -1.0),
+            (-1.0, -1.0),
+        ] {
+            for step in [48.0, 168.0] {
+                around += self.nearest(p + Vec2::new(dx, dz) * step).unwrap_or(height);
+            }
+        }
+        (1.0 - (around / 16.0 - height) / 110.0).clamp(0.45, 1.0)
+    }
+
+    /// Soft mountain shadow at a point, 1 = full sun. Replaces far shadow maps.
+    fn sunlight(&self, p: Vec2, height: f32) -> f32 {
+        let sun = -SUN_DIRECTION.normalize();
+        let rise = sun.y / sun.xz().length();
+        let step = sun.xz().normalize();
+        let (mut light, mut distance) = (1.0f32, 30.0f32);
+        while distance < 3100.0 {
+            let ray = height + 2.0 + rise * distance;
+            if ray > HIGHEST {
+                break;
+            }
+            let Some(ground) = self.nearest(p + step * distance) else {
+                break;
+            };
+            let clearance = ray - ground;
+            light = light.min(0.5 + clearance / (distance * 0.05));
+            if light <= 0.0 {
+                return 0.0;
+            }
+            distance = distance * 1.06 + 7.2;
+        }
+        light.clamp(0.0, 1.0)
+    }
 }
 
 /// 0 = bare, 1 = dense forest.
@@ -365,22 +420,26 @@ fn parallel_rows<T: Send>(data: &mut [T], width: usize, work: impl Fn(usize, &mu
 // Meshes
 
 /// Per vertex shading inputs: forest cover, openness, sunlight, cleared land.
-fn vertex_data(terrain: &Terrain) -> Vec<[f32; 4]> {
+fn vertex_data(terrain: &Terrain, grid: &Grid) -> Vec<[f32; 4]> {
     let mut data = vec![[0.0; 4]; GRID * GRID];
     parallel_rows(&mut data, GRID, |row, line| {
         for (column, out) in line.iter_mut().enumerate() {
-            let height = terrain.at(column, row);
+            let p = grid.place(column, row);
+            if grid.spacing > SPACING && p.abs().max_element() < HALF {
+                // Below the map.
+                continue;
+            }
+            let height = grid.at(column, row);
             if height < -8.0 {
                 *out = [0.0, 1.0, 1.0, 0.0];
                 continue;
             }
-            let p = grid_position(column, row);
-            let normal = terrain.normal(column, row);
+            let normal = terrain.normal(p, grid.spacing);
             let slope = normal.xz().length() / normal.y;
             *out = [
                 forest_density(p, height, slope),
-                terrain.openness(column, row),
-                terrain.sunlight(column, row, height),
+                terrain.openness(p, height),
+                terrain.sunlight(p, height),
                 landmarks::cleared_land(p),
             ];
         }
@@ -389,16 +448,23 @@ fn vertex_data(terrain: &Terrain) -> Vec<[f32; 4]> {
 }
 
 /// One chunk at `step` grid cells per quad, relative to the chunk centre, with a skirt that hides
-/// the cracks between neighbouring levels of detail.
-fn chunk_mesh(terrain: &Terrain, data: &[[f32; 4]], cx: usize, cz: usize, step: usize) -> Mesh {
+/// the cracks between neighbouring levels of detail and at the edge of the map.
+fn chunk_mesh(
+    terrain: &Terrain,
+    grid: &Grid,
+    data: &[[f32; 4]],
+    (cx, cz): (usize, usize),
+    step: usize,
+) -> Mesh {
     let side = CHUNK_QUADS / step + 1;
-    let centre = chunk_centre(cx, cz);
+    let centre = chunk_centre(grid, cx, cz);
     let (mut positions, mut normals, mut colors) = (vec![], vec![], vec![]);
     let mut push = |i: usize, j: usize, drop: f32| {
         let (column, row) = (cx * CHUNK_QUADS + i * step, cz * CHUNK_QUADS + j * step);
-        let p = grid_position(column, row) - centre.xz();
-        positions.push([p.x, terrain.at(column, row) - drop, p.y]);
-        normals.push(terrain.normal(column, row).to_array());
+        let place = grid.place(column, row);
+        let p = place - centre.xz();
+        positions.push([p.x, grid.at(column, row) - drop, p.y]);
+        normals.push(terrain.normal(place, grid.spacing).to_array());
         colors.push(data[row * GRID + column]);
     };
     for j in 0..side {
@@ -415,7 +481,7 @@ fn chunk_mesh(terrain: &Terrain, data: &[[f32; 4]], cx: usize, cz: usize, step: 
         }
     }
     let last = side - 1;
-    let skirt = 6.0 * step as f32;
+    let skirt = skirt(grid, step);
     let edges: [(&dyn Fn(usize) -> (usize, usize), bool); 4] = [
         (&|k| (k, 0), true),
         (&|k| (k, last), false),
@@ -452,41 +518,71 @@ fn chunk_mesh(terrain: &Terrain, data: &[[f32; 4]], cx: usize, cz: usize, step: 
     .with_inserted_indices(Indices::U32(indices))
 }
 
-fn chunk_centre(cx: usize, cz: usize) -> Vec3 {
+/// How deep the skirt of a chunk hangs down, deeper than any crack beside it.
+fn skirt(grid: &Grid, step: usize) -> f32 {
+    40.0 + 0.5 * step as f32 * grid.spacing
+}
+
+fn chunk_centre(grid: &Grid, cx: usize, cz: usize) -> Vec3 {
     let half = CHUNK_QUADS / 2;
-    let p = grid_position(cx * CHUNK_QUADS + half, cz * CHUNK_QUADS + half);
+    let p = grid.place(cx * CHUNK_QUADS + half, cz * CHUNK_QUADS + half);
     Vec3::new(p.x, 0.0, p.y)
 }
 
-/// Coarse land beyond the playable map, so mountains and coast continue to the horizon.
-fn backdrop_mesh() -> Mesh {
+/// Up to which distance of its centre a chunk of the map is drawn with 1, 2, 4 and 8 cells per quad. Chunks of the land
+/// around are twice as large, and so are their distances.
+const LEVELS: [(usize, f32); 4] = [(1, 2100.0), (2, 4200.0), (4, 8500.0), (8, 1.0e6)];
+
+/// The levels of a chunk that can ever be seen, with their distances. Nobody comes close to the corners of the map
+/// and the far land, so there the fine ones are left out.
+fn levels(grid: &Grid, centre: Vec3) -> Vec<(usize, Range<f32>)> {
+    let nearest = centre.length() - REACH;
+    let mut start = 0.0;
+    LEVELS
+        .into_iter()
+        .map(|(step, end)| (step, end * grid.spacing / SPACING))
+        .filter(|(_, end)| *end > nearest)
+        .map(|(step, end)| (step, std::mem::replace(&mut start, end)..end))
+        .collect()
+}
+
+/// Whether a chunk of the land around lies below the map.
+fn below_the_map(grid: &Grid, centre: Vec3) -> bool {
+    grid.spacing > SPACING && centre.abs().max_element() < HALF
+}
+
+/// Coarse land beyond everything else, so mountains and coast continue to the horizon.
+fn backdrop_mesh(inner: f32) -> Mesh {
     const CELL: f32 = 384.0;
     const SIDE: usize = 181;
     let origin = -(SIDE as f32 - 1.0) * 0.5 * CELL;
     let place = |i: usize| origin + i as f32 * CELL;
-    let mut heights = vec![0.0; SIDE * SIDE];
-    parallel_rows(&mut heights, SIDE, |j, line| {
-        for (i, h) in line.iter_mut().enumerate() {
-            *h = shape(Vec2::new(place(i), place(j)));
+    let mut points = vec![(0.0, Vec3::Y); SIDE * SIDE];
+    parallel_rows(&mut points, SIDE, |j, line| {
+        for (i, point) in line.iter_mut().enumerate() {
+            let p = Vec2::new(place(i), place(j));
+            // The slope of the land itself. That of the wide cells would turn every rock into a gentle hill with snow.
+            let slope =
+                |way: Vec2| shape(p - way * SPACING_AROUND) - shape(p + way * SPACING_AROUND);
+            let normal = Vec3::new(slope(Vec2::X), 2.0 * SPACING_AROUND, slope(Vec2::Y));
+            *point = (shape(p), normal.normalize());
         }
     });
-    let at = |i: usize, j: usize| heights[j.min(SIDE - 1) * SIDE + i.min(SIDE - 1)];
+    let at = |i: usize, j: usize| points[j * SIDE + i].0;
     let (mut positions, mut normals, mut colors, mut indices) = (vec![], vec![], vec![], vec![]);
     for j in 0..SIDE {
         for i in 0..SIDE {
             let (x, z, h) = (place(i), place(j), at(i, j));
-            // Tuck the inner rim under the detailed map.
-            let inside = x.abs().max(z.abs()) < HALF + 1.0;
+            // Tuck the inner rim under the finer land.
+            let inside = x.abs().max(z.abs()) < inner + 1.0;
             positions.push([x, if inside { h - 25.0 } else { h }, z]);
-            let dx = at(i.saturating_sub(1), j) - at(i + 1, j);
-            let dz = at(i, j.saturating_sub(1)) - at(i, j + 1);
-            let normal = Vec3::new(dx, 2.0 * CELL, dz).normalize();
+            let normal = points[j * SIDE + i].1;
             normals.push(normal.to_array());
             let slope = normal.xz().length() / normal.y;
             colors.push([forest_density(Vec2::new(x, z), h, slope), 0.9, 1.0, 0.0]);
             if i + 1 < SIDE && j + 1 < SIDE {
                 let covered =
-                    place(i).min(place(j)) >= -HALF && place(i + 1).max(place(j + 1)) <= HALF;
+                    place(i).min(place(j)) >= -inner && place(i + 1).max(place(j + 1)) <= inner;
                 let a = (j * SIDE + i) as u32;
                 let (b, c, d) = (a + 1, a + SIDE as u32, a + SIDE as u32 + 1);
                 if !covered
@@ -511,14 +607,15 @@ fn backdrop_mesh() -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
-/// All trees of one chunk in a single mesh: two stacked five-sided cones per conifer.
-fn forest_mesh(terrain: &Terrain, data: &[[f32; 4]], cx: usize, cz: usize) -> Option<Mesh> {
+/// All trees of one square as large as a chunk of the map in a single mesh: two stacked five-sided cones per conifer.
+/// `cx` and `cz` count like the chunks of the map and go on beyond it.
+fn forest_mesh(terrain: &Terrain, cx: i32, cz: i32) -> Option<Mesh> {
     const SIDES: usize = 5;
     const CELL: f32 = 21.0;
-    let size = CHUNK_QUADS as f32 * SPACING;
-    let centre = chunk_centre(cx, cz);
+    let size = FOREST;
+    let centre = forest_centre(cx, cz);
     let cells = (size / CELL) as usize;
-    let mut random = crate::Random::new((cx * 97 + cz * 7919 + 13) as u64);
+    let mut random = crate::Random::new((cx * 97 + cz * 7919 + 13) as i64 as u64);
     let (mut positions, mut normals, mut colors, mut indices) = (vec![], vec![], vec![], vec![]);
 
     for j in 0..cells {
@@ -538,8 +635,7 @@ fn forest_mesh(terrain: &Terrain, data: &[[f32; 4]], cx: usize, cz: usize) -> Op
                 continue;
             }
             let base = Vec3::new(local.x, h - 1.0, local.y);
-            let cell = ((p + HALF) / SPACING).round().as_uvec2();
-            let sunlight = data[cell.y as usize * GRID + cell.x as usize][2];
+            let sunlight = terrain.sunlight(p, h);
             let dark = Vec3::new(0.020, 0.043, 0.017).lerp(Vec3::new(0.052, 0.078, 0.024), tint);
             for (bottom, top, radius, light) in [(1.5, 13.0, 5.2, 0.75), (8.0, 21.0, 3.6, 1.15)] {
                 let start = positions.len() as u32;
@@ -574,14 +670,32 @@ fn forest_mesh(terrain: &Terrain, data: &[[f32; 4]], cx: usize, cz: usize) -> Op
     })
 }
 
-fn coast_map(terrain: &Terrain) -> Image {
+const FOREST: f32 = CHUNK_QUADS as f32 * SPACING;
+
+fn forest_centre(cx: i32, cz: i32) -> Vec3 {
+    let at = |c: i32| (c as f32 + 0.5) * FOREST - HALF;
+    Vec3::new(at(cx), 0.0, at(cz))
+}
+
+fn coast_map(terrain: &Terrain, grid: &Grid) -> Image {
     const SIZE: usize = GRID - 1;
     let mut pixels = vec![[0u8; 2]; SIZE * SIZE];
     parallel_rows(&mut pixels, SIZE, |row, line| {
         for (column, out) in line.iter_mut().enumerate() {
-            let depth = -terrain.at(column, row);
+            // The middle of the texel, between four points.
+            let p = grid.place(column, row) + grid.spacing * 0.5;
+            if grid.spacing > SPACING && p.abs().max_element() < HALF * 0.95 {
+                // The shader never looks below the map, only at its rim.
+                continue;
+            }
+            let corners = [(0, 0), (1, 0), (0, 1), (1, 1)];
+            let sum: f32 = corners
+                .map(|(x, z)| grid.at(column + x, row + z))
+                .iter()
+                .sum();
+            let depth = sum * -0.25;
             let light = if depth > -4.0 {
-                terrain.sunlight(column, row, 0.0)
+                terrain.sunlight(p, 0.0)
             } else {
                 1.0
             };
@@ -633,8 +747,10 @@ pub fn setup(
 ) {
     let started = std::time::Instant::now();
     let terrain = Terrain::generate();
-    let data = vertex_data(&terrain);
-    commands.insert_resource(CoastMap(images.add(coast_map(&terrain))));
+    commands.insert_resource(CoastMap {
+        map: images.add(coast_map(&terrain, &terrain.map)),
+        around: images.add(coast_map(&terrain, &terrain.around)),
+    });
 
     let material = materials.add(ExtendedMaterial {
         base: StandardMaterial {
@@ -660,43 +776,64 @@ pub fn setup(
         extension: TreeExtension {},
     });
 
-    // Build chunk meshes on all cores: (chunk, ground levels of detail, trees).
-    type Chunk = Option<(Vec3, Vec<Mesh>, Option<Mesh>)>;
-    let mut chunks: Vec<Chunk> = (0..CHUNKS * CHUNKS).map(|_| None).collect();
-    parallel_rows(&mut chunks, 1, |index, slot| {
-        let (cx, cz) = (index % CHUNKS, index / CHUNKS);
-        let above_water = (cz * CHUNK_QUADS..=(cz + 1) * CHUNK_QUADS).any(|row| {
-            let start = row * GRID + cx * CHUNK_QUADS;
-            terrain.heights[start..=start + CHUNK_QUADS]
-                .iter()
-                .any(|h| *h > -4.0)
+    // Build all meshes on all cores: chunks of the ground with their levels of detail, then the trees.
+    for grid in [&terrain.map, &terrain.around] {
+        let data = vertex_data(&terrain, grid);
+        let mut chunks: Vec<Vec<(Mesh, Range<f32>)>> = Vec::new();
+        chunks.resize_with(CHUNKS * CHUNKS, Vec::new);
+        parallel_rows(&mut chunks, 1, |index, slot| {
+            let (cx, cz) = (index % CHUNKS, index / CHUNKS);
+            let centre = chunk_centre(grid, cx, cz);
+            let above_water = || {
+                (cz * CHUNK_QUADS..=(cz + 1) * CHUNK_QUADS).any(|row| {
+                    let start = row * GRID + cx * CHUNK_QUADS;
+                    grid.heights[start..=start + CHUNK_QUADS]
+                        .iter()
+                        .any(|h| *h > -4.0)
+                })
+            };
+            if !below_the_map(grid, centre) && above_water() {
+                slot[0] = levels(grid, centre)
+                    .into_iter()
+                    .map(|(step, range)| (chunk_mesh(&terrain, grid, &data, (cx, cz), step), range))
+                    .collect();
+            }
         });
-        if above_water {
-            let levels = [1, 2, 4, 8].map(|step| chunk_mesh(&terrain, &data, cx, cz, step));
-            slot[0] = Some((
-                chunk_centre(cx, cz),
-                levels.into(),
-                forest_mesh(&terrain, &data, cx, cz),
-            ));
+        for (index, levels) in chunks.into_iter().enumerate() {
+            let centre = chunk_centre(grid, index % CHUNKS, index / CHUNKS);
+            for (mesh, range) in levels {
+                commands.spawn((
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(material.clone()),
+                    Transform::from_translation(centre),
+                    abrupt(range),
+                ));
+            }
+        }
+    }
+
+    const TREE_DISTANCE: f32 = 4300.0;
+    // As many squares beyond the map on each side.
+    const BEYOND: i32 = 4;
+    const SIDE: i32 = CHUNKS as i32 + 2 * BEYOND;
+    let square = |index: usize| {
+        let index = index as i32;
+        (index % SIDE - BEYOND, index / SIDE - BEYOND)
+    };
+    let mut forests: Vec<Option<Mesh>> = (0..SIDE * SIDE).map(|_| None).collect();
+    parallel_rows(&mut forests, 1, |index, slot| {
+        let (cx, cz) = square(index);
+        if forest_centre(cx, cz).length() < REACH + TREE_DISTANCE {
+            slot[0] = forest_mesh(&terrain, cx, cz);
         }
     });
-
-    const LEVELS: [Range<f32>; 4] = [0.0..2100.0, 2100.0..4200.0, 4200.0..8500.0, 8500.0..1.0e6];
-    const TREE_DISTANCE: f32 = 4300.0;
-    for (centre, levels, trees) in chunks.into_iter().flatten() {
-        for (mesh, range) in levels.into_iter().zip(LEVELS) {
-            commands.spawn((
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(material.clone()),
-                Transform::from_translation(centre),
-                abrupt(range),
-            ));
-        }
-        if let Some(mesh) = trees {
+    for (index, mesh) in forests.into_iter().enumerate() {
+        let (cx, cz) = square(index);
+        if let Some(mesh) = mesh {
             commands.spawn((
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(tree_material.clone()),
-                Transform::from_translation(centre),
+                Transform::from_translation(forest_centre(cx, cz)),
                 VisibilityRange {
                     start_margin: 0.0..0.0,
                     end_margin: TREE_DISTANCE - 700.0..TREE_DISTANCE,
@@ -706,7 +843,7 @@ pub fn setup(
         }
     }
     commands.spawn((
-        Mesh3d(meshes.add(backdrop_mesh())),
+        Mesh3d(meshes.add(backdrop_mesh(terrain.around.half()))),
         MeshMaterial3d(material),
         NotShadowCaster,
     ));
@@ -827,8 +964,11 @@ mod tests {
                     assert!(terrain.height(p.x, p.z) < 0.0, "land at {p}");
                 }
             }
-            for (index, height) in terrain.heights.iter().enumerate() {
-                let p = grid_position(index % GRID, index / GRID);
+            // Or shadows end too early.
+            let mut all = terrain.map.heights.iter().chain(&terrain.around.heights);
+            assert!(all.all(|height| *height < HIGHEST));
+            for (index, height) in terrain.map.heights.iter().enumerate() {
+                let p = terrain.map.place(index % GRID, index / GRID);
                 assert!(
                     p.length() > t.play_radius + 1300.0 || *height < t.ceiling - 1000.0,
                     "{height:.0} m at {p}"
@@ -842,14 +982,15 @@ mod tests {
     #[ignore = "draws screenshots/map.png and prints sizes, after changes of the land"]
     fn look_at_the_map() {
         let terrain = Terrain::generate();
-        let data = vertex_data(&terrain);
+        let map = &terrain.map;
+        let data = vertex_data(&terrain, map);
         const STEP: usize = 2;
         const SIZE: usize = (GRID - 1) / STEP;
         let mut pixels = vec![[0u8; 4]; SIZE * SIZE];
         for (index, pixel) in pixels.iter_mut().enumerate() {
             let (column, row) = (index % SIZE * STEP, index / SIZE * STEP);
-            let height = terrain.at(column, row);
-            let normal = terrain.normal(column, row);
+            let height = map.at(column, row);
+            let normal = terrain.normal(map.place(column, row), SPACING);
             let [forest, _, _, cleared] = data[row * GRID + column];
             let color = if height < 0.0 {
                 Vec3::new(0.60, 0.76, 0.80)
@@ -885,14 +1026,14 @@ mod tests {
 
         let radius = both()[0].play_radius;
         let highest = (0..GRID * GRID)
-            .map(|i| (terrain.heights[i], grid_position(i % GRID, i / GRID)))
+            .map(|i| (map.heights[i], map.place(i % GRID, i / GRID)))
             .filter(|(_, p)| p.length() < radius)
             .max_by_key(|(height, _)| FloatOrd(*height))
             .unwrap();
         println!("highest land {highest:?}");
         let above_sea = |p: Vec2| terrain.height(p.x, p.y) > 0.0;
         let inside: Vec<_> = (0..GRID * GRID)
-            .map(|i| grid_position(i % GRID, i / GRID))
+            .map(|i| map.place(i % GRID, i / GRID))
             .filter(|p| p.length() < radius)
             .collect();
         let land = inside.iter().filter(|p| above_sea(**p)).count();
@@ -963,13 +1104,147 @@ mod tests {
 
     #[test]
     fn sampled_height_matches_the_grid() {
-        let mut terrain = Terrain {
-            heights: vec![0.0; GRID * GRID],
-        };
-        terrain.heights[5 * GRID + 7] = 100.0;
-        let p = grid_position(7, 5);
+        let mut terrain = Terrain::flat(0.0);
+        terrain.map.heights[5 * GRID + 7] = 100.0;
+        let p = terrain.map.place(7, 5);
         assert!((terrain.height(p.x, p.y) - 100.0).abs() < 0.01);
         assert!((terrain.height(p.x + SPACING * 0.5, p.y) - 50.0).abs() < 0.01);
         assert_eq!(terrain.height(p.x + SPACING * 1.5, p.y), 0.0);
+    }
+
+    fn chunks() -> impl Iterator<Item = (usize, usize)> {
+        (0..CHUNKS * CHUNKS).map(|i| (i % CHUNKS, i / CHUNKS))
+    }
+
+    /// Every triangle that is drawn close up is also the ground that is hit, on the map and beyond its edge.
+    #[test]
+    fn what_is_seen_is_what_is_hit() {
+        let terrain = Terrain::generate();
+        let data = vec![[0.0; 4]; GRID * GRID];
+        let mut looked_at = 0;
+        for grid in [&terrain.map, &terrain.around] {
+            for (cx, cz) in chunks().step_by(7) {
+                let centre = chunk_centre(grid, cx, cz);
+                if below_the_map(grid, centre) || levels(grid, centre)[0].0 != 1 {
+                    continue;
+                }
+                let mesh = chunk_mesh(&terrain, grid, &data, (cx, cz), 1);
+                let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+                let positions = positions.as_float3().unwrap();
+                let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+                let ground = CHUNK_QUADS * CHUNK_QUADS * 6;
+                for corners in indices[..ground].chunks(3).step_by(5) {
+                    let [a, b, c] = [0, 1, 2].map(|i| centre + Vec3::from(positions[corners[i]]));
+                    let middle = (a + b + c) / 3.0;
+                    let solid = terrain.height(middle.x, middle.z);
+                    assert!((solid - middle.y).abs() < 0.05, "{middle} is {solid}");
+                    looked_at += 1;
+                }
+            }
+        }
+        assert!(looked_at > 100_000, "{looked_at}");
+    }
+
+    /// From one side of the edge of the map to the other there is no step that the skirts do not hide, and the light falls
+    /// alike on both.
+    #[test]
+    fn the_land_goes_on_beyond_the_edge_of_the_map() {
+        let terrain = Terrain::generate();
+        let (mut alike, mut places) = (0.0, 0.0);
+        for i in 0..4 * GRID {
+            let along = (i % GRID) as f32 * SPACING - HALF;
+            let (edge, out) = match i / GRID {
+                0 => (Vec2::new(along, -HALF), -Vec2::Y),
+                1 => (Vec2::new(along, HALF), Vec2::Y),
+                2 => (Vec2::new(-HALF, along), -Vec2::X),
+                _ => (Vec2::new(HALF, along), Vec2::X),
+            };
+            let inside = terrain.map.height(edge - out * 0.01);
+            let beyond = terrain.around.height(edge + out * 0.01);
+            // Not at the corners.
+            let Some((inside, beyond)) = inside.zip(beyond) else {
+                continue;
+            };
+            let hidden = skirt(&terrain.map, 1).min(skirt(&terrain.around, 1));
+            assert!(
+                (inside - beyond).abs() < hidden,
+                "{inside} {beyond} at {edge}"
+            );
+            let [map, around] = [SPACING, SPACING_AROUND].map(|reach| terrain.normal(edge, reach));
+            alike += map.dot(around);
+            places += 1.0;
+        }
+        assert!(places > 8000.0 && alike / places > 0.98, "{places} {alike}");
+    }
+
+    /// Wherever somebody flies, each place on the ground is drawn by one chunk in one level of detail.
+    #[test]
+    fn no_ground_is_missing_and_none_is_drawn_twice() {
+        let terrain = Terrain::generate();
+        for grid in [&terrain.map, &terrain.around] {
+            for (cx, cz) in chunks() {
+                let centre = chunk_centre(grid, cx, cz);
+                let levels = levels(grid, centre);
+                assert_eq!(levels[0].1.start, 0.0);
+                assert!(levels.windows(2).all(|w| w[0].1.end == w[1].1.start));
+                assert!(levels.last().unwrap().1.end > 100_000.0);
+                // What is left out cannot be seen.
+                let nearest = centre.length() - REACH;
+                let finest = LEVELS.iter().position(|l| l.0 == levels[0].0).unwrap();
+                assert!(finest == 0 || LEVELS[finest - 1].1 * grid.spacing / SPACING <= nearest);
+            }
+        }
+        // The land around leaves out exactly the square of the map.
+        let around = &terrain.around;
+        let below = chunks().filter(|&(x, z)| below_the_map(around, chunk_centre(around, x, z)));
+        let size = CHUNK_QUADS as f32 * SPACING_AROUND;
+        assert_eq!(below.count(), (2.0 * HALF / size).powi(2) as usize);
+        for t in both() {
+            // The F-14 with afterburner needs 1210 m to turn.
+            assert!(t.play_radius + 1210.0 < REACH, "{}", t.play_radius);
+        }
+    }
+
+    /// Straight into the mountains and the sea from everywhere, as fast as it goes: nobody comes out below.
+    #[test]
+    fn nobody_gets_through_the_ground() {
+        let terrain = Terrain::generate();
+        let ground = |p: Vec3| terrain.height(p.x, p.z).max(0.0);
+        let mut random = crate::Random::new(9);
+        for t in both() {
+            let (mut walls, mut water) = (0, 0);
+            for _ in 0..3000 {
+                let place = Vec2::from_angle(random.range(0.0..std::f32::consts::TAU))
+                    * random.range(0.0..12_000.0);
+                let place = Vec3::new(place.x, 0.0, place.y);
+                let place = place.with_y(ground(place) + random.range(20.0..400.0));
+                let heading = random.range(-3.1..3.1);
+                let mut s = FlightState::at(place, heading, t.afterburner_speed, &t);
+                let down = random.range(-1.0..0.3);
+                for _ in 0..12 * 120 {
+                    let input = Controls {
+                        climb: down,
+                        afterburner: true,
+                        ..default()
+                    };
+                    let from = s.position;
+                    s.step(input, &t, 1.0 / 120.0);
+                    let touches = |p: Vec3| p.y - t.crash_clearance < ground(p);
+                    if let Some(point) = first_contact(from, s.position, touches) {
+                        // The wreck lies where it is seen to hit: on the surface, not in it.
+                        let depth = ground(point) - point.y;
+                        assert!(depth < 4.0, "{depth} m deep at {point}");
+                        if ground(point) > 0.0 {
+                            walls += 1;
+                        } else {
+                            water += 1;
+                        }
+                        break;
+                    }
+                    assert!(s.position.y > ground(s.position), "below at {}", s.position);
+                }
+            }
+            assert!(walls > 800 && water > 300, "{walls} and {water}");
+        }
     }
 }
