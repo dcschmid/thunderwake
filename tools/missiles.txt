@@ -8,14 +8,14 @@
 0     target -1000 380 3300 90         # B, to the right and higher
 0     target -1385 300 5000 90 friend  # in the way, never hit
 0     pose  -1385 300 5700 0 190
-0.8   state start                      # 8 + 0
+0.8   state start                      # 7 + 0
 0.8   shot  1_no_lock
 
 # Without a lock nothing leaves, and nothing is lost
 0.9   launch
 1     next_target
 1.3   launch
-1.5   state refused                    # 8 + 0
+1.5   state refused                    # 7 + 0
 2.2   state locked
 2.2   shot  2_ready
 
@@ -23,16 +23,16 @@
 2.3   launch
 2.5   shot  3_launched
 2.6   launch
-2.7   state launched                   # 7 + 1
+2.7   state launched                   # 6 + 1
 2.8   pause
 2.9   launch
-4     state paused                     # 7 + 1
+4     state paused                     # 6 + 1
 4     shot  4_paused
 4.2   pause
 4.3   next_target                      # B, the missile still flies to A
 4.7   shot  5_tracking
-6.45  shot  5_impact
-7     state hit                        # A 60, B 100, 7 + 0
+6.6   shot  5_impact
+7     state hit                        # A 60, B 100, 6 + 0
 
 # Curves: from the side, up and to the right
 7.1   pose  -1385 200 5700 0 190
@@ -43,17 +43,17 @@
 9.6   shot  7_curve
 14.6  state hit_b                      # B 60, the trail is gone again
 
-# Four more, one after the other. The third hit destroys A, the others find nothing and disappear
+# Four more, one after the other: two AIM-9, then the next kind, which has to lock on first. The third hit destroys
+# A, the fourth missile finds nobody and explodes by itself
 14.7  pose  -1385 300 6400 0 190
 14.8  next_target
 15.8  launch
 17.4  launch
 19    launch
-20.5  state three                      # 3 left
-20.6  launch
-20.8  state four                       # 2 left
-20.9  shot  8_four
-22.2  launch
+20.5  state three                      # 4 left
+21.1  launch
+21.3  state four                       # 3 left
+21.3  shot  8_four
 23.5  state after                      # A gone, none in the air
 
 # Crash and restart
@@ -64,7 +64,7 @@
 26    state sea                        # Crashed, none in the air
 26.2  input 0 0 0 0
 26.2  restart
-26.4  state restarted                  # 8 + 0
+26.4  state restarted                  # 7 + 0
 
 # The view from above
 26.5  camera

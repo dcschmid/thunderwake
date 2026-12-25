@@ -3,7 +3,8 @@
 Inserted between Sprint 04 (`v0.0.4`) and Sprint 05 at Daniel's request. Not to be confused with package 04.5 of Sprint 04, the enemies that fly. The packages of
 this sprint are 04.5.1 to 04.5.9, their versions 0.0.5-dev.45.1 to 0.0.5-dev.45.9. Sprint 05 stays `v0.0.5`.
 
-Status: **04.5.1 and 04.5.2 done** (aircraft and weapon profiles, slots and loadout). Daniel approved 04.5.2 on 2026-12-25; no playtest by a person is on record for either.
+Status: **04.5.1 to 04.5.3 done** (aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares). Daniel approved 04.5.2 and 04.5.3 on 2026-12-25;
+no playtest by a person is on record for any of the three.
 
 ## Kickoff: what is there
 
@@ -268,3 +269,136 @@ Three enemies need nine full hits of missiles, and flares take some away, so the
 | `MissileProfile::label()` | name for the instruments, the last word of `name` |
 
 **Next:** 04.5.3, when Daniel hands it over.
+
+## 04.5.3 Missile behavior, target lock and countermeasures
+
+The four missiles are no longer the same thing with four names: each has a role. The lock belongs to the chosen missile, and the game says why there is none. All values are made up for
+this game and tuned with simulated flights; nothing here describes a real sensor, missile or procedure.
+
+### What was there and what was missing
+
+| Subject | There since Sprint 04 | Missing |
+|---|---|---|
+| Lock | stages, time, grace, loss, terrain, one target after the other | the same for all missiles, and no reason when it did not work |
+| Missiles | one path for both sides, lifetime, own target only, one `DamageRequest` | four kinds with the same values; values of enemies **replaced** those of their missile; the end of a miss could not be seen |
+| Flares and chaff | burst with a time window, one missile per burst, cooldown, reset, for both sides | one number for both aircraft, in the section `combat` |
+
+So nothing was built anew. No new system runs in a tick, and there is no new dependency, asset or control.
+
+### What was changed
+
+| File | Change |
+|---|---|
+| `tuning.ron`, `src/profile.rs` | Every missile has `lock_range`, `lock_angle`, `lock_time` and `smoke` of its own, every aircraft its number of `decoys`. All with limits; `lock_range` may not be above `target_range` |
+| `src/target.rs` | The lock asks the profile of the chosen missile. `Aim` says what is in the way: too far aside, too far away or behind a mountain. Another kind begins without a lock, in the very same frame |
+| `src/missile.rs` | Enemies get shares of the profile. A missile that has lost its target or whose time is up explodes where it is, without damage; before, it just vanished |
+| `src/enemy.rs`, `src/config.rs` | `launch_speed`, `launch_turn_rate` and `launch_damage` are shares from 0 to 1. `launch_range` is gone: an enemy is bound to the `lock_range` of its missile, like the player |
+| `src/hud.rs` | The line of the missiles says what is missing: `NOT AHEAD`, `TOO FAR`, `NO SIGHT`, `LOCKING` |
+| `src/effects.rs` | Size of flame and smoke depend on the kind |
+| `src/capture.rs`, `tools/weapon_roles.txt` | The reason in every line about the lock; a scripted flight for this package. Four older scripts got other times |
+
+### The roles
+
+| | AIM-9 | AIM-7 | AIM-120 | AIM-54 | all, until 04.5.2 |
+|---|---|---|---|---|---|
+| Role | Short | Medium | Medium | Long | - |
+| Locks up to | 2800 m | 4000 m | 4000 m | 5500 m | 3000 m |
+| Within | 30 degrees | 18 | 20 | 14 | 20 |
+| Time to lock | 0.6 s | 1.1 s | 0.9 s | 1.6 s | 0.8 s |
+| Damage of 100 | 40 | 60 | 50 | 80 | 40 |
+| Until the next one | 1.0 s | 2.0 s | 1.5 s | 3.0 s | 1.5 s |
+| Speed | 640 m/s | 780 | 800 | 950 | 700 |
+| Turning | 150 degrees/s | 85 | 100 | 50 | 120 |
+| Smoke | thin | thicker | thicker | thick and long | thin |
+
+- **Never sure:** no hit is enough alone, flares fool every kind, and all of them miss sometimes. Against a target 1200 m away that flies fast curves the AIM-9 hit in 20 of 24 directions, the AIM-7 in
+  12 and the AIM-54 in 10.
+- **Medium twice:** the AIM-7 of the F-14 hits harder, so one of them and one AIM-9 destroy an enemy. The AIM-120 of the F-16 is quicker in everything, but takes two hits or more.
+- **Flares:** 8 bursts in the F-14, which turns less hard, 6 in the F-16. Enemies still have one.
+
+### The lock
+
+| State in the code | Bracket and line above | Line of the missiles |
+|---|---|---|
+| no target | none, `NO TARGET` | `NO LOCK` |
+| `Selected` | open, `TARGET` | the reason: `NOT AHEAD`, `TOO FAR` or `NO SIGHT` |
+| `Acquiring` | closes in, `LOCKING` | `LOCKING` |
+| `Locked` | orange with a frame, `LOCKED`, a tone | `READY` or `RELOADING` |
+| `Lost`, after 0.25 s outside | open again, `LOCK LOST`, a tone | the reason |
+
+- N takes the lock away, because the next kind has another range, angle and time. The same happens when the last one of a kind has left.
+- An enemy does not build up a lock like that. Its warning of 1.5 seconds takes that part, so that the player always has time for an answer. Rack, missile, flares, damage and reach are the same.
+
+### What stayed as it was
+
+Enemies, their missiles and the flight. With the shares (0.75 of the speed, 0.3 of the turning, 0.75 of the damage) the AIM-9 of an enemy has exactly the values that Daniel accepted
+with `v0.0.4`: 480 m/s, 45 degrees per second, 30 damage. Four simulations that print flight, attacks, missiles of enemies and flight values are identical to 04.5.2.
+
+### What is refused
+
+New in addition to the earlier packages: a missile that locks on further away than a target can be chosen, angles, times and sizes that make no sense, more flares for enemies than their aircraft
+has, and shares above 1, which would make the weapon better in the hands of an enemy. **A `tuning.ron` of 04.5.2 or older is refused** because values have moved; the game says so and keeps its own.
+
+### Left out on purpose
+
+- **A simulation of radar or seekers, jamming, real procedures:** not wanted, and not needed for the roles.
+- **Missiles that flares fool more or less easily:** one rule for all is easier to learn. The kinds are different enough without it.
+- **A word for a hit or a miss, warnings, a new layout:** 04.5.7 and Sprint 08. A hit can be seen in the health of the target, a miss explodes without one.
+- **Missiles as a reason to fly differently** (weight, drag): 04.5.5, as noted in 04.5.2.
+
+### QA report of 04.5.3
+
+| | |
+|---|---|
+| Version | 0.0.5-dev.45.3, tag `v0.0.5-dev.45.3`; object IDs of the source in the [release record](release/0.0.5-dev.45.3.md) |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop; program of the archive (release build) |
+| Baseline | `v0.0.5-dev.45.2`, `fb31fe3` |
+
+| ID | Expected | Evidence | Result |
+|---|---|---|---|
+| C01 | Valid, invalid and lost lock, destroyed target, timeout and empty rack give a clear result | tests `only_what_is_in_front_and_near_enough_for_this_missile_can_be_locked`, `another_missile_begins_without_a_lock`, `the_line_says_why_there_is_no_lock`, `nothing_is_lost_when_no_missile_can_leave`, `without_its_target_it_flies_straight_on_and_disappears`, `it_disappears_after_its_lifetime`; real game: every state in the log and in pictures, except `NO SIGHT`, which only a test has shown | PASS |
+| C02 | Roles are different; flares, their cooldown and the reset work | tests `each_class_of_missiles_has_a_role_of_its_own`, `each_missile_takes_its_own_time_to_lock_on_at_every_frame_rate`, `every_kind_takes_its_own_time_until_the_next_one_leaves`, `a_target_that_flies_straight_is_hit_from_every_side_and_a_hard_turn_may_help`, `one_burst_for_each_press_and_none_too_many`; real game with both jets. **Whether they feel different, only a person can say** | PASS by measurement, feel NOT RUN |
+| C03 | Same fight for both sides, no hits on oneself or friends | tests `a_missile_is_the_same_for_both_sides`, `neither_the_owner_nor_its_side_can_be_a_target`, `only_its_own_target_is_hit_and_only_once`, `the_rules_hold_whatever_the_player_does` | PASS |
+| C04 | Pause, missing target and hits at the same moment leave nothing in the air | tests `several_at_the_same_moment_destroy_a_target_once`, `a_pause_holds_missiles_in_the_air`, `a_restart_and_a_crash_leave_nothing`; real game: 24 restarts with each jet | PASS |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings` | PASS |
+| `cargo test`: 261 tests, run in four parts at the same time | PASS, 254 passed, 7 ignored (five print measurements, two are long searches) |
+| Flight, attacks, missiles of enemies and flight values, printed by four simulations with the source of 04.5.2 and with this one | PASS, all lines identical |
+| Whole encounters with a simulated player, 04.5.2 against this one | All 72 flights won. Encounter A nearly the same, encounter B mostly shorter, see below |
+| Real game from the archive, 12 scripted flights: roles, missiles (F-14), lock (F-16), loadout, flares and 24 restarts (both), encounter A (F-16) and B (F-14), exchanged values (F-14) | PASS by the logs, no error in them |
+| Values exchanged during a flight: the file of 04.5.2, a changed one, one with a lock beyond the target range, the good one again | PASS: the first and the third refused with the name of the value, the others used after the restart |
+| Entities after each of 24 restarts | PASS, always 1675 with the F-14 and 1664 with the F-16, as in 04.5.2 |
+| Pictures looked at | 6 of the final program and 12 of a build of the same day that only had a longer glow behind the missiles |
+| Playtest by a person, keyboard and camera by hand | **NOT RUN** |
+| Physical gamepad | **NOT RUN**, none here; simulated events in the tests only |
+| Frame rate | **NOT RUN** |
+| Windows, Radeon 780M | **NOT RUN**, not available |
+
+**Encounter B in simulations.** Six flights each, time until the middle one was over, with 04.5.2 and now. Nobody was shot down in any of them.
+
+| Simulated player | F-14 | F-16 |
+|---|---|---|
+| beginner | 151 s to 123 s | 173 s to 112 s; before, 2 of 6 were not finished after 300 s, now all are |
+| average | 96 s to 46 s | 92 s to 70 s |
+| practised | 68 s to 60 s | 48 s to 43 s |
+
+The simulated player never chooses a missile. It uses them in the order in which they leave, so somebody who does choose may be faster.
+
+### Open points
+
+- Daniel: do the roles feel different, and is the Phoenix too strong or too slow? Every number is one line in `tuning.ron`.
+- Daniel: is it right that N starts the lock anew? It keeps the kinds apart, but costs up to 1.6 seconds in a fight.
+- Still open: the variants F-14A and F-16C, and the names of the weapons before the public alpha.
+
+### For 04.5.4
+
+| Name | Use |
+|---|---|
+| `DamageRequest` | still the one way to do damage; it does not know yet where or by which weapon something was hit |
+| `Missile::weapon()`, `Shot` | know the profile of what has hit |
+| `Aim`, `Targeting::locked()` | the place for a lock that broken avionics refuse (04.5.5) |
+
+**Next:** 04.5.4, when Daniel hands it over.

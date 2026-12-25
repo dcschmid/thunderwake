@@ -74,6 +74,9 @@ pub struct MissileProfile {
     pub name: String,
     pub role: Role,
     pub visual: Visual,
+    pub lock_range: f32,
+    pub lock_angle: f32,
+    pub lock_time: f32,
     pub damage: f32,
     pub cooldown: f32,
     pub speed: f32,
@@ -81,6 +84,8 @@ pub struct MissileProfile {
     pub turn_rate: f32,
     pub reach: f32,
     pub lifetime: f32,
+    /// Only for the eye: the size of its flame and trail.
+    pub smoke: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +96,8 @@ pub struct AircraftProfile {
     pub engine_count: u32,
     /// May start from a carrier. Nothing in the game does that yet.
     pub carrier_capable: bool,
+    /// Bursts of flares and chaff it starts with.
+    pub decoys: u32,
     pub gun: GunId,
     /// All places for missiles with what hangs there at the start of a flight. The first one leaves first.
     pub slots: Vec<Slot>,
@@ -149,6 +156,7 @@ struct AircraftFile {
     variant: String,
     engine_count: u32,
     carrier_capable: bool,
+    decoys: u32,
     /// Everything it may carry.
     weapons: Vec<String>,
     slots: Vec<SlotFile>,
@@ -173,8 +181,9 @@ struct LoadoutFile {
 }
 
 impl Profiles {
-    /// Refuses the section as a whole if anything in it does not fit, and says what.
-    pub fn read(file: ProfilesFile) -> Result<Self, String> {
+    /// Refuses the section as a whole if anything in it does not fit, and says what. No missile may lock on
+    /// further away than a target can be chosen.
+    pub fn read(file: ProfilesFile, target_range: f32) -> Result<Self, String> {
         let ProfilesFile {
             guns,
             missiles,
@@ -194,7 +203,7 @@ impl Profiles {
         }
         for missile in &missiles {
             fits(&missile.id, missile.visual, &Visual::MISSILES)?;
-            check(&format!("{}: ", missile.id), missile.limits())?;
+            check(&format!("{}: ", missile.id), missile.limits(target_range))?;
         }
         let aircraft = aircraft
             .into_iter()
@@ -231,7 +240,7 @@ impl Profiles {
             format!(", {count} x {} ({:?})", missile.name, missile.role)
         });
         format!(
-            "{} ({}): engines {}, carrier {}, {}{}",
+            "{} ({}): engines {}, carrier {}, {}{}, {} x flares",
             aircraft.name,
             aircraft.variant,
             aircraft.engine_count,
@@ -241,7 +250,8 @@ impl Profiles {
                 "no"
             },
             self.gun(aircraft.gun).name,
-            missiles.collect::<String>()
+            missiles.collect::<String>(),
+            aircraft.decoys
         )
     }
 }
@@ -276,6 +286,7 @@ impl AircraftFile {
         }
         let limits = vec![
             ("engine_count", self.engine_count as f32, 1.0..=2.0),
+            ("decoys", self.decoys as f32, 0.0..=99.0),
             ("number of slots", self.slots.len() as f32, 0.0..=16.0),
         ];
         check(&format!("{id}: "), limits)?;
@@ -321,6 +332,7 @@ impl AircraftFile {
             variant: self.variant,
             engine_count: self.engine_count,
             carrier_capable: self.carrier_capable,
+            decoys: self.decoys,
             gun,
             slots,
         })
@@ -395,8 +407,11 @@ impl MissileProfile {
         word.unwrap_or_default().to_uppercase()
     }
 
-    pub fn limits(&self) -> Limits {
+    pub fn limits(&self, target_range: f32) -> Limits {
         vec![
+            ("lock_range", self.lock_range, 100.0..=target_range),
+            ("lock_angle", self.lock_angle, 1.0..=90.0),
+            ("lock_time", self.lock_time, 0.01..=10.0),
             ("damage", self.damage, 0.1..=100_000.0),
             ("cooldown", self.cooldown, 0.0..=60.0),
             ("speed", self.speed, 100.0..=5000.0),
@@ -404,6 +419,7 @@ impl MissileProfile {
             ("turn_rate", self.turn_rate, 1.0..=720.0),
             ("reach", self.reach, 0.0..=500.0),
             ("lifetime", self.lifetime, 0.1..=30.0),
+            ("smoke", self.smoke, 0.1..=5.0),
         ]
     }
 }
@@ -442,10 +458,18 @@ mod tests {
         assert_ne!(f14.variant, f16.variant);
         assert_eq!((f14.engine_count, f16.engine_count), (2, 1));
         assert!(f14.carrier_capable && !f16.carrier_capable);
+        assert_eq!((f14.decoys, f16.decoys), (8, 6));
         assert_eq!(tuning.profiles.all().len(), Aircraft::ALL.len());
         for profile in [f14, f16] {
             let line = tuning.profiles.describe(profile);
-            for part in [&profile.name, &profile.variant, "M61A1 Vulcan", "AIM-9"] {
+            let flares = format!("{} x flares", profile.decoys);
+            for part in [
+                &profile.name,
+                &profile.variant,
+                "M61A1 Vulcan",
+                "AIM-9",
+                &flares,
+            ] {
                 assert!(line.contains(part), "{line}");
             }
         }
@@ -482,6 +506,34 @@ mod tests {
             all.iter().find(|missile| missile.id == id).unwrap().label()
         });
         assert_eq!(labels, ["SIDEWINDER", "SPARROW", "AMRAAM", "PHOENIX"]);
+    }
+
+    /// What a class is good for, and what it costs. No kind is the best at everything.
+    #[test]
+    fn each_class_of_missiles_has_a_role_of_its_own() {
+        let tuning = Tuning::default();
+        let all = &tuning.profiles.missiles;
+        for (lower, higher) in [(Role::Short, Role::Medium), (Role::Medium, Role::Long)] {
+            for a in all.iter().filter(|missile| missile.role == lower) {
+                for b in all.iter().filter(|missile| missile.role == higher) {
+                    let gains = a.lock_range < b.lock_range && a.damage < b.damage;
+                    assert!(gains && a.speed < b.speed, "{} and {}", a.id, b.id);
+                    let quick = a.lock_time < b.lock_time && a.cooldown < b.cooldown;
+                    let agile = a.lock_angle > b.lock_angle && a.turn_rate > b.turn_rate;
+                    assert!(quick && agile, "{} and {}", a.id, b.id);
+                }
+            }
+        }
+        for missile in all {
+            // One hit is never enough, and whatever can be locked can be reached.
+            assert!(
+                missile.damage < tuning.combat.enemy_health,
+                "{}",
+                missile.id
+            );
+            let reach = missile.speed * missile.lifetime;
+            assert!(reach > 1.3 * missile.lock_range, "{}", missile.id);
+        }
     }
 
     /// Which families an aircraft may carry decides the file, so it is asked by trying each of them.
@@ -616,6 +668,8 @@ mod tests {
         // Enemies cannot get more than hangs on their aircraft.
         let error = parse(&replaced("combat: (", "enemy_missiles", "7")).unwrap_err();
         assert_eq!(error, "enemy_missiles is 7, their aircraft starts with 6");
+        let error = parse(&replaced("combat: (", "enemy_decoys", "7")).unwrap_err();
+        assert_eq!(error, "enemy_decoys is 7, their aircraft starts with 6");
     }
 
     #[test]
@@ -698,6 +752,17 @@ mod tests {
             ("id: \"m61a1\"", "damage", "-8.0", "m61a1: damage is -8"),
             ("id: \"m61a1\"", "speed", "inf", "m61a1: speed is inf"),
             ("id: \"m61a1\"", "lifetime", "60.0", "m61a1: lifetime is 60"),
+            ("id: \"f16\"", "decoys", "1000", "f16: decoys is 1000"),
+            // Further than an enemy can be chosen.
+            (
+                "id: \"aim54\"",
+                "lock_range",
+                "7000.0",
+                "aim54: lock_range is 7000",
+            ),
+            ("id: \"aim9\"", "lock_angle", "0.0", "aim9: lock_angle is 0"),
+            ("id: \"aim9\"", "lock_time", "0.0", "aim9: lock_time is 0"),
+            ("id: \"aim7\"", "smoke", "0.0", "aim7: smoke is 0"),
             ("id: \"aim9\"", "damage", "0.0", "aim9: damage is 0"),
             ("id: \"aim9\"", "cooldown", "NaN", "aim9: cooldown is NaN"),
             ("id: \"aim7\"", "speed", "0.0", "aim7: speed is 0"),
@@ -746,10 +811,11 @@ mod tests {
             guns: [(id: "testgun", name: "Test gun", visual: Tracer,
                 fire_rate: 20.0, damage: 5.0, speed: 900.0, lifetime: 1.4)],
             missiles: [(id: "testmissile", name: "Test missile", role: Long, visual: Phoenix,
+                lock_range: 3000.0, lock_angle: 20.0, lock_time: 0.8,
                 damage: 25.0, cooldown: 0.5, speed: 900.0, acceleration: 900.0, turn_rate: 200.0,
-                reach: 15.0, lifetime: 9.0)],
+                reach: 15.0, lifetime: 9.0, smoke: 1.0)],
             aircraft: [(id: "test3", name: "Third", variant: "T-3", engine_count: 1,
-                carrier_capable: false, weapons: ["testgun", "testmissile"],
+                carrier_capable: false, decoys: 3, weapons: ["testgun", "testmissile"],
                 slots: [
                     (id: "one", takes: [Long], at: (0.0, -1.0, 0.0), mount: (0.0, 0.5)),
                     (id: "two", takes: [Long], at: (1.0, -1.0, 0.0), mount: (0.0, 0.5)),
@@ -764,7 +830,7 @@ mod tests {
         profiles.guns.extend(more.guns);
         profiles.missiles.extend(more.missiles);
         profiles.aircraft.extend(more.aircraft);
-        Profiles::read(profiles).unwrap()
+        Profiles::read(profiles, 6000.0).unwrap()
     }
 
     /// Puts this side into the third aircraft, in the same way as everybody is equipped.
@@ -802,7 +868,7 @@ mod tests {
         let enemy = fight.enemy();
         let own = equip(&mut fight, enemy, Team::Enemy);
         // The player has to live until it has used both.
-        fight.tuning().enemy.launch_damage = 0.1;
+        fight.tuning().enemy.launch_damage = 0.004;
         let (mut launched, mut fired) = (false, false);
         for _ in 0..60 * 90 {
             fight.game.frames(1);

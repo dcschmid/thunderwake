@@ -333,11 +333,14 @@ mod tests {
             assert_seen(fight.game.app.world_mut(), "start");
             let entities = fight.game.entities();
             for round in 0..5 {
-                fight.every_missile(|missile| missile.damage = 1.0);
+                fight.every_missile(|missile| {
+                    (missile.damage, missile.cooldown, missile.lock_time) = (1.0, 1.5, 0.01);
+                });
                 fight.game.place(PLACE + Vec3::Z * 2500.0, 0.0, 190.0);
                 fight.lock_on();
                 for left in [6, 5, 4] {
                     fight.game.tap(KeyCode::KeyN);
+                    fight.game.fly(0.1);
                     fight.game.tap(KeyCode::KeyL);
                     let world = fight.game.app.world_mut();
                     assert_eq!(seen(world, player).0.len(), left, "in the same frame");

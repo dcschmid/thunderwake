@@ -19,6 +19,7 @@ use crate::{
     input::Controls,
     landmarks::Obstacle,
     missile::{Missile, Rack},
+    profile::MissileId,
     terrain::Terrain,
 };
 
@@ -84,8 +85,8 @@ pub struct Pilot {
     stuck: f32,
     attack: Attack,
     weapon: Weapon,
-    /// Whether it has missiles left. `think` looks after that.
-    armed: bool,
+    /// The missile that would leave next, if one is left. `think` looks after that.
+    armed: Option<MissileId>,
     /// Seconds since the start. Its hand is never quite steady, and this moves it.
     clock: f32,
 }
@@ -158,7 +159,7 @@ impl Pilot {
             stuck: 0.0,
             attack: Attack::Rest(t.attack_grace),
             weapon: Weapon::Cannon,
-            armed: false,
+            armed: None,
             clock: 0.0,
         }
     }
@@ -203,14 +204,16 @@ impl Pilot {
     }
 
     /// What it would attack with now. A missile only if the player will still have enough time when it leaves.
-    fn choice(&self, me: &FlightState, player: Contact, t: &EnemyTuning) -> Weapon {
+    fn choice(&self, me: &FlightState, player: Contact, tuning: &Tuning) -> Weapon {
+        let t = &tuning.enemy;
         let way = player.position - me.position;
         let closing = way.normalize_or_zero().dot(me.velocity() - player.velocity);
         let left = way.length() - closing.max(0.0) * (t.launch_warning + 0.2);
-        if self.armed && arrival(way, left, player, t) > t.launch_time {
-            Weapon::Missile
-        } else {
-            Weapon::Cannon
+        match self.armed {
+            Some(missile) if arrival(way, left, player, missile, tuning) > t.launch_time => {
+                Weapon::Missile
+            }
+            _ => Weapon::Cannon,
         }
     }
 
@@ -431,7 +434,7 @@ impl Pilot {
         let weapon = if begun {
             self.weapon
         } else {
-            self.choice(me, player, t)
+            self.choice(me, player, tuning)
         };
         // Once begun it does not end because of a small movement.
         let (angle, seconds) = if begun {
@@ -448,12 +451,15 @@ impl Pilot {
             && (begun || self.time + seconds < t.engage_time * self.rhythm());
         let (fits, range) = match weapon {
             Weapon::Cannon => (engages, t.attack_range),
-            // It breaks off rather than launch from too close.
-            Weapon::Missile => (
-                (engages || self.phase == Phase::Approach)
-                    && arrival(way, way.length(), player, t) > t.launch_time,
-                t.launch_range,
-            ),
+            // It breaks off rather than launch from too close, and is bound to the range in which the player could
+            // lock on with the same missile.
+            Weapon::Missile => self.armed.map_or((false, 0.0), |missile| {
+                let time = arrival(way, way.length(), player, missile, tuning);
+                (
+                    (engages || self.phase == Phase::Approach) && time > t.launch_time,
+                    tuning.profiles.missile(missile).lock_range,
+                )
+            }),
         };
         let steps = (way.length() / 20.0).ceil();
         fits && way.length() < range
@@ -526,7 +532,7 @@ impl Pilot {
             Phase::Approach | Phase::Recover => {
                 let facing = me.forward().dot(way) > 0.5 * way.length();
                 // Whoever has missiles need not hurry towards a player who is coming anyway.
-                let waits = self.armed && facing && player.velocity.dot(way) < 0.0;
+                let waits = self.armed.is_some() && facing && player.velocity.dot(way) < 0.0;
                 let speed = if way.length() > 1.5 * t.engage_range && !waits {
                     f.afterburner_speed
                 } else if facing {
@@ -587,11 +593,12 @@ impl Pilot {
     }
 }
 
-/// Seconds a missile would need to the player from this far away. From behind it needs much longer than from
+/// Seconds this missile would need to the player from this far away. From behind it needs much longer than from
 /// the front, so this and not the distance says whether there is time for an answer.
-fn arrival(way: Vec3, distance: f32, player: Contact, t: &EnemyTuning) -> f32 {
+fn arrival(way: Vec3, distance: f32, player: Contact, missile: MissileId, tuning: &Tuning) -> f32 {
     let runs = player.velocity.dot(way.normalize_or_zero());
-    distance / (t.launch_speed - runs).max(1.0)
+    let speed = tuning.profiles.missile(missile).speed * tuning.enemy.launch_speed;
+    distance / (speed - runs).max(1.0)
 }
 
 /// The way a shot has to take to meet the player, as long as nobody changes course.
@@ -712,7 +719,7 @@ pub fn think(
         .collect();
     let ground = |p: Vec3| terrain.height(p.x, p.z).max(0.0);
     for (flight, mut pilot, mut stick, rack) in &mut enemies {
-        pilot.armed = rack.left() > 0;
+        pilot.armed = rack.selected().map(|(missile, _)| missile);
         let mut others = all.clone();
         others.retain(|other| other.number != Some(pilot.number));
         stick.0 = pilot.decide(flight, player, &others, ground, &tuning, time.delta_secs());
@@ -738,7 +745,7 @@ pub fn think(
             if let Some(player) = player
                 && ready.is_some_and(|(_, number)| number == pilot.number)
             {
-                pilot.weapon = pilot.choice(flight, player, t);
+                pilot.weapon = pilot.choice(flight, player, &tuning);
                 pilot.attack = Attack::Aim(0.0);
             } else {
                 pilot.attack.hold_back(t.attack_gap);
@@ -1656,6 +1663,7 @@ pub mod tests {
         let mut air = Air::over_the_sea(&[]);
         air.world.insert_resource(tuning.clone());
         let mut record = Record::default();
+        let blow = tuning.missile(AIRCRAFT).damage * tuning.enemy.launch_damage;
         let share = 1.0 / (runs as f32 * seconds as f32 * 120.0 * count as f32);
         for run in 0..runs {
             let mut random = crate::Random::new(run);
@@ -1758,7 +1766,7 @@ pub mod tests {
                 assert!(attacks <= tuning.enemy.attackers as usize, "{open:?}");
                 let mut requests = air.world.resource_mut::<Messages<DamageRequest>>();
                 let hits: Vec<_> = requests.drain().map(|request| request.amount).collect();
-                let hit = hits.contains(&tuning.enemy.launch_damage);
+                let hit = hits.contains(&blow);
                 record.hits.extend(hits.iter().map(|_| (run, s)));
                 for (missile, position) in now.iter().copied() {
                     if !chased.iter().any(|(before, _)| *before == missile) {
@@ -2118,11 +2126,21 @@ pub mod tests {
         }
     }
 
+    /// Enemies with six missiles for a clear picture, all like the two that they really have.
+    fn well_armed() -> Tuning {
+        let mut tuning = Tuning::default();
+        tuning.combat.enemy_missiles = 6;
+        let own = tuning.missile(AIRCRAFT).clone();
+        for slot in tuning.profile(AIRCRAFT).slots.clone() {
+            *tuning.profiles.missile_mut(slot.missile.unwrap()) = own.clone();
+        }
+        tuning
+    }
+
     #[test]
     fn every_missile_is_announced_and_leaves_time_for_an_answer() {
         let few = Tuning::default();
-        let mut many = Tuning::default();
-        many.combat.enemy_missiles = 6;
+        let many = well_armed();
         let fights = [
             (1, "straight", &few),
             (3, "weaving", &few),
@@ -2146,7 +2164,9 @@ pub mod tests {
                         let attack = attack.unwrap_or_else(|| panic!("{how}: {launch:?}"));
                         let warning = launch.at - attack.from;
                         assert!(warning > t.launch_warning - 0.015, "{how}: {warning} s");
-                        assert!(launch.distance < t.launch_range, "{how}: {launch:?}");
+                        // Not from further away than the player could with the same missile.
+                        let most = tuning.missile(AIRCRAFT).lock_range;
+                        assert!(launch.distance < most, "{how}: {launch:?}");
                         let flight = launch.to - launch.at;
                         assert!(
                             !launch.hit || flight > 0.9 * t.launch_time,
@@ -2421,9 +2441,7 @@ pub mod tests {
     #[ignore = "prints how missiles of enemies are launched and dodged, for tuning"]
     fn look_at_the_missiles() {
         const RUNS: u64 = 8;
-        let mut tuning = Tuning::default();
-        // Enough of them for a clear picture.
-        tuning.combat.enemy_missiles = 6;
+        let mut tuning = well_armed();
         if let Ok(changes) = std::env::var("MISSILES") {
             for change in changes.split(',') {
                 let (name, value) = change.split_once('=').unwrap();

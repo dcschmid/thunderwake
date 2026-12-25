@@ -97,14 +97,10 @@ pub struct CombatTuning {
     pub enemy_health: f32,
     pub hit_radius: f32,
     pub target_range: f32,
-    pub lock_range: f32,
-    pub lock_angle: f32,
-    pub lock_time: f32,
     pub lock_grace: f32,
     pub missile_linger: f32,
     pub missile_blast: f32,
     pub enemy_missiles: u32,
-    pub decoys: u32,
     pub enemy_decoys: u32,
     pub decoy_time: f32,
     pub decoy_range: f32,
@@ -140,7 +136,6 @@ pub struct EnemyTuning {
     pub aim_error: f32,
     pub launch_warning: f32,
     pub launch_time: f32,
-    pub launch_range: f32,
     pub launch_speed: f32,
     pub launch_turn_rate: f32,
     pub launch_damage: f32,
@@ -253,7 +248,7 @@ impl Tuning {
         for (set, limits) in sets {
             check(set, limits)?;
         }
-        let profiles = Profiles::read(file.profiles)?;
+        let profiles = Profiles::read(file.profiles, file.combat.target_range)?;
         for profile in profiles.all() {
             let id = &profile.id;
             let aircraft = Aircraft::from_id(id).ok_or(format!("there is no aircraft \"{id}\""))?;
@@ -270,14 +265,18 @@ impl Tuning {
         {
             return Err(format!("{} has no profile", missing.id()));
         }
-        // Enemies have some of the missiles of their aircraft, never more.
+        // Enemies have some of the missiles and flares of their aircraft, never more.
         let theirs = profiles.aircraft(enemy::AIRCRAFT.id());
-        let most = theirs.map_or(0, AircraftProfile::missiles);
-        let wanted = file.combat.enemy_missiles;
-        if wanted > most {
-            return Err(format!(
-                "enemy_missiles is {wanted}, their aircraft starts with {most}"
-            ));
+        let (missiles, decoys) = theirs.map_or((0, 0), |own| (own.missiles(), own.decoys));
+        for (name, wanted, most) in [
+            ("enemy_missiles", file.combat.enemy_missiles, missiles),
+            ("enemy_decoys", file.combat.enemy_decoys, decoys),
+        ] {
+            if wanted > most {
+                return Err(format!(
+                    "{name} is {wanted}, their aircraft starts with {most}"
+                ));
+            }
         }
         let set = |aircraft| match aircraft {
             Aircraft::F14 => &file.flight.f14,
@@ -331,14 +330,10 @@ impl CombatTuning {
             ("enemy_health", self.enemy_health, 1.0..=100_000.0),
             ("hit_radius", self.hit_radius, 1.0..=100.0),
             ("target_range", self.target_range, 100.0..=30_000.0),
-            ("lock_range", self.lock_range, 100.0..=self.target_range),
-            ("lock_angle", self.lock_angle, 1.0..=90.0),
-            ("lock_time", self.lock_time, 0.01..=10.0),
             ("lock_grace", self.lock_grace, 0.0..=5.0),
             ("missile_linger", self.missile_linger, 0.0..=5.0),
             ("missile_blast", self.missile_blast, 1.0..=1000.0),
             ("enemy_missiles", self.enemy_missiles as f32, 0.0..=99.0),
-            ("decoys", self.decoys as f32, 0.0..=99.0),
             ("enemy_decoys", self.enemy_decoys as f32, 0.0..=99.0),
             ("decoy_time", self.decoy_time, 0.1..=10.0),
             ("decoy_range", self.decoy_range, 50.0..=10_000.0),
@@ -377,10 +372,10 @@ impl EnemyTuning {
             ("launch_warning", self.launch_warning, 0.5..=10.0),
             // Never so close that there is no time left for an answer.
             ("launch_time", self.launch_time, 1.0..=10.0),
-            ("launch_range", self.launch_range, 100.0..=10_000.0),
-            ("launch_speed", self.launch_speed, 100.0..=5000.0),
-            ("launch_turn_rate", self.launch_turn_rate, 1.0..=720.0),
-            ("launch_damage", self.launch_damage, 0.1..=100_000.0),
+            // Shares of the values of its missile. The same one is never better in the hands of an enemy.
+            ("launch_speed", self.launch_speed, 0.1..=1.0),
+            ("launch_turn_rate", self.launch_turn_rate, 0.01..=1.0),
+            ("launch_damage", self.launch_damage, 0.01..=1.0),
             ("decoy_delay", self.decoy_delay, 0.0..=30.0),
         ]
     }
@@ -537,15 +532,10 @@ pub mod tests {
             ("enemy_health", "NaN"),
             ("hit_radius", "-8.0"),
             ("target_range", "inf"),
-            // Further than an enemy can be chosen.
-            ("lock_range", "7000.0"),
-            ("lock_angle", "0.0"),
-            ("lock_time", "0.0"),
             ("lock_grace", "-1.0"),
             ("missile_linger", "-0.5"),
             ("missile_blast", "0.0"),
             ("enemy_missiles", "1000"),
-            ("decoys", "1000"),
             ("enemy_decoys", "1000"),
             ("decoy_time", "0.0"),
             ("decoy_range", "inf"),
@@ -577,10 +567,10 @@ pub mod tests {
             ("aim_error", "-1.0"),
             ("launch_warning", "0.0"),
             ("launch_time", "0.0"),
-            ("launch_range", "0.0"),
             ("launch_speed", "NaN"),
             ("launch_turn_rate", "0.0"),
-            ("launch_damage", "-30.0"),
+            // More than the weapon of the player does.
+            ("launch_damage", "1.1"),
             ("decoy_delay", "-1.0"),
             ("volume", "11.0"),
         ] {
@@ -625,7 +615,8 @@ pub mod tests {
             }
             // The weapons it starts with.
             let (gun, missile) = (tuning.gun(aircraft), tuning.missile(aircraft));
-            for (id, limits) in [(&gun.id, gun.limits()), (&missile.id, missile.limits())] {
+            let locks = missile.limits(tuning.combat.target_range);
+            for (id, limits) in [(&gun.id, gun.limits()), (&missile.id, locks)] {
                 for (name, _, range) in limits {
                     for value in [*range.start(), *range.end()] {
                         let text = replaced(&format!("id: \"{id}\""), name, &format!("{value:?}"));

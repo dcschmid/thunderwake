@@ -1,0 +1,47 @@
+# Sprint 04.5.3: the roles of the missiles in the running game (22 s), for the F-14, which has all three.
+#   cargo run --release -- --size 1280x720 --script tools/weapon_roles.txt --out screenshots/roles
+# Commands are explained in tools/tour.txt. The line at the bottom says why there is no lock, and so do the lines in the terminal.
+
+0     help
+0     input 0 0 0 0
+0     target -1385 300 1500 90         # 5200 m ahead
+0     pose  -1385 300 6700 0 190
+0.3   state nobody                     # no target
+0.3   shot  01_no_lock
+0.4   next_target
+0.8   state short                      # Selected (Far)
+0.8   shot  02_short_too_far
+0.9   next_weapon
+1.2   state medium                     # Selected (Far)
+1.3   next_weapon
+2     state long                       # Acquiring
+2     shot  03_long_locking
+
+# Long: the first hit from far away, slow to lock and with thick smoke
+3.2   state long_locked                # Locked
+3.2   launch
+4     shot  04_phoenix
+5.5   shot  05_phoenix
+7     next_weapon
+7.1   next_weapon                      # AIM-7, now near enough
+8.8   state medium_locked              # Locked, 20 health left or not hit yet
+8.8   launch
+9.6   shot  06_sparrow
+11    shot  07_sparrow
+14.5  state destroyed                  # 80 and 60 are enough
+
+# Short: quick, near and thin smoke
+15    pose  -1385 300 4100 0 190       # everything is there again
+15.1  next_target
+15.9  state short_locked               # Locked after 0.6 s
+15.9  launch
+16.7  shot  08_sidewinder
+17.5  shot  09_sidewinder
+20.5  state short_hit                  # 60 left
+
+# Beside the flight path: another reason
+20.6  pose  -1385 300 4100 90 190
+20.7  next_target
+21.1  state aside                      # Selected (Aside)
+21.1  shot  10_not_ahead
+22    quit

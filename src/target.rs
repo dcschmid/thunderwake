@@ -1,8 +1,9 @@
 //! Target selection and lock-on, an arcade rule and no model of a real sensor.
 //!
-//! The player chooses one enemy. While it stays in front of the aircraft the lock builds up, and once
-//! complete it holds until the target has been out of the aim for a moment. `track` keeps the time in
-//! the simulation, last in every tick, so whatever `Targeting` names is alive when the next tick begins.
+//! The player chooses one enemy. While it stays in the aim of the selected missile the lock builds up, and
+//! once complete it holds until the target has been out of the aim for a moment. How far, how wide and how fast
+//! that goes is a value of the missile, so another kind begins again. `track` keeps the time in the simulation,
+//! last in every tick, so whatever `Targeting` names is alive when the next tick begins.
 //!
 //! The cannon does not need any of this. Instruments read `Targeting`, they never change it.
 
@@ -10,9 +11,10 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
     combat::{self, Health, Team},
-    config::{CombatTuning, Tuning},
+    config::Tuning,
     flight::{FlightState, Player, first_contact},
     input::Actions,
+    missile::Rack,
     terrain::Terrain,
 };
 
@@ -33,11 +35,24 @@ pub enum Lock {
     Lost,
 }
 
+/// Whether the selected missile could lock on now, or the first thing that is in the way.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Aim {
+    #[default]
+    Clear,
+    /// Too far off the flight path.
+    Aside,
+    Far,
+    /// Behind a mountain.
+    Hidden,
+}
+
 /// Whom the player has chosen. Emptied by a restart and by the end of a flight.
 #[derive(Resource, Default, Clone, PartialEq, Debug)]
 pub struct Targeting {
     target: Option<Entity>,
     lock: Lock,
+    aim: Aim,
     /// Seconds since the target was last in the aim.
     away: f32,
     /// Everybody chosen in this round of switching.
@@ -56,6 +71,16 @@ impl Targeting {
         self.target.filter(|_| self.lock == Lock::Locked)
     }
 
+    /// Tells the player why there is no lock. Only means something with a target.
+    pub fn aim(&self) -> Aim {
+        self.aim
+    }
+
+    /// For whoever selects another kind of missile: what the last one had is worth nothing to the next.
+    pub fn begin_again(&mut self) {
+        self.lock = Lock::Selected;
+    }
+
     /// Moves on to the best candidate that has not had its turn in this round. So everybody comes once
     /// in every round, however they move in the meantime.
     fn next(&mut self, candidates: &[Entity]) {
@@ -72,19 +97,20 @@ impl Targeting {
         if let Some(next) = next {
             self.seen.push(next);
             self.target = Some(next);
-            self.lock = Lock::Selected;
+            self.begin_again();
         }
     }
 
-    /// One tick with the target inside or outside the aim.
-    fn aim(&mut self, inside: bool, t: &CombatTuning, dt: f32) {
-        if inside {
+    /// One tick. `time` and `grace` are the seconds until a lock is complete, and until it is lost.
+    fn tick(&mut self, aim: Aim, time: f32, grace: f32, dt: f32) {
+        self.aim = aim;
+        if aim == Aim::Clear {
             self.away = 0.0;
             let share = match self.lock {
                 Lock::Locked => return,
                 Lock::Acquiring(share) => share,
                 Lock::Selected | Lock::Lost => 0.0,
-            } + dt / t.lock_time;
+            } + dt / time;
             self.lock = if share < 1.0 {
                 Lock::Acquiring(share)
             } else {
@@ -94,7 +120,7 @@ impl Targeting {
         }
         // For a moment nothing is lost, and nothing is gained either.
         self.away += dt;
-        if self.away >= t.lock_grace {
+        if self.away >= grace {
             self.lock = match self.lock {
                 Lock::Locked | Lock::Lost => Lock::Lost,
                 Lock::Selected | Lock::Acquiring(_) => Lock::Selected,
@@ -170,6 +196,7 @@ pub fn track(
     time: Res<Time>,
     terrain: Res<Terrain>,
     field: Field,
+    rack: Single<&Rack, With<Player>>,
     mut targeting: ResMut<Targeting>,
 ) {
     let (flight, _, health) = *field.player;
@@ -185,13 +212,24 @@ pub fn track(
         targeting.next(&field.candidates());
         return;
     };
-    let t = &field.tuning.combat;
+    // The lock went with the last missile, and nothing is left that could build up another one.
+    let Some((kind, _)) = rack.selected() else {
+        return;
+    };
+    let missile = field.tuning.profiles.missile(kind);
     let way = position - flight.position;
-    let inside = way.length() <= t.lock_range
-        && off_nose(flight, way) <= t.lock_angle.to_radians()
-        // Not through a mountain.
-        && first_contact(flight.position, position, |p| p.y < terrain.height(p.x, p.z)).is_none();
-    targeting.aim(inside, t, time.delta_secs());
+    let ground = |p: Vec3| p.y < terrain.height(p.x, p.z);
+    let aim = if off_nose(flight, way) > missile.lock_angle.to_radians() {
+        Aim::Aside
+    } else if way.length() > missile.lock_range {
+        Aim::Far
+    } else if first_contact(flight.position, position, ground).is_some() {
+        Aim::Hidden
+    } else {
+        Aim::Clear
+    };
+    let grace = field.tuning.combat.lock_grace;
+    targeting.tick(aim, missile.lock_time, grace, time.delta_secs());
 }
 
 #[cfg(test)]
@@ -199,10 +237,12 @@ pub mod tests {
     use super::*;
     use crate::{
         GameState,
+        aircraft::Aircraft,
         combat::{
             TestTargets,
             tests::{Fight, PLACE},
         },
+        profile::{MissileProfile, count},
         terrain::Terrain,
     };
 
@@ -346,13 +386,26 @@ pub mod tests {
         assert_eq!(orders[0][..4], orders[0][4..]);
     }
 
+    /// The missiles of the player in the order of the button, from the first one on.
+    fn kinds() -> Vec<MissileProfile> {
+        let tuning = Tuning::default();
+        let kinds = count(&tuning.profile(Aircraft::F14).slots).into_iter();
+        kinds
+            .map(|(kind, _)| tuning.profiles.missile(kind).clone())
+            .collect()
+    }
+
     #[test]
-    fn the_lock_takes_the_same_time_at_every_frame_rate() {
+    fn each_missile_takes_its_own_time_to_lock_on_at_every_frame_rate() {
         #[derive(Resource, Default)]
         struct Ticks(Vec<Lock>);
-        for fps in FRAME_RATES {
+        let all = FRAME_RATES.map(|fps| kinds().into_iter().enumerate().map(move |k| (fps, k)));
+        for (fps, (number, kind)) in all.into_iter().flatten() {
             let mut fight = range();
             fight.game.fps = fps;
+            for _ in 0..number {
+                fight.game.tap(KeyCode::KeyN);
+            }
             fight.game.app.init_resource::<Ticks>().add_systems(
                 FixedUpdate,
                 (|targeting: Res<Targeting>, mut ticks: ResMut<Ticks>| {
@@ -363,14 +416,19 @@ pub mod tests {
             fight.press();
             assert_eq!(fight.lock(), Some(Lock::Selected));
             assert_eq!(fight.targeting().locked(), None);
-            fight.game.fly(1.5);
+            fight.game.fly(2.5);
             let ticks = &fight.game.app.world().resource::<Ticks>().0;
             let building = ticks
                 .iter()
                 .take_while(|l| matches!(l, Lock::Acquiring(_)))
                 .count();
-            // 0.8 s are 96 ticks, and the last of them completes the lock.
-            assert!((95..=96).contains(&building), "{fps} FPS: {building} ticks");
+            // The last tick completes the lock.
+            let expected = kind.lock_time * 120.0;
+            assert!(
+                (-1.6..0.6).contains(&(building as f32 - expected)),
+                "{fps} FPS, {}: {building} ticks",
+                kind.id
+            );
             assert!(ticks[building..].iter().all(|l| *l == Lock::Locked));
             let shares: Vec<_> = ticks[..building]
                 .iter()
@@ -385,26 +443,36 @@ pub mod tests {
     }
 
     #[test]
-    fn only_what_is_in_front_and_near_enough_can_be_locked() {
+    fn only_what_is_in_front_and_near_enough_for_this_missile_can_be_locked() {
         let mut fight = range();
         let target = fight.press().unwrap();
-        for (degrees, distance, locks) in [
-            (0.0, 1000.0, true),
-            (18.0, 1000.0, true),
-            (-18.0, 1000.0, true),
-            (22.0, 1000.0, false),
-            (-22.0, 1000.0, false),
-            (90.0, 1000.0, false),
-            (180.0, 1000.0, false),
-            (0.0, 2900.0, true),
-            (0.0, 3100.0, false),
-        ] {
-            // Out of the aim first, so every case begins from nothing.
-            fight.aim_beside(target, 180.0, 1000.0);
-            let lock = fight.aim_beside(target, degrees, distance);
-            let building = matches!(lock, Lock::Acquiring(_));
-            assert_eq!(building, locks, "{degrees} degrees, {distance} m: {lock:?}");
-            assert_eq!(fight.targeting().locked(), None);
+        for (number, kind) in kinds().into_iter().enumerate() {
+            if number > 0 {
+                fight.game.tap(KeyCode::KeyN);
+            }
+            let (angle, range) = (kind.lock_angle, kind.lock_range);
+            for (degrees, distance, aim) in [
+                (0.0, 1000.0, Aim::Clear),
+                (angle - 2.0, 1000.0, Aim::Clear),
+                (2.0 - angle, 1000.0, Aim::Clear),
+                (angle + 2.0, 1000.0, Aim::Aside),
+                (-angle - 2.0, 1000.0, Aim::Aside),
+                (90.0, 1000.0, Aim::Aside),
+                (180.0, 1000.0, Aim::Aside),
+                (0.0, range - 100.0, Aim::Clear),
+                (0.0, range + 100.0, Aim::Far),
+                // First it has to be turned to.
+                (180.0, range + 100.0, Aim::Aside),
+            ] {
+                // Out of the aim first, so every case begins from nothing.
+                fight.aim_beside(target, 180.0, 1000.0);
+                let lock = fight.aim_beside(target, degrees, distance);
+                let what = format!("{}, {degrees} degrees, {distance} m: {lock:?}", kind.id);
+                assert_eq!(fight.targeting().aim(), aim, "{what}");
+                let building = matches!(lock, Lock::Acquiring(_));
+                assert_eq!(building, aim == Aim::Clear, "{what}");
+                assert_eq!(fight.targeting().locked(), None, "{what}");
+            }
         }
 
         // The ground between them: the target is in a valley below the plain.
@@ -414,15 +482,75 @@ pub mod tests {
         fight.put(target, START + Vec3::new(0.0, -150.0, -1500.0));
         fight.game.fly(0.5);
         assert_eq!(fight.lock(), Some(Lock::Selected));
+        assert_eq!(fight.targeting().aim(), Aim::Hidden);
+    }
+
+    #[test]
+    fn another_missile_begins_without_a_lock() {
+        for fps in FRAME_RATES {
+            let mut fight = range();
+            let target = fight.lock_on();
+            fight.game.fps = fps;
+            // In the same frame, even if that holds no tick, so the next press cannot use the old lock.
+            fight.game.tap(KeyCode::KeyN);
+            assert_eq!(fight.targeting().locked(), None, "{fps} FPS");
+            assert_eq!(fight.targeting().state().unwrap().0, target);
+            fight.game.tap(KeyCode::KeyL);
+            assert_eq!(fight.missiles_flying(), 0, "{fps} FPS");
+            fight.game.fly(1.5);
+            assert_eq!(fight.targeting().locked(), Some(target), "{fps} FPS");
+        }
+
+        // The last one of its kind takes the lock along, and the last one of all leaves none behind.
+        let mut fight = range();
+        fight.every_missile(|missile| {
+            (missile.damage, missile.cooldown, missile.lock_time) = (1.0, 0.0, 0.3);
+        });
+        fight.lock_on();
+        let mut kinds = kinds().len();
+        while kinds > 0 {
+            let rack = |fight: &Fight| {
+                let rack = fight.game.app.world().get::<Rack>(fight.player).unwrap();
+                rack.selected()
+            };
+            let before = rack(&fight).unwrap();
+            fight.game.tap(KeyCode::KeyL);
+            let after = rack(&fight);
+            if after.is_some_and(|(kind, _)| kind == before.0) {
+                assert!(fight.targeting().locked().is_some());
+            } else {
+                kinds -= 1;
+                assert_eq!(fight.targeting().locked(), None);
+                fight.game.fly(0.4);
+                assert_eq!(fight.targeting().locked().is_some(), after.is_some());
+            }
+        }
+        assert_eq!(
+            fight.lock(),
+            Some(Lock::Selected),
+            "nothing to lock on with"
+        );
+
+        // With only one kind left there is no other to choose, and the lock stays.
+        let mut fight = range();
+        let tuning = Tuning::default();
+        let first = &tuning.profile(Aircraft::F14).slots[..2];
+        let player = fight.player;
+        let few = Rack::new(first, 2);
+        fight.game.app.world_mut().entity_mut(player).insert(few);
+        let target = fight.lock_on();
+        fight.game.tap(KeyCode::KeyN);
+        assert_eq!(fight.targeting().locked(), Some(target));
     }
 
     #[test]
     fn a_moment_outside_the_aim_is_forgiven_a_longer_one_is_not() {
         const TICK: f32 = 1.0 / 120.0;
-        let t = Tuning::default().combat;
+        let grace = Tuning::default().combat.lock_grace;
         let after = |mut targeting: Targeting, inside: bool, ticks: usize| {
+            let aim = if inside { Aim::Clear } else { Aim::Aside };
             for _ in 0..ticks {
-                targeting.aim(inside, &t, TICK);
+                targeting.tick(aim, 0.8, grace, TICK);
             }
             targeting
         };
@@ -534,7 +662,7 @@ pub mod tests {
         assert_eq!(fight.press(), Some(first), "nothing is chosen in a pause");
         assert_eq!(fight.targeting(), &before);
         fight.game.tap(KeyCode::Escape);
-        fight.game.fly(0.2);
+        fight.game.fly(0.1);
         assert_eq!(fight.targeting().locked(), None);
         fight.game.fly(0.3);
         assert_eq!(fight.targeting().locked(), Some(first));

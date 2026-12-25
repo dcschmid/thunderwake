@@ -1,4 +1,4 @@
-# THUNDERWAKE 0.0.5-dev.45.2
+# THUNDERWAKE 0.0.5-dev.45.3
 
 Internal development build, not a public release. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast, alone or against
 enemies that shoot back. There are no missions, no menu and no music yet.
@@ -57,15 +57,26 @@ game pauses when its window loses the focus.
 Shoot down every enemy to win. If you are shot down or fly into something before that, the encounter is lost.
 
 1. **Find:** the enemies are too far away to be seen at first. K shows where the nearest one is.
-2. **Lock:** keep it ahead of you and closer than 3000 m (1.6 NM) for a second, until `LOCKED` appears.
-3. **Shoot:** L launches a missile. Three full hits bring an enemy down. You have seven in the F-14 and six in the F-16, and the cannon never runs out. From far away an enemy lures the
+2. **Lock:** keep it ahead of you and in range for about a second, until `LOCKED` appears. Until then the line below says what is missing: `NOT AHEAD`,
+   `TOO FAR`, `NO SIGHT` (a mountain is in the way) or `LOCKING`.
+3. **Shoot:** L launches a missile. You have seven in the F-14 and six in the F-16, and the cannon never runs out. From far away an enemy lures the
    first missile off with flares; from close by that does not help it.
+4. **Choose:** N takes the next kind. Each kind has to lock on anew. An enemy has 100 health.
+
+| Missile | Locks up to | Damage | Good for |
+|---|---|---|---|
+| Sidewinder | 1.5 NM | 40 | close by: locks quickly and far off the nose, turns hard |
+| Sparrow (F-14) | 2.2 NM | 60 | a hard hit at medium range |
+| AMRAAM (F-16) | 2.2 NM | 50 | medium range, locks and reloads faster than the Sparrow |
+| Phoenix (F-14) | 3.0 NM | 80 | an opening from far away; slow to lock, and a hard turn escapes it |
+
+These numbers are made up for the game.
 
 Enemies always warn before they attack:
 
 - `ENEMY AIMING`, then `UNDER FIRE`: the cannon. Turn hard at once.
 - `MISSILE LOCK`, then a red `MISSILE` and a beep: a missile is on its way. Press M a moment **after** `MISSILE` appears, not before: flares
-  burn only two seconds. You have six.
+  burn only two seconds. You have eight in the F-14 and six in the F-16.
 
 `HEALTH` above the speed shows what is left.
 
@@ -75,7 +86,7 @@ Enemies always warn before they attack:
 - **F-16:** Mach 1.21, picks up speed faster, turns tighter when fast, rolls and loops more quickly.
 
 Both have an M61A1 Vulcan and missiles that can be seen on the aircraft: the F-14 two AIM-9 Sidewinders, three AIM-7 Sparrows and two AIM-54 Phoenix, the
-F-16 two AIM-9 Sidewinders and four AIM-120 AMRAAM. All kinds still fly and hit alike. All values are in `assets/config/tuning.ron`, those of weapons and what
+F-16 two AIM-9 Sidewinders and four AIM-120 AMRAAM. All values are in `assets/config/tuning.ron`, those of weapons and what
 each aircraft carries in the section `profiles`. A `tuning.ron` of an older version does not fit any more. Edit the file while the game runs and press R to apply them; `volume` sets
 the loudness, 0.0 is silent.
 

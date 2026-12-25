@@ -490,7 +490,11 @@ const STREAKS: usize = 46;
 enum TrailKind {
     WingTip,
     Engine,
-    Missile,
+    /// Size and top speed, which are different for each kind.
+    Missile {
+        smoke: f32,
+        speed: f32,
+    },
     Flare,
 }
 
@@ -605,12 +609,12 @@ pub fn update_trails(
         let anchor = places.compute_global_transform(trail.anchor).ok();
         let (source, strength, life, width, speed) = match (trail.kind, anchor) {
             // It hangs in the air for a moment longer than the missile.
-            (TrailKind::Missile, anchor) => (
+            (TrailKind::Missile { smoke, speed }, anchor) => (
                 anchor.map(|anchor| anchor.transform_point(Vec3::Z * MISSILE_TAIL)),
                 0.85,
-                2.2,
-                (0.45, 2.6),
-                700.0,
+                2.2 * smoke,
+                (0.45 * smoke, 2.6 * smoke),
+                speed,
             ),
             (TrailKind::Flare, anchor) => {
                 (anchor.map(|a| a.translation()), 0.6, 1.5, (0.3, 2.2), 260.0)
@@ -678,11 +682,12 @@ pub fn update_trails(
             let to_eye = camera.translation - p.position;
             let side = along.cross(to_eye).normalize_or_zero();
             // The way of a missile must stay readable up to its target.
+            let least = to_eye.length() * 0.003;
+            let embers = |age: f32| (least, EMBERS.lerp(VAPOUR, (age * 5.0).min(1.0)));
             let (least, color) = match trail.kind {
-                TrailKind::Missile | TrailKind::Flare => (
-                    to_eye.length() * 0.003,
-                    EMBERS.lerp(VAPOUR, (p.age * 5.0).min(1.0)),
-                ),
+                // It glows equally long behind each kind, however long the smoke stays.
+                TrailKind::Missile { smoke, .. } => embers(p.age * smoke),
+                TrailKind::Flare => embers(p.age),
                 _ => (0.0, VAPOUR),
             };
             let fade = (1.0 - p.age).powi(2) * (p.age * 30.0 + 0.25).min(1.0);
@@ -904,7 +909,8 @@ pub fn draw_missiles(
                 Team::Player => &effects.tracer_material,
                 Team::Enemy => &effects.hostile_material,
             };
-            let visual = tuning.profiles.missile(missile.weapon()).visual;
+            let weapon = tuning.profiles.missile(missile.weapon());
+            let (visual, smoke, speed) = (weapon.visual, weapon.smoke, weapon.speed);
             commands
                 .entity(entity)
                 .insert((
@@ -915,11 +921,12 @@ pub fn draw_missiles(
                 .with_child((
                     Mesh3d(effects.tracer.clone()),
                     MeshMaterial3d(flame.clone()),
-                    Transform::from_xyz(0.0, 0.0, look(visual).length / 2.0 + 1.2)
-                        .with_scale(Vec3::new(0.7, 0.7, 3.6)),
+                    Transform::from_xyz(0.0, 0.0, look(visual).length / 2.0 + 1.2 * smoke)
+                        .with_scale(Vec3::new(0.7, 0.7, 3.6) * smoke),
                     NotShadowCaster,
                 ));
-            commands.spawn(trail(entity, TrailKind::Missile, &effects, &mut meshes));
+            let kind = TrailKind::Missile { smoke, speed };
+            commands.spawn(trail(entity, kind, &effects, &mut meshes));
         }
         // It leaves its slot on the drawn aircraft and soon is where it belongs.
         let way = 1.0 - ((missile.age() - late) / DEPARTURE).clamp(0.0, 1.0);
@@ -1253,7 +1260,7 @@ pub fn reset(
     }
     for (entity, mut trail) in &mut trails {
         match trail.kind {
-            TrailKind::Missile | TrailKind::Flare => commands.entity(entity).despawn(),
+            TrailKind::Missile { .. } | TrailKind::Flare => commands.entity(entity).despawn(),
             _ => trail.points.clear(),
         }
     }
@@ -1570,7 +1577,10 @@ mod tests {
         });
         // The missile itself is already gone.
         let smoke = world.spawn(Trail {
-            kind: TrailKind::Missile,
+            kind: TrailKind::Missile {
+                smoke: 1.0,
+                speed: 640.0,
+            },
             anchor: Entity::PLACEHOLDER,
             points: default(),
         });

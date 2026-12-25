@@ -110,59 +110,78 @@
                 lifetime: 1.4,          // seconds until a shot that hits nothing disappears; sets the range
             ),
         ],
-        // Only for a locked target. All four still have the same values.
+        // Only for a locked target, and each kind locks on in its own way. The classes are roles of this game:
+        // Short   locks quickly and far off the nose and turns hard, but only reaches what is near
+        // Medium  reaches further and takes more health; two of them destroy an enemy
+        // Long    reaches furthest, is the fastest and hits hardest, but takes its time and turns in wide curves
         missiles: [
             (
                 id: "aim9",
                 name: "AIM-9 Sidewinder",
                 role: Short,
                 visual: Sidewinder,
+                lock_range: 2800.0,     // the lock builds up from this distance on, not above target_range
+                lock_angle: 30.0,       // and this close to the flight path, degrees to each side
+                lock_time: 0.6,         // seconds in the aim until the lock is complete
                 damage: 40.0,           // health lost per hit
-                cooldown: 1.5,          // seconds between two launches
-                speed: 700.0,           // reached after the launch, which happens at the speed of the aircraft
+                cooldown: 1.0,          // seconds until the next one of any kind may leave
+                speed: 640.0,           // reached after the launch, which happens at the speed of the aircraft
                 acceleration: 350.0,
-                turn_rate: 120.0,       // degrees per second; lower = wider curves, easier to dodge
+                turn_rate: 150.0,       // degrees per second; lower = wider curves, easier to dodge
                 reach: 12.0,            // metres added to `hit_radius`, so it need not touch its target
-                lifetime: 8.0,          // seconds until it disappears, whatever it does
+                lifetime: 8.0,          // seconds until it ends by itself, whatever it does
+                smoke: 1.0,             // size of its flame and trail
             ),
             (
                 id: "aim7",
                 name: "AIM-7 Sparrow",
                 role: Medium,
                 visual: Sparrow,
-                damage: 40.0,
-                cooldown: 1.5,
-                speed: 700.0,
-                acceleration: 350.0,
-                turn_rate: 120.0,
+                lock_range: 4000.0,
+                lock_angle: 18.0,
+                lock_time: 1.1,
+                damage: 60.0,
+                cooldown: 2.0,
+                speed: 780.0,
+                acceleration: 320.0,
+                turn_rate: 85.0,
                 reach: 12.0,
                 lifetime: 8.0,
+                smoke: 1.25,
             ),
             (
                 id: "aim120",
                 name: "AIM-120 AMRAAM",
                 role: Medium,
                 visual: Amraam,
-                damage: 40.0,
+                lock_range: 4000.0,
+                lock_angle: 20.0,
+                lock_time: 0.9,
+                damage: 50.0,
                 cooldown: 1.5,
-                speed: 700.0,
+                speed: 800.0,
                 acceleration: 350.0,
-                turn_rate: 120.0,
+                turn_rate: 100.0,
                 reach: 12.0,
                 lifetime: 8.0,
+                smoke: 1.15,
             ),
             (
                 id: "aim54",
                 name: "AIM-54 Phoenix",
                 role: Long,
                 visual: Phoenix,
-                damage: 40.0,
-                cooldown: 1.5,
-                speed: 700.0,
-                acceleration: 350.0,
-                turn_rate: 120.0,
-                reach: 12.0,
-                lifetime: 8.0,
+                lock_range: 5500.0,
+                lock_angle: 14.0,
+                lock_time: 1.6,
+                damage: 80.0,
+                cooldown: 3.0,
+                speed: 950.0,
+                acceleration: 260.0,
+                turn_rate: 50.0,
+                reach: 20.0,
+                lifetime: 9.0,
+                smoke: 1.8,
             ),
         ],
         // Variants are provisional: the models are not tied to one.
@@ -173,6 +192,7 @@
                 variant: "F-14A",
                 engine_count: 2,        // as many as the model has
                 carrier_capable: true,
+                decoys: 8,              // bursts of flares and chaff per flight; it turns less hard, so it has more of them
                 weapons: ["m61a1", "aim9", "aim7", "aim54"],    // everything it may carry
                 // Places for one missile each. Which hang where follows loads that were flown, see docs/sprint-04.5-report.md;
                 // the exact places are chosen for the looks of our model. `takes` are the classes that fit,
@@ -207,6 +227,7 @@
                 variant: "F-16C",
                 engine_count: 1,
                 carrier_capable: false,
+                decoys: 6,
                 weapons: ["m61a1", "aim9", "aim120"],
                 slots: [
                     (id: "tip_l", takes: [Short, Medium], at: (-4.9, 0.0, 0.9), mount: (0.2, 0.0)),
@@ -235,11 +256,8 @@
         enemy_health: 100.0,
         hit_radius: 10.0,           // sphere around the aircraft centre; the jets are 15 and 19 m long
 
-        // --- Target selection and lock ---
+        // --- Target selection and lock; how each missile locks on is in `profiles` ---
         target_range: 6000.0,       // enemies up to this distance can be chosen
-        lock_range: 3000.0,         // the lock builds up from this distance on, not above target_range
-        lock_angle: 20.0,           // and this close to the flight path, degrees to each side
-        lock_time: 0.8,             // seconds in the aim until the lock is complete
         lock_grace: 0.25,           // seconds out of the aim until it is lost
 
         // --- Guided missiles, only for a locked target; the values of each one are in `profiles` ---
@@ -248,8 +266,7 @@
         enemy_missiles: 2,          // of each enemy, the first ones of its loadout; what they do is in the section `enemy`
 
         // --- Flares and chaff, one button for both ---
-        decoys: 6,                  // bursts per flight, a restart brings them back
-        enemy_decoys: 1,            // of each enemy
+        enemy_decoys: 1,            // bursts of each enemy, not more than its aircraft has in `profiles`
         decoy_time: 2.0,            // seconds a burst burns; it lures away one missile
         decoy_range: 900.0,         // and only one that is this close to it
         decoy_cooldown: 2.0,        // seconds between two bursts
@@ -284,10 +301,9 @@
         // --- Attack with a missile: warning, limit of attackers and pauses work as above ---
         launch_warning: 1.5,        // seconds it aims visibly before the missile leaves
         launch_time: 1.5,           // only if the missile needs at least this long to the player: time for an answer
-        launch_range: 2800.0,       // and not from further away than this
-        launch_speed: 480.0,        // these three replace the values of its missile: slower than that of the player ...
-        launch_turn_rate: 45.0,     // ... and in wider curves: a hard turn in time is enough
-        launch_damage: 30.0,
+        launch_speed: 0.75,         // these three are shares of the values in `profiles`: slower than that of the player ...
+        launch_turn_rate: 0.3,      // ... and in wider curves: a hard turn in time is enough
+        launch_damage: 0.75,
         decoy_delay: 1.5,           // seconds until it notices a missile and releases flares; launch from close by
     ),
     input: (                        // gamepad sticks and triggers, share of their travel

@@ -5,7 +5,7 @@
 0     help
 0     input 0 0 0 0
 0     enemy -1385 450 -100 180
-0.5   state start                      # flares 6
+0.5   state start                      # flares 8 with the F-14, 6 with the F-16
 
 # An enemy launches a missile at the player, who answers in time
 7     shot  01_missile_lock
@@ -14,7 +14,7 @@
 9.15  shot  03_flares
 9.4   shot  04_flares
 9.8   shot  05_fooled
-12    state saved                      # health 100, flares 5
+12    state saved                      # health 100, one burst less
 
 # A missile of the player from far behind: the enemy releases flares in time
 13    restart
@@ -42,7 +42,7 @@
 24.6  shot  12_paused
 25.6  shot  13_still_paused            # the same picture
 25.7  restart
-26    state fresh                      # flares 6
+26    state fresh                      # all flares again
 26.1  shot  14_fresh
 
 # From above

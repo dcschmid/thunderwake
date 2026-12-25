@@ -746,7 +746,7 @@ mod tests {
         };
         let (mut clock, mut flight, mut hunting) = (0.0, 0.0, true);
         let (mut rack, mut stage, mut looping) = (full, Stage::Ready, false);
-        let mut flares = t.combat.decoys;
+        let mut flares = t.profile(own).decoys;
         while clock < seconds {
             if random.unit() < 0.01 {
                 fight.game.fps =
@@ -803,8 +803,8 @@ mod tests {
                 fight.chase(target);
             } else {
                 for key in [
-                    KeyA, KeyD, KeyS, KeyW, KeyE, KeyQ, ShiftLeft, Space, KeyJ, KeyL, KeyM, KeyC,
-                    KeyH,
+                    KeyA, KeyD, KeyS, KeyW, KeyE, KeyQ, ShiftLeft, Space, KeyJ, KeyL, KeyM, KeyN,
+                    KeyC, KeyH,
                 ] {
                     if now_and_then(&mut random, 1.5) {
                         if random.unit() < 0.5 {
@@ -853,7 +853,7 @@ mod tests {
                 fight.game.app.insert_resource(Stages::default());
                 tally.flights += 1;
                 (flight, rack, stage) = (0.0, full, Stage::Ready);
-                flares = t.combat.decoys;
+                flares = t.profile(own).decoys;
                 continue;
             }
             tally.pauses += (state == GameState::Paused && before.0 != state) as usize;
@@ -940,9 +940,11 @@ mod tests {
                 let health = last.map_or(100.0, |last| last.health_left);
                 // What a shot takes, or a missile, which takes less beside flares. Or all that was left.
                 let most = if hit.target == fight.player {
-                    t.enemy.launch_damage
+                    t.missile(crate::enemy::AIRCRAFT).damage * t.enemy.launch_damage
                 } else {
-                    t.missile(own).damage
+                    let kinds = crate::profile::count(&t.profile(own).slots).into_iter();
+                    let costs = kinds.map(|(kind, _)| t.profiles.missile(kind).damage);
+                    costs.fold(0.0, f32::max)
                 };
                 let (left, cost) = (hit.health_left, health - hit.health_left);
                 assert!(
@@ -1167,7 +1169,7 @@ mod tests {
         let full = Tuning::default().profile(aircraft).missiles();
         outcome.launched = full - rack.left();
         let dispenser = fight.game.app.world().get::<Dispenser>(fight.player);
-        outcome.bursts.0 = Tuning::default().combat.decoys - dispenser.unwrap().left();
+        outcome.bursts.0 = Tuning::default().profile(aircraft).decoys - dispenser.unwrap().left();
         outcome.won = fight.stage() == Stage::Won;
         outcome.lost = fight.stage() == Stage::Lost;
         outcome.health = fight.health(fight.player).unwrap();

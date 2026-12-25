@@ -49,7 +49,7 @@ is not part of the repository.
 | `src/profile.rs` | what each aircraft is and carries, its slots, and the values of every weapon; checks them when the file is read |
 | `src/combat.rs` | teams, health, damage, destruction, reset; order of the fight within a tick |
 | `src/cannon.rs` | rate of fire, shots, hits |
-| `src/target.rs` | choosing a target and the lock; `Targeting::locked` for guided weapons |
+| `src/target.rs` | choosing a target, the lock of the selected missile and what is in its way; `Targeting::locked` for guided weapons |
 | `src/enemy.rs` | enemies: the pilot, its phases, its attacks and its `Stick`, their start places and colour |
 | `src/encounter.rs` | the test encounter: its two profiles, its stages, and who has won |
 | `src/missile.rs` | missiles left on an aircraft (`Rack`) slot by slot, the selected kind, launch, flight, hits, for both sides |
@@ -88,6 +88,8 @@ is not part of the repository.
 - **A restart leaves nothing behind.** Whatever a feature creates is removed in `combat::reset` or `effects::reset`. A test counts the entities.
 - **Weapons come from profiles.** What an aircraft carries is in the section `profiles` of `tuning.ron`. Everything that is fired knows its
   weapon by a `GunId` or `MissileId`, and no code of the fight asks which aircraft it came from. All values are made up; only names of weapon families are real.
+- **A lock belongs to a kind of missile.** Range, angle and time are values of its profile. Whoever changes the selected kind calls `Targeting::begin_again`.
+- **An enemy has the same missile as the player**, only weaker: `launch_speed`, `launch_turn_rate` and `launch_damage` are shares of its profile, never values of their own.
 - **The `Rack` is the truth about missiles, what hangs there only follows.** Only `Rack::launch` takes one away. `stores::hang` compares both in every frame, so never add or remove
   a `Store` anywhere else. Slots are places on our models in `tuning.ron`, not on the swinging wings of the F-14. A test with the real models checks that nothing floats or touches.
 - **New tuning values** need a field in `config.rs` (of weapons in `profile.rs`), a limit, a commented line in `tuning.ron` and a case in the test for refused values. Both

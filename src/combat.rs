@@ -67,7 +67,7 @@ pub fn combatant(
     t: &CombatTuning,
 ) -> (Team, Health, HitRadius, Cannon, Rack, Dispenser) {
     let (health, missiles, decoys) = match team {
-        Team::Player => (t.player_health, u32::MAX, t.decoys),
+        Team::Player => (t.player_health, u32::MAX, profile.decoys),
         Team::Enemy => (t.enemy_health, t.enemy_missiles, t.enemy_decoys),
     };
     (

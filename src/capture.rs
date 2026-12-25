@@ -24,7 +24,7 @@ use crate::{
     flight::{FlightState, Player},
     input::{self, Actions, Controls},
     missile::{Impact, Missile, Rack},
-    target::{self, Lock, Targeting},
+    target::{self, Aim, Lock, Targeting},
 };
 
 pub struct Options {
@@ -245,7 +245,7 @@ fn print_missiles(
     }
 }
 
-/// One line whenever the lock reaches another stage or another target.
+/// One line whenever the lock reaches another stage or another target, or something else is in its way.
 fn print_lock(
     targeting: Res<Targeting>,
     places: Query<&Transform>,
@@ -254,7 +254,7 @@ fn print_lock(
     // Without the place, which changes all the time when the target flies.
     let stage = targeting
         .state()
-        .map_or_else(String::new, |(_, lock)| lock_stage(lock));
+        .map_or_else(String::new, |(_, lock)| lock_stage(lock, targeting.aim()));
     let now = Some((targeting.state().map(|(target, _)| target), stage));
     if *last != now {
         println!("         {}", lock_line(&targeting, &places));
@@ -262,10 +262,14 @@ fn print_lock(
     }
 }
 
-fn lock_stage(lock: Lock) -> String {
-    match lock {
+fn lock_stage(lock: Lock, aim: Aim) -> String {
+    let stage = match lock {
         Lock::Acquiring(_) => "Acquiring".into(),
         lock => format!("{lock:?}"),
+    };
+    match aim {
+        Aim::Clear => stage,
+        aim => format!("{stage} ({aim:?})"),
     }
 }
 
@@ -273,7 +277,7 @@ fn lock_line(targeting: &Targeting, places: &Query<&Transform>) -> String {
     let Some((target, lock)) = targeting.state() else {
         return "no target".into();
     };
-    let stage = lock_stage(lock);
+    let stage = lock_stage(lock, targeting.aim());
     let place = places.get(target).map_or(Vec3::NAN, |p| p.translation);
     format!("target at {place:.0} {stage}")
 }

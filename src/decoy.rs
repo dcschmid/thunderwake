@@ -156,7 +156,7 @@ pub mod tests {
 
     const FRAME_RATES: [f64; 5] = [8.0, 30.0, 60.0, 144.0, 240.0];
     /// What the player carries.
-    const FULL: u32 = 6;
+    const FULL: u32 = 8;
 
     impl Fight {
         fn dispenser(&self, entity: Entity) -> Dispenser {
@@ -224,7 +224,7 @@ pub mod tests {
 
                 // Hammering on the button: every two seconds one, until nothing is left.
                 let mut seen = Vec::new();
-                for frame in 0..(12.0 * fps) as usize / 2 {
+                for frame in 0..(16.0 * fps) as usize / 2 {
                     let before = fight.dispenser(fight.player).left;
                     fight.game.tap(key);
                     fight.game.frames(1);

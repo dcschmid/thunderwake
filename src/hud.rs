@@ -19,7 +19,7 @@ use crate::{
     flight::{FEET, FlightState, KNOTS, Player, SPEED_OF_SOUND, Shown, wrap_angle},
     input::Actions,
     missile::{Missile, Rack, Readiness},
-    target::{Lock, Targeting},
+    target::{Aim, Lock, Targeting},
     terrain::Terrain,
 };
 
@@ -975,8 +975,8 @@ pub fn show_encounter(
     });
 }
 
-/// The line under the target: the selected missile and how many of it are left. `READY` means that the button
-/// launches one now.
+/// The line under the target: the selected missile, how many of it are left, and what is missing for a launch.
+/// `READY` means that the button launches one now.
 pub fn count_missiles(
     tuning: Res<Tuning>,
     targeting: Res<Targeting>,
@@ -987,7 +987,14 @@ pub fn count_missiles(
     let (word, tint) = match rack.readiness(targeting.locked().is_some()) {
         Readiness::Empty => ("EMPTY", FAINT),
         Readiness::Reloading => ("RELOADING", FAINT),
-        Readiness::NoLock => ("NO LOCK", FAINT),
+        // Also the reason, because it is another one for each kind.
+        Readiness::NoLock if targeting.state().is_none() => ("NO LOCK", FAINT),
+        Readiness::NoLock => match targeting.aim() {
+            Aim::Clear => ("LOCKING", INK),
+            Aim::Aside => ("NOT AHEAD", FAINT),
+            Aim::Far => ("TOO FAR", FAINT),
+            Aim::Hidden => ("NO SIGHT", FAINT),
+        },
         Readiness::Ready => ("READY", AMBER),
     };
     let (name, left) = rack.selected().map_or_else(
@@ -1298,43 +1305,70 @@ mod tests {
         let mut fight = Fight::new();
         assert_eq!(fight.missile_status(), "SIDEWINDER 2  NO LOCK");
         fight.every_missile(|missile| missile.damage = 1.0);
-        fight.game.place(PLACE + Vec3::Z * 2900.0, 0.0, 190.0);
+        fight.game.place(PLACE + Vec3::Z * 2800.0, 0.0, 190.0);
         fight.game.tap(KeyCode::KeyK);
         fight.game.fly(0.5);
-        assert_eq!(fight.missile_status(), "SIDEWINDER 2  NO LOCK");
-        // The button names what would leave now. It does not touch the lock.
+        assert_eq!(fight.missile_status(), "SIDEWINDER 2  LOCKING");
+        // The button names what would leave now, and each kind locks on for itself.
         for name in ["SPARROW 3", "PHOENIX 2", "SIDEWINDER 2"] {
             fight.game.tap(KeyCode::KeyN);
-            assert_eq!(fight.missile_status(), format!("{name}  NO LOCK"));
+            assert_eq!(fight.missile_status(), format!("{name}  LOCKING"));
         }
         fight.game.frames(1);
         // Pressed in every second frame, one leaves exactly when it was announced.
-        let mut announced = Vec::new();
-        for _ in 0..60 * 12 / 2 {
+        let mut launched = Vec::new();
+        for _ in 0..60 * 13 / 2 {
             let before = fight.missile_status();
             fight.game.tap(KeyCode::KeyL);
             let after = fight.missile_status();
-            if before.ends_with("READY") {
-                let empty = before.starts_with("PHOENIX 1");
+            let [was, is] = [&before, &after].map(|line| line.split("  ").next().unwrap());
+            let empty = was == "PHOENIX 1";
+            if was != is {
                 assert!(after.ends_with(if empty { "EMPTY" } else { "RELOADING" }));
-                announced.push(before);
-            } else if after.split("  ").next() != before.split("  ").next() {
-                panic!("{before} -> {after}");
+                // The time may also be up in the very frame of the press.
+                launched.push(was.to_string());
+            } else {
+                assert!(!before.ends_with("READY"), "{before} -> {after}");
             }
             fight.game.frames(1);
         }
         // After the last one of a kind the next kind follows by itself.
         let kinds = [("SIDEWINDER", 2), ("SPARROW", 3), ("PHOENIX", 2)];
-        let expected = kinds.into_iter().flat_map(|(name, count)| {
-            (1..=count)
-                .rev()
-                .map(move |left| format!("{name} {left}  READY"))
-        });
-        assert_eq!(announced, expected.collect::<Vec<_>>());
+        let expected = kinds
+            .into_iter()
+            .flat_map(|(name, count)| (1..=count).rev().map(move |left| format!("{name} {left}")));
+        assert_eq!(launched, expected.collect::<Vec<_>>());
         assert_eq!(fight.missile_status(), "MISSILES 0  EMPTY");
         fight.game.tap(KeyCode::KeyR);
         fight.game.frames(1);
         assert_eq!(fight.missile_status(), "SIDEWINDER 2  NO LOCK");
+    }
+
+    #[test]
+    fn the_line_says_why_there_is_no_lock() {
+        let mut fight = Fight::new();
+        let target = fight.enemy();
+        fight.game.tap(KeyCode::KeyK);
+        let mut look = |way: Vec3, ground: f32| {
+            fight.game.app.insert_resource(Terrain::flat(ground));
+            fight.game.place(PLACE + Vec3::Y * 200.0, 0.0, 190.0);
+            fight.put(target, PLACE + Vec3::Y * 200.0 + way);
+            fight.game.fly(0.4);
+            let line = fight.missile_status();
+            line.strip_prefix("SIDEWINDER 2  ").unwrap().to_string()
+        };
+        assert_eq!(look(Vec3::Z * 1000.0, 0.0), "NOT AHEAD");
+        assert_eq!(look(Vec3::NEG_Z * 4000.0, 0.0), "TOO FAR");
+        assert_eq!(look(Vec3::NEG_Z * 1500.0, 0.0), "LOCKING");
+        assert_eq!(look(Vec3::Z * 1000.0, 0.0), "NOT AHEAD");
+        // It is in a valley.
+        let valley = Vec3::new(0.0, -300.0, -1500.0);
+        assert_eq!(look(valley, PLACE.y), "NO SIGHT");
+        // What is too far for one kind may be near enough for the next.
+        assert_eq!(look(Vec3::NEG_Z * 3500.0, 0.0), "TOO FAR");
+        fight.game.tap(KeyCode::KeyN);
+        fight.game.frames(1);
+        assert_eq!(fight.missile_status(), "SPARROW 3  LOCKING");
     }
 
     #[test]
@@ -1347,8 +1381,8 @@ mod tests {
             (text.0.clone(), color.0 == AMBER)
         };
         let calm = |line: &str| (line.to_string(), false);
-        assert_eq!(status(&mut fight), calm("FLARES 6  READY"));
-        for left in (0..6).rev() {
+        assert_eq!(status(&mut fight), calm("FLARES 8  READY"));
+        for left in (0..8).rev() {
             fight.game.tap(KeyCode::KeyM);
             let word = if left == 0 { "EMPTY" } else { "RELOADING" };
             assert_eq!(status(&mut fight), calm(&format!("FLARES {left}  {word}")));
@@ -1365,16 +1399,16 @@ mod tests {
         );
         fight.game.tap(KeyCode::KeyR);
         fight.game.frames(1);
-        assert_eq!(status(&mut fight), calm("FLARES 6  READY"));
+        assert_eq!(status(&mut fight), calm("FLARES 8  READY"));
 
         fight.chased_from(700.0);
         fight.game.frames(1);
-        let named = ("FLARES 6  M / B / D-PAD LEFT".to_string(), true);
+        let named = ("FLARES 8  M / B / D-PAD LEFT".to_string(), true);
         assert_eq!(status(&mut fight), named);
         fight.game.tap(KeyCode::KeyM);
-        assert_eq!(status(&mut fight), calm("FLARES 5  RELOADING"));
+        assert_eq!(status(&mut fight), calm("FLARES 7  RELOADING"));
         fight.game.fly(2.1);
-        assert_eq!(status(&mut fight), calm("FLARES 5  READY"), "it was fooled");
+        assert_eq!(status(&mut fight), calm("FLARES 7  READY"), "it was fooled");
     }
 
     #[test]
