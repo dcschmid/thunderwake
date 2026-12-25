@@ -1,0 +1,113 @@
+# Sprint 05.1: the test flight for the environment, the same for every package of the sprint (82 s):
+#   cargo run --release -- --size 1920x1080 --no-vsync --aircraft f14 --script tools/environment.txt --out screenshots/environment
+# Commands are explained in tools/tour.txt, the places are on docs/environment/map.jpg. Every leg begins at a fixed place, one second
+# later the measurement begins, and the picture is taken after it, because saving one costs time. At the end the view from above, a
+# pause and two restarts: the lines `state restarted` have to show the same number of entities. Do not change this flight, or its
+# numbers cannot be compared any more.
+
+0     help
+
+# From the start over the bay, the carrier and the fjord ahead
+0.0   input 0 0 0 0
+1.0   stats settling
+5.9   stats bay
+5.9   state bay
+6.0   shot  bay
+
+# Low above the forest to the airfield
+6.5   pose  3300 120 -100 290 200
+6.5   input 0 0 0 0
+7.5   stats settling
+11.9  stats airfield
+11.9  state airfield
+12.0  shot  airfield
+
+# Along the coast to the town
+12.5  pose  4300 260 700 340 220
+12.5  input 0 0 0 0
+13.5  stats settling
+17.9  stats town
+17.9  state town
+18.0  shot  town
+
+# Into the fjord, left and right with it
+18.5  pose  -1480 170 -700 352 285
+18.5  input 0 0 0 0
+18.7  input -0.5 0 0 0
+19.5  stats settling
+20.2  input 0 0 0 0
+24.0  state fjord_half
+25.4  input 0.8 0 0 0
+27.7  input 0 0 0 0
+28.9  stats fjord
+28.9  state fjord
+29.0  shot  fjord
+
+# At full throttle from the end of the fjord up to the pass
+29.5  pose  -1900 230 -8200 65 285
+29.5  input 0 0 1 0
+30.5  stats settling
+33.8  state pass_half
+35.1  input 0.55 0 1 0
+36.4  input 0 0 1 0
+37.4  stats pass
+37.4  state pass
+37.5  shot  pass
+
+# Climbing with the afterburner
+38.0  pose  4300 900 -3300 330 335
+38.0  input 0 0.6 1 1
+39.0  stats settling
+43.4  stats mountains
+43.4  state mountains
+43.5  shot  mountains
+
+# A turn as tight as it goes, with islands and open sea all around
+44.0  pose  2700 300 7000 60 285
+44.0  input 1 0 1 0
+45.0  stats settling
+51.9  stats islands
+51.9  state islands
+52.0  shot  islands
+
+# Out over the edge in the east, the autopilot turns back
+52.5  pose  10500 700 -300 90 285
+52.5  input 0 0 1 0
+53.5  stats settling
+57.2  state edge_half
+61.4  stats edge
+61.4  state edge
+61.5  shot  edge
+
+# The whole coast from high above
+62.0  pose  -1700 2800 2500 10 285
+62.0  input 0 0 1 0
+63.0  stats settling
+67.4  stats high
+67.4  state high
+67.5  shot  high
+
+# The forest at the airfield and the pass from above, then pause and restart
+68.0  camera
+68.0  pose  3300 260 -100 290 200
+68.0  input 0 0 0 0
+69.0  stats settling
+72.0  stats above_airfield
+72.1  shot  above_airfield
+72.6  pose  -1900 230 -8200 65 230
+72.6  input 0 0 0 0
+73.6  stats settling
+76.6  stats above_pass
+76.7  shot  above_pass
+77.2  camera
+77.2  input 1 0 0 1
+78.2  pause
+78.5  shot  paused
+78.8  pause
+79.1  input 0 0 0 0
+79.2  restart
+79.8  state restarted_1
+80.6  restart
+81.2  state restarted_2
+81.3  shot  restarted
+82.0  quit

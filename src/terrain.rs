@@ -718,6 +718,12 @@ pub fn setup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        aircraft::Aircraft,
+        config::{FlightTuning, Tuning},
+        flight::{FlightState, first_contact, keep_in_area, max_turn_rate},
+        input::Controls,
+    };
 
     #[test]
     fn map_has_sea_fjord_mountains_islands_and_a_flat_airfield() {
@@ -757,6 +763,201 @@ mod tests {
                 (shape(p.xz()) - p.y).abs() < 0.5,
                 "runway is level at {x},{z}"
             );
+        }
+    }
+
+    /// How far it is free to both sides of the best way through a valley, for every 200 m or so of `line`.
+    fn free_widths(terrain: &Terrain, line: &[Vec3], above_floor: f32) -> Vec<(f32, Vec2)> {
+        let mut widths = Vec::new();
+        for leg in line.windows(2) {
+            let across = (leg[1].xy() - leg[0].xy()).normalize().perp();
+            for step in 0..10 {
+                let place = leg[0].lerp(leg[1], step as f32 / 10.0);
+                let level = place.z.max(0.0) + above_floor;
+                let free = |p: Vec2| terrain.height(p.x, p.y) < level - 20.0;
+                let reach = |from: Vec2, way: Vec2| {
+                    (0..300)
+                        .map(|i| i as f32 * 10.0)
+                        .find(|d| !free(from + way * *d))
+                        .unwrap_or(3000.0)
+                };
+                let width = (-20..=20)
+                    .map(|i| place.xy() + across * i as f32 * 20.0)
+                    .filter(|p| free(*p))
+                    .map(|p| reach(p, across) + reach(p, -across))
+                    .fold(0.0, f32::max);
+                widths.push((width, place.xy()));
+            }
+        }
+        widths
+    }
+
+    fn both() -> [FlightTuning; 2] {
+        Aircraft::ALL.map(|aircraft| Tuning::built_in(aircraft).flight)
+    }
+
+    /// The way in from the sea, the pass and the valley behind the airfield: at the speed of the start both
+    /// aircraft can turn around anywhere, 200 m above the floor.
+    #[test]
+    fn the_valleys_are_open_and_wide_enough_to_turn_around() {
+        let terrain = Terrain::generate();
+        for t in both() {
+            let needed = 2.0 * t.start_speed / max_turn_rate(t.start_speed, &t);
+            for line in [FJORD, SIDE_ARM] {
+                for (width, place) in free_widths(&terrain, line, 200.0) {
+                    assert!(
+                        width > needed,
+                        "{width:.0} m at {place}, a turn needs {needed:.0} m"
+                    );
+                }
+            }
+        }
+    }
+
+    /// No land stands in the way of the start, and none comes near the ceiling, also where the autopilot turns.
+    #[test]
+    fn the_start_is_free_and_the_mountains_stay_below_the_ceiling() {
+        let terrain = Terrain::generate();
+        for t in both() {
+            let start = FlightState::start(&t);
+            let ahead = start.velocity() * 10.0;
+            for i in 0..=20 {
+                for side in [-400.0, -200.0, 0.0, 200.0, 400.0] {
+                    let p = start.position + ahead * (i as f32 / 20.0) + Vec3::X * side;
+                    assert!(terrain.height(p.x, p.z) < 0.0, "land at {p}");
+                }
+            }
+            for (index, height) in terrain.heights.iter().enumerate() {
+                let p = grid_position(index % GRID, index / GRID);
+                assert!(
+                    p.length() > t.play_radius + 1300.0 || *height < t.ceiling - 1000.0,
+                    "{height:.0} m at {p}"
+                );
+            }
+        }
+    }
+
+    /// Draws the map with its ways and limits, see `tools/draw_map.sh`, and prints what the environment document says.
+    #[test]
+    #[ignore = "draws screenshots/map.png and prints sizes, after changes of the land"]
+    fn look_at_the_map() {
+        let terrain = Terrain::generate();
+        let data = vertex_data(&terrain);
+        const STEP: usize = 2;
+        const SIZE: usize = (GRID - 1) / STEP;
+        let mut pixels = vec![[0u8; 4]; SIZE * SIZE];
+        for (index, pixel) in pixels.iter_mut().enumerate() {
+            let (column, row) = (index % SIZE * STEP, index / SIZE * STEP);
+            let height = terrain.at(column, row);
+            let normal = terrain.normal(column, row);
+            let [forest, _, _, cleared] = data[row * GRID + column];
+            let color = if height < 0.0 {
+                Vec3::new(0.60, 0.76, 0.80)
+                    .lerp(Vec3::new(0.22, 0.42, 0.56), (height / -40.0).min(1.0))
+            } else {
+                let rock = smooth(0.5, 0.9, normal.xz().length() / normal.y);
+                let land = Vec3::new(0.66, 0.72, 0.50).lerp(Vec3::new(0.35, 0.48, 0.30), forest);
+                let land = land.lerp(Vec3::new(0.60, 0.57, 0.53), rock);
+                let land = land.lerp(Vec3::new(0.86, 0.80, 0.62), 1.0 - smooth(3.0, 7.0, height));
+                let land = land.lerp(Vec3::new(0.80, 0.77, 0.70), cleared);
+                let land = land.lerp(Vec3::splat(0.95), smooth(900.0, 1300.0, height));
+                land * (0.62 + 0.5 * normal.dot(Vec3::new(-0.6, 0.6, -0.5).normalize()).max(0.0))
+            };
+            let [r, g, b] = (color.clamp(Vec3::ZERO, Vec3::ONE) * 255.0)
+                .to_array()
+                .map(|c| c as u8);
+            *pixel = [r, g, b, 255];
+        }
+        let picture = Image::new(
+            Extent3d {
+                width: SIZE as u32,
+                height: SIZE as u32,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            pixels.into_flattened(),
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::MAIN_WORLD,
+        );
+        std::fs::create_dir_all("screenshots").unwrap();
+        let picture = picture.try_into_dynamic().unwrap();
+        picture.save("screenshots/map.png").unwrap();
+
+        let radius = both()[0].play_radius;
+        let highest = (0..GRID * GRID)
+            .map(|i| (terrain.heights[i], grid_position(i % GRID, i / GRID)))
+            .filter(|(_, p)| p.length() < radius)
+            .max_by_key(|(height, _)| FloatOrd(*height))
+            .unwrap();
+        println!("highest land {highest:?}");
+        let above_sea = |p: Vec2| terrain.height(p.x, p.y) > 0.0;
+        let inside: Vec<_> = (0..GRID * GRID)
+            .map(|i| grid_position(i % GRID, i / GRID))
+            .filter(|p| p.length() < radius)
+            .collect();
+        let land = inside.iter().filter(|p| above_sea(**p)).count();
+        println!("land {} %", land * 100 / inside.len());
+        for (name, line) in [("fjord and valley", FJORD), ("side arm", SIDE_ARM)] {
+            let points: Vec<_> = line.iter().map(|p| p.xy()).collect();
+            let length: f32 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
+            println!("{name}: {length:.0} m long");
+            for above in [120.0, 200.0, 400.0] {
+                let widths = free_widths(&terrain, line, above);
+                let least = widths.iter().min_by_key(|w| FloatOrd(w.0)).unwrap();
+                println!(
+                    "  {above:.0} m above the floor: at least {:.0} m wide, at {}",
+                    least.0, least.1
+                );
+            }
+        }
+        for t in both() {
+            let across = |speed: f32| 2.0 * speed / max_turn_rate(speed, &t);
+            println!(
+                "a full turn is {:.0} m wide at the start, {:.0} m at full throttle, {:.0} m with afterburner",
+                across(t.start_speed),
+                across(t.max_speed),
+                across(t.afterburner_speed)
+            );
+        }
+
+        // Out over the edge at full throttle, in every direction. Without the autopilot for as long as it needs.
+        let t = &both()[0];
+        let ground = |p: Vec3| terrain.height(p.x, p.z).max(0.0);
+        for above in [100.0, 300.0, 600.0] {
+            for (pilot, autopilot, climb) in [
+                ("straight on without the autopilot", false, 0.0),
+                ("autopilot", true, 0.0),
+                ("autopilot and stick back", true, 1.0),
+            ] {
+                let (mut lost, mut at_once) = (0, 0);
+                for i in 0..1800 {
+                    let angle = (i / 5) as f32 * 1_f32.to_radians();
+                    let place = Vec3::new(angle.sin(), 0.0, -angle.cos()) * (t.play_radius - 10.0);
+                    let place = place.with_y(ground(place) + above);
+                    let heading = angle + (i % 5) as f32 * 0.3 - 0.6;
+                    let mut s = FlightState::at(place, heading, t.max_speed, t);
+                    for tick in 0..6 * 120 {
+                        let mut input = Controls::default();
+                        if autopilot {
+                            keep_in_area(&mut s, &mut input, t.play_radius);
+                        }
+                        if s.leaving_area {
+                            input.climb = climb;
+                        }
+                        let from = s.position;
+                        s.step(input, t, 1.0 / 120.0);
+                        let touches = |p: Vec3| p.y - t.crash_clearance < ground(p);
+                        if first_contact(from, s.position, touches).is_some() {
+                            lost += 1;
+                            at_once += (tick < 240) as u32;
+                            break;
+                        }
+                    }
+                }
+                println!(
+                    "over the edge {above:.0} m above ground, {pilot}: {lost} of 1800 lost in 6 s, {at_once} in the first 2 s"
+                );
+            }
         }
     }
 

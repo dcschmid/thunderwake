@@ -63,7 +63,7 @@ is not part of the repository.
 | `src/camera.rs`, `src/hud.rs`, `src/effects.rs` | what is seen; they only read the simulation |
 | `src/sound.rs`, `tools/build_sounds.py` | what is heard: outcomes become a `Cue`, a cue becomes a `Voice`; and where the files come from |
 | `src/aircraft.rs` | the F-14 and F-16 models and their moving parts |
-| `src/terrain.rs`, `src/environment.rs`, `src/landmarks.rs` | the world |
+| `src/terrain.rs`, `src/environment.rs`, `src/landmarks.rs` | the world; its map, ways, limits and look are in `docs/environment/art-direction.md` |
 | `src/config.rs`, `assets/config/tuning.ron` | all tuning values, with limits |
 | `src/capture.rs`, `tools/*.txt` | command line and scripted flights |
 | `src/tests.rs` | `Session`: the whole game driven by key presses; `combat::tests::Fight` adds targets |
@@ -119,6 +119,11 @@ is not part of the repository.
   aircraft share the values in the section `combat`; flight values and profiles exist once per aircraft.
 - **New controls** use only free inputs, for keyboard and gamepad. Add them to the help panel, the README and the tests. Y and C always
   switch the camera, RB and Shift are the afterburner, X and R restart.
+
+## The world
+
+[docs/environment/art-direction.md](docs/environment/art-direction.md) says where everything is and how it should look. Keep the ways, the start and the lane above the runway free of anything solid. After changes of the land
+run `tools/draw_map.sh`. `tools/environment.txt` is the test flight of Sprint 05. Do not change it, or its numbers cannot be compared.
 
 ## Decisions to keep
 
