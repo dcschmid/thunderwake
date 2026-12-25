@@ -1,6 +1,6 @@
 # The world of THUNDERWAKE: art direction and level
 
-The base for all packages of Sprint 05 (written in 05.1, land and materials as of 05.2): what the world is, how big it is, how it should look, and what is only there for now. The packages
+The base for all packages of Sprint 05 (written in 05.1, land and materials as of 05.2, landmarks and scenery as of 05.3): what the world is, how big it is, how it should look, and what is only there for now. The packages
 that follow change how the world looks. They do not move the places, ways and limits of this page without a reason in their report.
 
 **Decision:** the coast that is there since Sprint 02 stays, and there is one map. It already has everything the sprint asks for: open sea,
@@ -44,11 +44,36 @@ At 285 m/s the ground passes at 285 m in a second. Whatever is smaller than abou
 
 | Zone | What it looks like | Landmarks |
 |---|---|---|
-| **The bay** in the south | Open water with ten islands, wide sky. Room for fights | the carrier, the lighthouse on its small island, the steep east island (540 m) |
-| **The coastal plain** in the middle | Flat, forest and meadows, a long beach | the runway with its lights, the tower, three places with houses |
+| **The bay** in the south | Open water with eleven islands, wide sky. Room for fights | the carrier, the lighthouse on its small island, the **sea arch** in the west, the steep east island (540 m) |
+| **The coastal plain** in the middle | Flat, forest, meadows and fields, a long beach | the runway with its lights, the tower, the town with its **harbour**, the **listening station** where the green valley opens |
 | **Fjord and mountains** in the north | Water between walls, then rock and snow up to 2023 m. High groups stand around the fjord and the pass, lower and greener land lies in the west, north-east and east | the bends of the fjord, the side arm, the pass, the green valley behind it |
 
 Who is lost finds the way by one rule: the sea is south, the mountains are north, and the airfield is between them.
+
+### Landmarks
+
+Each stands where a way begins or where nothing else helps to find the way, and each has an outline that no other has. All names and shapes are made up.
+
+| Landmark | Place | Outline | Shows |
+|---|---|---|---|
+| Harbour | (3760, 150), on the coast of the town | three cranes, a block of silos, a freighter, two long breakwaters with a red and a green light | the east end of the plain, and the town from the sea |
+| Sea arch | (-6350, 1650) | a gate of rock, 116 m from foot to foot, with six needles beside it | the mouth of the side arm in the west |
+| Listening station | (4280, -2080) | three white dishes in a row, 46 m wide | the entrance of the green valley |
+| Lighthouse | (900, 3300) | red and white tower, 48 m, on a small island. The wood around it is cleared | the middle of the bay |
+| Airfield | (1500, -1000) | runway with lights, tower, round hangars | the middle of the plain |
+| Carrier | circles around (-600, 4100) | flat deck with an island | the first thing after the start |
+
+### Scenery between them
+
+| What | Where | Rule |
+|---|---|---|
+| Woods of two kinds of trees | conifers everywhere, broadleaf trees in low land up to the coast | not in towns, on fields, roads and airfield, and not around a landmark |
+| Rocks | below walls, on beaches and slopes, in groups | small, on the ground, never in a way |
+| Fields with hedges | around the town, two villages and in the green valley | only on gentle land, painted by the shader of the ground |
+| Roads | from the village along the coast to the town, on into the green valley, to the airfield, the station and the harbour | on dry land with less than 20 % of slope |
+| Town and four villages | streets, houses with gardens, one church each | from 5 m above the sea on, on gentle ground |
+
+Everything is placed by code with fixed seeds, so it is the same in every flight.
 
 ## Ways
 
@@ -66,7 +91,8 @@ Rules for everything that is added:
 
 - Nothing solid in the ways, over the bay in front of the start, around the enemies' start places or in the lane above the runway.
 - Two tests guard this for the land: `the_valleys_are_open_and_wide_enough_to_turn_around` and
-  `the_start_is_free_and_the_mountains_stay_below_the_ceiling`.
+  `the_start_is_free_and_the_mountains_stay_below_the_ceiling`. A third one, `nothing_solid_stands_in_the_way`, does it for everything that is built.
+- Nothing solid is higher than 54 m above ground or sea. Enemies only know the land and stay 60 m above it when they attack.
 - Mountains stay at least 1000 m below the ceiling, so there is always a way over them.
 
 ### The edge
@@ -95,8 +121,12 @@ This is why the limits stay as they are. The numbers come from `cargo test look_
 | tower and hangars of the airfield | houses and church towers, barracks, fuel tanks, radar dome, vehicles |
 | lighthouse | parked aircraft |
 | hull and island of the carrier | gates above the runway, clouds, smoke |
+| harbour: quay, halls, silos, cranes, freighter, breakwaters | harbour: containers on the quay, jetty with its boats, the lights on the breakwaters |
+| listening station: the three dishes | the house of the station |
+| sea arch: both feet, the span and the six needles. **The opening is free** | small rocks, fields, hedges, roads |
 
-So no decoration ends a flight by surprise. All of it stands on ground that is solid.
+So no decoration ends a flight by surprise. All of it stands on ground that is solid. The list in the code is `landmarks::solids`. Each box in it is a little smaller than
+what is seen, which the test `what_is_solid_is_also_seen` checks.
 
 ## How it should look
 
@@ -151,14 +181,15 @@ The horizon is always a clear line or a clear ridge. Haze separates the layers a
 
 | What | What is wrong with it | Replaced or decided in |
 |---|---|---|
-| Trees | one kind, cones with five sides | 05.3 |
-| Houses, barracks, tower, hangars | plain boxes with roofs | 05.3 |
-| Aircraft parked on carrier and airfield | an older F-14 with another paint than ours | 05.3 |
-| End of the wake of the carrier | a dark rectangle in some views | 05.3 |
+| Houses, barracks, halls | plain shapes without windows, meant to be seen from 100 m and more | stays, unless a mission leads closer |
+| Containers, boats, vehicles | simple boxes | the same |
+| The full number of trees, rocks and houses is always there within its distance | no levels of detail but the distance | 05.7 |
 | Sky, haze, the bright water in the south-west | a first setting | 05.4 |
 | Clouds | one simple kind | 05.5 |
 
 The carrier is not one of them. It is a model of somebody else (CC BY 4.0, listed in `assets/CREDITS.md`) and circles slowly. The plan of the sprint asked for an own one that does not move, but Daniel decided on 2026-12-25 that it stays as it is.
+
+Replaced in 05.3: trees of only one kind, houses in a loose crowd without streets, the parked F-14 of somebody else, and the straight wake of the carrier with its dark end.
 
 Replaced in 05.2: the coarse land right behind the edge of the map, where beach, surf, trees and rock stopped at a straight line, and the pavement of huge stones on the walls.
 
@@ -172,7 +203,7 @@ cargo run --release -- --size 1920x1080 --no-vsync --aircraft f14 --script tools
 
 | Seconds | Leg | What is flown | What to look at |
 |---|---|---|---|
-| 0 | `bay` | from the start straight north, 190 m/s, 135 m high | carrier, horizon, water |
+| 0 | `bay` | from the start straight north, 190 m/s, 135 m high | carrier and its wake, horizon, water |
 | 6.5 | `airfield` | low above the forest to the runway | trees, buildings, speed near the ground |
 | 12.5 | `town` | inland along the edge of the town, 260 m high | forest, plain, rows of mountains |
 | 18.5 | `fjord` | through the first two bends, 285 m/s | walls, shade, coast, turns |

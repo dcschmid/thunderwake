@@ -2,7 +2,7 @@
 # Draws docs/environment/map.jpg: tools/draw_map.sh
 #
 # The land comes from the height function of the game (test `look_at_the_map`), the ways and names are added here with
-# ImageMagick. The places are those of src/terrain.rs, src/landmarks.rs, src/flight.rs and src/encounter.rs.
+# ImageMagick. The places are those of src/terrain.rs, src/landmarks.rs, src/scenery.rs, src/flight.rs and src/encounter.rs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo test --locked look_at_the_map -- --ignored --nocapture | grep -vE '^$|running|test '
@@ -38,11 +38,13 @@ name -1385 -100 "enemies"
 name -600 4100 "carrier"
 name 900 3300 "lighthouse"
 name 1500 -1000 "airfield"
-name 4050 -120 "town"
+name 4050 -120 "town and harbour"
+name 4280 -2080 "station"
+name -6350 1650 "sea arch"
 name -450 -420 "village"
 name 2650 4050 "island village"
 name 4750 -3150 "valley village"
-name -4700 4550 "west village"
+name -4000 4290 "west village"
 name 200 -9200 "pass"
 name -4600 -3500 "side arm"
 name 5300 5600 "east island"

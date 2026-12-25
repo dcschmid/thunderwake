@@ -63,7 +63,7 @@ is not part of the repository.
 | `src/camera.rs`, `src/hud.rs`, `src/effects.rs` | what is seen; they only read the simulation |
 | `src/sound.rs`, `tools/build_sounds.py` | what is heard: outcomes become a `Cue`, a cue becomes a `Voice`; and where the files come from |
 | `src/aircraft.rs` | the F-14 and F-16 models and their moving parts |
-| `src/terrain.rs`, `src/environment.rs`, `src/landmarks.rs` | the world; its map, ways, limits and look are in `docs/environment/art-direction.md` |
+| `src/terrain.rs`, `src/environment.rs`, `src/landmarks.rs`, `src/scenery.rs` | the world; its map, ways, limits and look are in `docs/environment/art-direction.md`. `scenery.rs` holds harbour, sea arch and listening station, `landmarks.rs` the rest that is built |
 | `src/config.rs`, `assets/config/tuning.ron` | all tuning values, with limits |
 | `src/capture.rs`, `tools/*.txt` | command line and scripted flights |
 | `src/tests.rs` | `Session`: the whole game driven by key presses; `combat::tests::Fight` adds targets |
@@ -128,6 +128,9 @@ run `tools/draw_map.sh`. `tools/environment.txt` is the test flight of Sprint 05
 `terrain::shape` is the truth about the land. It is sampled every 12 m for the map and every 24 m for the land around it. **What is seen is what is hit:** `Terrain::height` uses the same triangles as
 `chunk_mesh`, so change both together. Nothing is drawn differently at the edge of the map, and chunks nobody can come close to have no fine levels (`REACH`).
 
+`landmarks::solids` is the one list of what is solid besides the land and the carrier. A new box belongs there, is a little smaller than what is seen, stays out of the ways and is lower than 54 m, because enemies
+only know the land and come down to 60 m (`enemy::BUILDINGS`). Everything else is decoration: no `Obstacle`, no system, placed by code with a fixed seed, and created once in `setup`, so a restart does not touch it.
+
 ## Decisions to keep
 
 These look different from older plans on purpose:
@@ -142,5 +145,5 @@ These look different from older plans on purpose:
 ## Assets
 
 The two flying jets are our own models, built by `tools/build_f14.py` and `tools/build_f16.py`; `tools/check_aircraft.py` checks them against
-`docs/aircraft/asset-contract.md`. Everything from others is listed with author and licence in `assets/CREDITS.md`. Add an entry before
+`docs/aircraft/asset-contract.md`. `tools/build_parked.py` makes the parked ones from them. Everything from others is listed with author and licence in `assets/CREDITS.md`. Add an entry before
 using anything new, and only with a licence that allows commercial use.

@@ -1,7 +1,7 @@
 # THUNDERWAKE
 
 A cinematic 2.5D arcade flight prototype. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast: sea,
-islands, a winding fjord, an airfield, small towns and an aircraft carrier.
+islands, a winding fjord, an airfield, a harbour town, villages and an aircraft carrier.
 
 This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
 [step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles, flares and chaff, enemies that attack, aircraft that are [damaged part by part](docs/sprint-04.5-report.md) and a [test encounter](#test-encounters) with victory and defeat work. A normal flight has neither enemies nor missions
@@ -77,8 +77,8 @@ draws the desktop; with the other one the game stops at the start. Wayland has n
 The throttle stays where you leave it. The afterburner burns while you hold it, and braking puts it
 out. C switches between the view from behind and an overview from above, and a restart keeps the
 chosen view. Keys and sticks still held during a restart do nothing until you release them. The game
-pauses when its window loses the focus. Flying into the ground, the sea, the carrier, the lighthouse
-or the airfield tower and hangars destroys the aircraft. At the edge of the map the autopilot turns
+pauses when its window loses the focus. Flying into the ground, the sea, the carrier, the lighthouse,
+the airfield tower and hangars, the harbour, the dishes of the listening station or the sea arch destroys the aircraft. At the edge of the map the autopilot turns
 you back.
 
 A loop has no button. Fly straight and faster than 500 knots, that is about 85 % throttle, and pull
@@ -238,8 +238,7 @@ the loudness of everything, 0.0 is silent.
 
 | Asset | Author | Licence |
 |---|---|---|
-| F-14 and F-16, flying | made for this project | - |
-| F-14 Tomcat, parked (modified) | [dwsd](https://sketchfab.com/dwsd) | CC BY 4.0 |
+| F-14 and F-16, flying and parked | made for this project | - |
 | Gerald Ford aircraft carrier (rescaled) | [Uxman](https://sketchfab.com/Usman1684) | CC BY 4.0 |
 | Ground textures | [Poly Haven](https://polyhaven.com) | CC0 |
 | B612 Mono font | The B612 Project Authors | SIL OFL 1.1 |
@@ -269,7 +268,7 @@ earlier, steeper camera; newer figures are in the [release record](docs/release/
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets` | clean |
-| `cargo test` | 337 passed (2026-12-25) |
+| `cargo test` | 341 passed (2026-12-25) |
 | Three hours of simulated fights with random input, pauses and restarts | no rule of the fight broken |
 | Encounter A and B, played by a program with real key events | won, lost, paused and restarted, always the same number of entities after a restart |
 | Encounter B at 1920x1080, everybody firing, with flares, VSync off, other programs running | 90 to 103 FPS on Radeon 890M, 119 to 132 FPS on RTX 5070 Laptop |

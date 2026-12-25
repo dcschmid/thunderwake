@@ -22,6 +22,7 @@ mod landmarks;
 mod loading;
 mod missile;
 mod profile;
+mod scenery;
 mod sound;
 mod stores;
 mod target;

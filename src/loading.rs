@@ -19,11 +19,11 @@ use crate::{
     flight::{self, FlightState, Player},
 };
 
-/// Views that together show everything with a pipeline of its own: land, water, trees, buildings.
+/// Views that together show everything with a pipeline of its own: land, water, trees, roads, buildings.
 /// The orthographic view shows far less ground, so it needs more stops.
 const VIEWS: [(CameraMode, Vec3); 5] = [
     (CameraMode::Perspective, Vec3::new(1300.0, 320.0, 900.0)),
-    (CameraMode::Orthographic, Vec3::new(3300.0, 260.0, -100.0)),
+    (CameraMode::Orthographic, Vec3::new(700.0, 260.0, -450.0)),
     (CameraMode::Orthographic, Vec3::new(1500.0, 200.0, -1150.0)),
     (CameraMode::Orthographic, Vec3::new(-2300.0, 420.0, -3800.0)),
     (CameraMode::Orthographic, Vec3::new(-1500.0, 135.0, 4150.0)),

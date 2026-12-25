@@ -54,6 +54,11 @@ impl MaterialExtension for TerrainExtension {
     }
 }
 
+/// The ground itself, for rocks that stand on it, see `rock_mesh` and `scenery`.
+#[derive(Resource)]
+pub struct GroundMaterial(pub Handle<TerrainMaterial>);
+
+/// Trees, and everything else on the ground that has to lie in the shade of the mountains.
 pub type TreeMaterial = ExtendedMaterial<StandardMaterial, TreeExtension>;
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
@@ -124,9 +129,11 @@ const ISLANDS: &[(f32, f32, f32, f32)] = &[
     (-2300.0, 7000.0, 420.0, 80.0),
     (9000.0, 8200.0, 1100.0, 330.0),
     (-5600.0, 8600.0, 700.0, 160.0),
+    // A skerry that carries one foot of the sea arch, see `scenery::ARCH`.
+    (-6230.0, 1503.0, 170.0, 12.0),
 ];
 
-fn smooth(edge0: f32, edge1: f32, x: f32) -> f32 {
+pub fn smooth(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -366,7 +373,7 @@ impl Terrain {
     }
 
     /// Soft mountain shadow at a point, 1 = full sun. Replaces far shadow maps.
-    fn sunlight(&self, p: Vec2, height: f32) -> f32 {
+    pub fn sunlight(&self, p: Vec2, height: f32) -> f32 {
         let sun = -SUN_DIRECTION.normalize();
         let rise = sun.y / sun.xz().length();
         let step = sun.xz().normalize();
@@ -396,7 +403,7 @@ pub fn forest_density(p: Vec2, height: f32, slope: f32) -> f32 {
     let altitude =
         smooth(9.0, 24.0, height) * (1.0 - smooth(520.0, 760.0, height + 160.0 * noise(p / 300.0)));
     let steep = 1.0 - smooth(0.62, 0.95, slope);
-    let cleared = landmarks::cleared_land(p);
+    let cleared = landmarks::cleared_land(p).min(1.0);
     patches * altitude * steep * (1.0 - cleared)
 }
 
@@ -419,7 +426,7 @@ fn parallel_rows<T: Send>(data: &mut [T], width: usize, work: impl Fn(usize, &mu
 // ------------------------------------------------------------------------------------------------
 // Meshes
 
-/// Per vertex shading inputs: forest cover, openness, sunlight, cleared land.
+/// Per vertex shading inputs: forest cover (-1 is bare rock), openness, sunlight, cleared land (from 1 to 2 it turns into fields).
 fn vertex_data(terrain: &Terrain, grid: &Grid) -> Vec<[f32; 4]> {
     let mut data = vec![[0.0; 4]; GRID * GRID];
     parallel_rows(&mut data, GRID, |row, line| {
@@ -436,11 +443,16 @@ fn vertex_data(terrain: &Terrain, grid: &Grid) -> Vec<[f32; 4]> {
             }
             let normal = terrain.normal(p, grid.spacing);
             let slope = normal.xz().length() / normal.y;
+            let mut cleared = landmarks::cleared_land(p);
+            if cleared > 1.0 {
+                // Nobody ploughs a slope.
+                cleared *= 1.0 - smooth(0.16, 0.34, slope);
+            }
             *out = [
                 forest_density(p, height, slope),
                 terrain.openness(p, height),
                 terrain.sunlight(p, height),
-                landmarks::cleared_land(p),
+                cleared,
             ];
         }
     });
@@ -607,8 +619,22 @@ fn backdrop_mesh(inner: f32) -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
-/// All trees of one square as large as a chunk of the map in a single mesh: two stacked five-sided cones per conifer.
-/// `cx` and `cz` count like the chunks of the map and go on beyond it.
+/// Rings of a tree from the bottom to the top: height, radius, brightness. The last one is its tip. A conifer is two
+/// stacked cones, a broadleaf tree one round crown.
+type Crown = &'static [(f32, f32, f32)];
+const CONIFER: &[Crown] = &[
+    &[(1.5, 5.2, 0.52), (13.0, 0.0, 1.1)],
+    &[(8.0, 3.6, 0.8), (21.0, 0.0, 1.7)],
+];
+const BROADLEAF: &[Crown] = &[&[
+    (2.4, 3.1, 0.42),
+    (6.6, 5.3, 0.70),
+    (11.6, 4.5, 1.0),
+    (15.6, 0.0, 1.25),
+]];
+
+/// All trees of one square as large as a chunk of the map in a single mesh, five-sided. `cx` and `cz` count like the chunks
+/// of the map and go on beyond it.
 fn forest_mesh(terrain: &Terrain, cx: i32, cz: i32) -> Option<Mesh> {
     const SIDES: usize = 5;
     const CELL: f32 = 21.0;
@@ -631,30 +657,58 @@ fn forest_mesh(terrain: &Terrain, cx: i32, cz: i32) -> Option<Mesh> {
             let dx = terrain.height(p.x + 8.0, p.y) - terrain.height(p.x - 8.0, p.y);
             let dz = terrain.height(p.x, p.y + 8.0) - terrain.height(p.x, p.y - 8.0);
             let slope = Vec2::new(dx, dz).length() / 16.0;
-            if keep > forest_density(p, h, slope) * 0.95 {
+            // Groves with gaps between them instead of the same trees everywhere.
+            let grove = smooth(-0.5, 0.05, noise(p / 95.0 + 7.0));
+            if keep > (forest_density(p, h, slope) * 1.2 * grove).min(0.95) {
                 continue;
             }
+            // Broadleaf woods in the low land, conifers above and between them.
+            let leaves =
+                smooth(260.0, 90.0, h) * smooth(-0.1, 0.22, noise(p / 460.0 + 21.0) + 0.05);
+            let (crowns, dark) = if random.unit() < leaves * 0.75 {
+                let (dull, fresh) = (
+                    Vec3::new(0.028, 0.055, 0.016),
+                    Vec3::new(0.066, 0.090, 0.025),
+                );
+                (BROADLEAF, dull.lerp(fresh, tint))
+            } else {
+                let (dull, fresh) = (
+                    Vec3::new(0.020, 0.043, 0.017),
+                    Vec3::new(0.052, 0.078, 0.024),
+                );
+                (CONIFER, dull.lerp(fresh, tint))
+            };
             let base = Vec3::new(local.x, h - 1.0, local.y);
             let sunlight = terrain.sunlight(p, h);
-            let dark = Vec3::new(0.020, 0.043, 0.017).lerp(Vec3::new(0.052, 0.078, 0.024), tint);
-            for (bottom, top, radius, light) in [(1.5, 13.0, 5.2, 0.75), (8.0, 21.0, 3.6, 1.15)] {
-                let start = positions.len() as u32;
-                for side in 0..SIDES {
-                    let angle = (side as f32 / SIDES as f32 + tint) * std::f32::consts::TAU;
-                    let out = Vec3::new(angle.cos(), 0.0, angle.sin());
-                    positions.push((base + (out * radius + Vec3::Y * bottom) * scale).to_array());
-                    normals.push((out + Vec3::Y * 0.55).normalize().to_array());
-                    colors.push((dark * light * 0.7).extend(sunlight).to_array());
-                    let next = (side + 1) % SIDES;
-                    indices.extend([
-                        start + side as u32,
-                        start + SIDES as u32,
-                        start + next as u32,
-                    ]);
+            for crown in crowns {
+                for (ring, &(height, radius, light)) in crown.iter().enumerate() {
+                    let start = positions.len() as u32;
+                    let color = (dark * light).extend(sunlight).to_array();
+                    if ring + 1 == crown.len() {
+                        positions.push((base + Vec3::Y * height * scale).to_array());
+                        normals.push([0.0, 1.0, 0.0]);
+                        colors.push(color);
+                        continue;
+                    }
+                    let tip = ring + 2 == crown.len();
+                    let up = 0.55 * ring as f32 + if tip { 0.55 } else { -0.3 };
+                    for side in 0..SIDES as u32 {
+                        let angle = (side as f32 / SIDES as f32 + tint) * std::f32::consts::TAU;
+                        let out = Vec3::new(angle.cos(), 0.0, angle.sin());
+                        positions
+                            .push((base + (out * radius + Vec3::Y * height) * scale).to_array());
+                        normals.push((out + Vec3::Y * up).normalize().to_array());
+                        colors.push(color);
+                        let next = (side + 1) % SIDES as u32;
+                        let above = start + SIDES as u32;
+                        if tip {
+                            indices.extend([start + side, above, start + next]);
+                        } else {
+                            indices.extend([start + side, above + side, start + next]);
+                            indices.extend([start + next, above + side, above + next]);
+                        }
+                    }
                 }
-                positions.push((base + Vec3::Y * top * scale).to_array());
-                normals.push([0.0, 1.0, 0.0]);
-                colors.push((dark * light * 1.5).extend(sunlight).to_array());
             }
         }
     }
@@ -668,6 +722,100 @@ fn forest_mesh(terrain: &Terrain, cx: i32, cz: i32) -> Option<Mesh> {
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
         .with_inserted_indices(Indices::U32(indices))
     })
+}
+
+/// Fallen rocks of one square: at the foot of steep walls, along some shores and here and there in the open. They are too
+/// small to be solid.
+fn rock_mesh(terrain: &Terrain, cx: i32, cz: i32) -> Option<Mesh> {
+    const CELL: f32 = 32.0;
+    let centre = forest_centre(cx, cz);
+    let cells = (FOREST / CELL) as usize;
+    let mut random = crate::Random::new((cx * 131 + cz * 5407 + 77) as i64 as u64);
+    let (mut positions, mut normals, mut colors) = (vec![], vec![], vec![]);
+    for index in 0..cells * cells {
+        let cell = Vec2::new((index % cells) as f32, (index / cells) as f32);
+        let local = (cell + Vec2::new(random.unit(), random.unit())) * CELL - FOREST * 0.5;
+        let chance = random.unit();
+        let p = centre.xz() + local;
+        let h = terrain.height(p.x, p.y);
+        if !(-1.5..1400.0).contains(&h) || landmarks::cleared_land(p) > 0.1 {
+            continue;
+        }
+        let steepness = |p: Vec2| {
+            let normal = terrain.normal(p, SPACING);
+            normal.xz().length() / normal.y
+        };
+        let shore = h < 5.0 && noise(p / 320.0 + 9.0) > 0.12;
+        let below_a_wall = || {
+            steepness(p) < 0.75
+                && [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y]
+                    .iter()
+                    .any(|way| steepness(p + way * 48.0) > 1.15)
+        };
+        let wanted = if shore {
+            0.22
+        } else if chance < 0.25 && below_a_wall() {
+            0.25
+        } else {
+            0.006
+        };
+        if chance > wanted {
+            continue;
+        }
+        for number in 0..random.range(1.0..4.5) as usize {
+            let size = random.range(2.2..7.5) / (1.0 + 0.5 * number as f32);
+            let beside = Vec2::from_angle(random.range(0.0..std::f32::consts::TAU));
+            let at = p + beside * 9.0 * number.min(1) as f32 * random.range(0.6..1.5);
+            let ground = terrain.height(at.x, at.y);
+            let middle = Vec3::new(at.x, ground + size * 0.12, at.y) - centre;
+            let light = terrain.sunlight(at, ground);
+            let shape = Vec3::new(random.range(0.8..1.35), random.range(0.6..1.0), 1.0) * size;
+            let turn = Quat::from_rotation_y(random.range(0.0..std::f32::consts::TAU));
+            for corners in boulder(&mut random) {
+                let [a, b, c] = corners.map(|corner| middle + turn * (corner * shape));
+                let normal = (b - a).cross(c - a).normalize_or(Vec3::Y).to_array();
+                positions.extend([a, b, c].map(|p| p.to_array()));
+                normals.extend([normal; 3]);
+                colors.extend([[-1.0, 0.9, light, 0.0]; 3]);
+            }
+        }
+    }
+    let count = positions.len() as u32;
+    (count > 0).then(|| {
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_indices(Indices::U32((0..count).collect()))
+    })
+}
+
+/// A rough lump of rock of about radius 1: six sides, two uneven rings and a top. Nobody sees it from below.
+fn boulder(random: &mut crate::Random) -> Vec<[Vec3; 3]> {
+    const SIDES: usize = 6;
+    let mut ring = |height: f32, radius: f32| -> [Vec3; SIDES] {
+        std::array::from_fn(|i| {
+            let angle = (i as f32 + random.range(-0.3..0.3)) / SIDES as f32 * std::f32::consts::TAU;
+            let out = radius * random.range(0.75..1.2);
+            let up = height + random.range(-0.15..0.15);
+            Vec3::new(angle.cos() * out, up, -angle.sin() * out)
+        })
+    };
+    let (low, high) = (ring(-0.55, 1.0), ring(0.45, 0.72));
+    let top = high.iter().sum::<Vec3>() / SIDES as f32 + Vec3::Y * 0.25;
+    (0..SIDES)
+        .flat_map(|i| {
+            let next = (i + 1) % SIDES;
+            [
+                [low[i], low[next], high[next]],
+                [low[i], high[next], high[i]],
+                [high[i], high[next], top],
+            ]
+        })
+        .collect()
 }
 
 const FOREST: f32 = CHUNK_QUADS as f32 * SPACING;
@@ -732,6 +880,15 @@ fn abrupt(range: Range<f32>) -> VisibilityRange {
     VisibilityRange {
         start_margin: range.start..range.start,
         end_margin: range.end..range.end,
+        use_aabb: false,
+    }
+}
+
+/// Dissolves on the last 700 m before this distance. Only for the material of the trees.
+pub fn seen_up_to(distance: f32) -> VisibilityRange {
+    VisibilityRange {
+        start_margin: 0.0..0.0,
+        end_margin: distance - 700.0..distance,
         use_aabb: false,
     }
 }
@@ -812,7 +969,10 @@ pub fn setup(
         }
     }
 
+    commands.insert_resource(GroundMaterial(material.clone()));
+
     const TREE_DISTANCE: f32 = 4300.0;
+    const ROCK_DISTANCE: f32 = 2900.0;
     // As many squares beyond the map on each side.
     const BEYOND: i32 = 4;
     const SIDE: i32 = CHUNKS as i32 + 2 * BEYOND;
@@ -820,25 +980,35 @@ pub fn setup(
         let index = index as i32;
         (index % SIDE - BEYOND, index / SIDE - BEYOND)
     };
-    let mut forests: Vec<Option<Mesh>> = (0..SIDE * SIDE).map(|_| None).collect();
-    parallel_rows(&mut forests, 1, |index, slot| {
+    let mut squares: Vec<(Option<Mesh>, Option<Mesh>)> = Vec::new();
+    squares.resize_with((SIDE * SIDE) as usize, default);
+    parallel_rows(&mut squares, 1, |index, slot| {
         let (cx, cz) = square(index);
-        if forest_centre(cx, cz).length() < REACH + TREE_DISTANCE {
-            slot[0] = forest_mesh(&terrain, cx, cz);
+        let nearest = forest_centre(cx, cz).length() - REACH;
+        if nearest < TREE_DISTANCE {
+            slot[0].0 = forest_mesh(&terrain, cx, cz);
+        }
+        if nearest < ROCK_DISTANCE {
+            slot[0].1 = rock_mesh(&terrain, cx, cz);
         }
     });
-    for (index, mesh) in forests.into_iter().enumerate() {
+    for (index, (trees, rocks)) in squares.into_iter().enumerate() {
         let (cx, cz) = square(index);
-        if let Some(mesh) = mesh {
+        let place = Transform::from_translation(forest_centre(cx, cz));
+        if let Some(mesh) = trees {
             commands.spawn((
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(tree_material.clone()),
-                Transform::from_translation(forest_centre(cx, cz)),
-                VisibilityRange {
-                    start_margin: 0.0..0.0,
-                    end_margin: TREE_DISTANCE - 700.0..TREE_DISTANCE,
-                    use_aabb: false,
-                },
+                place,
+                seen_up_to(TREE_DISTANCE),
+            ));
+        }
+        if let Some(mesh) = rocks {
+            commands.spawn((
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(material.clone()),
+                place,
+                abrupt(0.0..ROCK_DISTANCE),
             ));
         }
     }
@@ -977,6 +1147,34 @@ mod tests {
         }
     }
 
+    /// Everything solid stays out of the ways, of the bay in front of the start, of the place where the enemies begin and of
+    /// the way to the runway, and is so low that no enemy touches it.
+    #[test]
+    fn nothing_solid_stands_in_the_way() {
+        let terrain = Terrain::generate();
+        let solids = landmarks::solids(&terrain);
+        assert!(solids.len() > 25);
+        for (place, solid) in &solids {
+            let corner = |i: u32| {
+                let sign = |bit: u32| if i >> bit & 1 == 0 { -1.0 } else { 1.0 };
+                let half = solid.half * Vec3::new(sign(0), sign(1), sign(2));
+                place.transform_point(solid.centre + half)
+            };
+            for p in (0..8).map(corner) {
+                for (line, free) in [(FJORD, 400.0), (SIDE_ARM, 400.0)] {
+                    let (distance, _) = valley_distance(p.xz(), line);
+                    assert!(distance > free, "{distance:.0} m from a way at {p}");
+                }
+                assert!(p.x > -400.0 || p.x < -2400.0 || p.z > 6000.0, "bay {p}");
+                let lane = landmarks::in_lane(p);
+                let beside = lane.z.abs() > 200.0;
+                assert!(beside || lane.x.abs() > 4000.0, "before the runway: {p}");
+                let above = p.y - terrain.height(p.x, p.z).max(0.0);
+                assert!(above < crate::enemy::BUILDINGS - 6.0, "{above:.0} m at {p}");
+            }
+        }
+    }
+
     /// Draws the map with its ways and limits, see `tools/draw_map.sh`, and prints what the environment document says.
     #[test]
     #[ignore = "draws screenshots/map.png and prints sizes, after changes of the land"]
@@ -1000,7 +1198,8 @@ mod tests {
                 let land = Vec3::new(0.66, 0.72, 0.50).lerp(Vec3::new(0.35, 0.48, 0.30), forest);
                 let land = land.lerp(Vec3::new(0.60, 0.57, 0.53), rock);
                 let land = land.lerp(Vec3::new(0.86, 0.80, 0.62), 1.0 - smooth(3.0, 7.0, height));
-                let land = land.lerp(Vec3::new(0.80, 0.77, 0.70), cleared);
+                let land = land.lerp(Vec3::new(0.80, 0.77, 0.70), cleared.min(1.0));
+                let land = land.lerp(Vec3::new(0.78, 0.74, 0.45), (cleared - 1.0).max(0.0));
                 let land = land.lerp(Vec3::splat(0.95), smooth(900.0, 1300.0, height));
                 land * (0.62 + 0.5 * normal.dot(Vec3::new(-0.6, 0.6, -0.5).normalize()).max(0.0))
             };

@@ -1,4 +1,4 @@
-// Trees: standard shading plus the baked mountain shadow, stored in the vertex colour's alpha.
+// Trees, buildings and roads: standard shading plus the baked mountain shadow, stored in the vertex colour's alpha.
 
 import bevy_pbr::render::{
     forward_io::{FragmentOutput, VertexOutput},
@@ -13,7 +13,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     visibility_range_dither(in.position, in.visibility_range_dither);
 
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    pbr_input.directional_shadow_factor = in.color.a;
+    pbr_input.directional_shadow_factor = saturate(in.color.a);
     pbr_input.material.base_color.a = 1.0;
 
     var out: FragmentOutput;

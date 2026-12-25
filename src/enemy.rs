@@ -128,8 +128,8 @@ const SHORTEST: f32 = 1.5;
 /// Steepness of the way over the ground ahead, in radians, from which on it is a danger and below which
 /// it is over.
 const DANGER: (f32, f32) = (0.45, 0.15);
-/// Metres above the ground that are higher than every building.
-const BUILDINGS: f32 = 60.0;
+/// Metres above the ground that are higher than every building, see `landmarks::solids`.
+pub const BUILDINGS: f32 = 60.0;
 /// Metres behind the player from which it attacks after it has let the player come by.
 const BEHIND: f32 = 200.0;
 /// Seconds it takes to turn round for an attack.

@@ -2,7 +2,7 @@
 
 The packages of this sprint are 05.1 to 05.9. It ends with the internal mini-release `v0.0.5`, which is a package of its own (05.9).
 
-Status: **05.1 and 05.2 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew the F-14 of 05.2 in free flight on the same day and approved it. The F-16 and a fight over the new land have not been flown by a person.
+Status: **05.1 and 05.2 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew the F-14 of 05.2 in free flight on the same day and approved it. The F-16 and a fight over the new land have not been flown by a person. **05.3 built, checked and committed at Daniel's request on 2026-12-25**, not yet flown by a person.
 
 ## 05.1 Environment art direction and level blockout
 
@@ -228,3 +228,123 @@ old, old, new, new, old, for 25 seconds each, with hardly any other program runn
 | Very close to a wall the photo of the rock looks stretched, and edges show where it changes from one side to the other | seen only in the last second before a crash, left as it is |
 | Trees, buildings, carrier and its wake | 05.3 |
 | The bright water in the south-west, haze | 05.4 |
+
+## 05.3 Scenery, landmarks and world dressing
+
+Each part of the coast now has a sign of its own that no other part has, and towns, woods and airfield look lived in. The land, the ways, the limits, flight, camera, controls and fights are the same.
+
+### What was there
+
+Pictures from 25 places before the first change showed what was missing:
+
+| Fault | Now |
+|---|---|
+| The town was a few white dots from the sea, nothing marked the east of the plain | harbour with cranes, silos, freighter and two breakwaters |
+| Nothing to find the way by at the mouth of the side arm in the west | sea arch with six needles |
+| Nothing at the entrance of the green valley | listening station with three dishes |
+| The lighthouse vanished between trees | 48 m high, the wood around it is cleared |
+| Houses stood in a loose crowd, the village in the west had none, because its place was on a mountain | streets, rows of houses with gardens and a church in each place. The west village moved from (-4700, 4550) to (-4000, 4290), down to the shore |
+| Woods of one kind of tree, no roads, no fields, no rocks | two kinds, five roads, fields with hedges, rocks in groups |
+| Houses in the shade of a mountain were lit as if in the sun | they use the calculated shade of the land, as the trees do |
+| Parked jets were an older F-14 of somebody else | our own F-14 and F-16 |
+| A few dark blue dots on the far coast: at the edge of a triangle seen from the side, multisampling asks for values outside of it, and the light became negative | both shaders keep the values within their limits. Counted in the same 25 pictures: 21 such pixels before, 91 with the new fields, 0 now |
+| The wake of the carrier was straight, although the ship circles, and ended in a dark rectangle | it follows the circle. The rectangle was the shadow of the foam, which it no longer has |
+
+### What was changed
+
+| File | Change |
+|---|---|
+| `src/scenery.rs` | New: harbour, listening station, sea arch, and what of them is solid |
+| `src/landmarks.rs` | Roads, streets, towns, tower, lighthouse, parked jets, wake. `solids` is the one list of everything solid but land and carrier |
+| `src/terrain.rs`, `assets/shaders/terrain.wesl` | A skerry below the arch, a second kind of tree, rocks, fields with hedges, room for roads and landmarks in the woods |
+| `assets/shaders/tree.wesl` | Also for buildings and roads. Shade within its limits |
+| `src/loading.rs` | The view from above behind the title now also shows a road, so that its shader is ready before the flight |
+| `src/enemy.rs` | `BUILDINGS` can be read by a test. No change of what enemies do |
+| `tools/build_parked.py`, `assets/models/f14_parked.glb`, `f16_parked.glb` | New: the parked jets, about 5200 triangles each, from our own models |
+| `tools/prepare_models.py` | The part for the old parked F-14 is gone |
+| `tools/draw_map.sh`, `docs/environment/`, `assets/CREDITS.md`, `README.md`, `AGENTS.md` | Map, art direction, licences and notes as they are now |
+
+No new dependency, control or tuning value. All of it is made by our own code and tools. **One licence less:** the parked F-14 by dwsd (CC BY 4.0) is out of the game. The carrier (CC BY 4.0) is the only model of somebody else that is left.
+
+### Solid or not
+
+The whole table is in the [art direction](environment/art-direction.md#solid-and-not-solid). New and solid are the quay with halls, silos, cranes and freighter, the breakwaters, the three dishes and the rock of the arch. Its opening is free, and one can fly through.
+Houses, trees, small rocks, containers, boats and parked jets are only for the eye. There is no system and no physics for any of it.
+
+Enemies only know the land and come down to 60 m above it. So nothing solid is higher than 54 m, and the look of the three landmarks was chosen for that.
+
+### New tests
+
+| Test | What it guards |
+|---|---|
+| `nothing_solid_stands_in_the_way` | every corner of every solid box: 400 m from the ways, out of the bay at the start and of the approach to the runway, below 54 m |
+| `what_is_solid_is_also_seen` | no invisible walls: each box is filled by what is drawn and does not reach beyond it |
+| `the_arch_is_open` | free in the middle, solid at the feet and the top |
+| `towns_have_houses_on_good_ground` | more than 25 houses in each place, on land from 5 m on, not on a road, not in the harbour, no street above or below the ground, the same result each time |
+| `roads_run_over_gentle_dry_land` | every 20 m: dry, less than 20 % of slope, past everything solid |
+
+The last one found a real fault while it was written: the road through the valley climbed a wall behind the village up to 408 m. It now ends at the village.
+
+### Frame times, old against new
+
+1920x1080, VSync off, F-14, release build. Old is the commit before this package. Four legs of 3 to 4 seconds each, old and new by turns in changing order. The limits in the shaders came after the measurement, they are one `clamp`. Median time of a frame:
+
+**Radeon 890M**, mean of five runs each, in brackets the fastest and the slowest:
+
+| Leg | Old | New |
+|---|---|---|
+| `airfield` | 12.2 ms (11.6 to 12.9) | 12.2 ms (11.4 to 13.1) |
+| `town` | 12.5 ms (12.0 to 13.3) | 12.6 ms (11.8 to 13.5) |
+| `harbour`, new for this comparison: over the sea towards it | 11.3 ms (10.6 to 12.1) | 11.4 ms (10.6 to 12.1) |
+| `pass` | 12.7 ms (11.9 to 13.0) | 12.8 ms (12.0 to 13.7) |
+
+**No measurable difference.** Programs of other projects ran at the same time and made both versions up to 15 % slower in some runs.
+
+**RTX 5070**, two usable runs each: old 6.3 to 6.8 ms, new 6.2 to 7.3 ms, so 135 FPS and more. Only over the town the new one was slower in both, by about 0.6 ms. Four more runs, two of each version, were
+useless. In three of them other programs took 12 to 19 processor cores, in the fourth nobody recorded the load.
+
+| What it costs | Old | New |
+|---|---|---|
+| Building the land at the start | 2.3 s | 2.4 to 2.6 s |
+| Graphics memory, RTX 5070 | 1270 MiB | 1270 MiB |
+| Entities in free flight | 2051 F-14, 2039 F-16 | 2351 F-14, 2339 F-16 |
+
+### Pictures
+
+![Before and after](environment/scenery-before-after.jpg)
+
+### QA report of 05.3
+
+| | |
+|---|---|
+| Version | `efe94bf` with the changes of this package |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop, hidden window |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings`, `cargo build --release` | PASS |
+| `cargo test`: 349 tests, run in five parts at the same time | PASS, 341 passed, 0 failed, 8 ignored |
+| The eight ignored ones, run on their own: eight hours of flight of enemies, three hours of fights with random input, whole fights, map and measurements | PASS, no enemy lost to a mountain, no rule broken |
+| Land, ways and edge measured again for the map | PASS, the same numbers as in 05.1 |
+| Pictures from the same 25 places before and after, and 63 more of the new things, from behind and from above, F-14 and F-16 | PASS after corrections: nothing floats, no wrong axis or scale, no missing material seen |
+| From harbour, sea arch, listening station, lighthouse, airfield and carrier over the edge and back | PASS, the autopilot turns back each time. Two flights without any steering, at 250 and 900 m, hit a mountain. This is the known limit of the autopilot, which does not climb. They passed higher up |
+| Flying into crane, freighter, silos, halls, breakwater, dish, foot and top of the arch, needle, lighthouse, tower | PASS, lost each time |
+| Flying through the opening of the arch, over the breakwater, through houses and trees | PASS, never lost |
+| Marks of targets in front of harbour, station, arch and airfield | PASS, readable |
+| Encounter A with the F-14, B with the F-16: won, lost, paused, restarted | PASS |
+| Two restarts after each of six flights, eight in each encounter | PASS, the same number of entities after each: 2351 F-14, 2339 F-16, 2398 in A, 2478 in B. Before this package it were 2051 and 2039 |
+| Frame times on 890M and RTX 5070 | PASS as a comparison, see above |
+| Radeon 780M, Windows, physical gamepad | **NOT RUN**, not available |
+| Flight by a person | **NOT RUN**, up to Daniel |
+
+**FAIL:** none open.
+
+### Open points
+
+| Point | For |
+|---|---|
+| Levels of detail for trees, rocks and houses. So far each square is drawn up to a fixed distance | 05.7 |
+| Houses, halls and containers have no windows or doors. From 100 m on nobody sees it | stays, unless a mission leads closer |
+| Nothing moves in harbour and towns: no cars, no people, no cranes at work | not planned |
+| How the landmarks help to find the way, felt by a person | Daniel's flight |

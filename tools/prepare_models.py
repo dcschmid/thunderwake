@@ -1,14 +1,14 @@
 """One-off asset preparation. Not needed to build or run the game.
 
-    blender -b --factory-startup -P tools/prepare_models.py -- <f14_gear_down.glb> <carrier.glb> <out_dir>
+    blender -b --factory-startup -P tools/prepare_models.py -- <carrier.glb> <out_dir>
 
-Converts the parked F-14 and the carrier to metres and exports GLBs. The flying aircraft are built by
-`build_f14.py` and `build_f16.py`.
+Converts the carrier to metres and exports a GLB. The flying aircraft are built by `build_f14.py` and `build_f16.py`,
+the parked ones by `build_parked.py`.
 """
-import bpy, sys, math
+import bpy, sys
 from mathutils import Matrix, Vector
 
-SRC_GEAR, SRC_CARRIER, OUT = sys.argv[sys.argv.index("--") + 1:][:3]
+SRC_CARRIER, OUT = sys.argv[sys.argv.index("--") + 1:][:2]
 
 
 def reset():
@@ -46,25 +46,6 @@ def export(path):
     print("EXPORTED", path)
 
 
-def f14_parked():
-    reset()
-    obj = join(load(SRC_GEAR), "f14_parked")
-    mod = obj.modifiers.new("d", "DECIMATE")
-    mod.ratio = 0.25
-    bpy.ops.object.modifier_apply(modifier="d")
-    lo = [min(v.co[i] for v in obj.data.vertices) for i in range(3)]
-    hi = [max(v.co[i] for v in obj.data.vertices) for i in range(3)]
-    print("GEAR BBOX", lo, hi, len(obj.data.polygons))
-    s = 19.1 / (hi[0] - lo[0])
-    c = Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]))
-    obj.data.transform(Matrix.Rotation(math.radians(90), 4, "Z") @ Matrix.Scale(s, 4) @ Matrix.Translation(-c))
-    for m in obj.data.materials:
-        for n in m.node_tree.nodes:
-            if n.type == "TEX_IMAGE" and n.image.size[0] > 512:
-                n.image.scale(512, 512)
-    export(OUT + "/f14_parked.glb")
-
-
 def carrier():
     reset()
     obj = join(load(SRC_CARRIER), "carrier")
@@ -79,5 +60,4 @@ def carrier():
     export(OUT + "/carrier.glb")
 
 
-f14_parked()
 carrier()
