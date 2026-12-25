@@ -2,7 +2,7 @@
 
 The packages of this sprint are 05.1 to 05.9. It ends with the internal mini-release `v0.0.5`, which is a package of its own (05.9).
 
-Status: **05.1 and 05.2 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew the F-14 of 05.2 in free flight on the same day and approved it. The F-16 and a fight over the new land have not been flown by a person. **05.3 built, checked and committed at Daniel's request on 2026-12-25**, not yet flown by a person.
+Status: **05.1 and 05.2 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew the F-14 of 05.2 in free flight on the same day and approved it. **05.3 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew it with the F-16 in free flight on the same day and approved it. A fight over the new land has not been flown by a person.
 
 ## 05.1 Environment art direction and level blockout
 
@@ -336,7 +336,8 @@ useless. In three of them other programs took 12 to 19 processor cores, in the f
 | Two restarts after each of six flights, eight in each encounter | PASS, the same number of entities after each: 2351 F-14, 2339 F-16, 2398 in A, 2478 in B. Before this package it were 2051 and 2039 |
 | Frame times on 890M and RTX 5070 | PASS as a comparison, see above |
 | Radeon 780M, Windows, physical gamepad | **NOT RUN**, not available |
-| Flight by a person | **NOT RUN**, up to Daniel |
+| Flight by a person | PASS. Daniel, free flight with the F-16 on the RTX 5070, 2026-12-25: it fits very well |
+| F-14 and a fight over the new scenery, flown by a person | **NOT RUN**, up to Daniel |
 
 **FAIL:** none open.
 
@@ -347,4 +348,3 @@ useless. In three of them other programs took 12 to 19 processor cores, in the f
 | Levels of detail for trees, rocks and houses. So far each square is drawn up to a fixed distance | 05.7 |
 | Houses, halls and containers have no windows or doors. From 100 m on nobody sees it | stays, unless a mission leads closer |
 | Nothing moves in harbour and towns: no cars, no people, no cranes at work | not planned |
-| How the landmarks help to find the way, felt by a person | Daniel's flight |
