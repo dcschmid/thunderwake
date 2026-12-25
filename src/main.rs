@@ -142,7 +142,7 @@ fn main() {
             camera::toggle_mode.run_if(not(in_state(GameState::Loading))),
             (landmarks::sail, ending::light_gates),
             flight::show,
-            environment::animate,
+            (environment::light, environment::animate),
             camera::follow,
             effects::explode,
             aircraft::replace_broken_model,

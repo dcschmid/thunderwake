@@ -125,6 +125,10 @@ is not part of the repository.
 [docs/environment/art-direction.md](docs/environment/art-direction.md) says where everything is and how it should look. Keep the ways, the start and the lane above the runway free of anything solid. After changes of the land
 run `tools/draw_map.sh`. `tools/environment.txt` is the test flight of Sprint 05. Do not change it, or its numbers cannot be compared.
 
+Light is one preset, the section `light` of `tuning.ron`, and only `environment::light` applies it, also after a restart. The sun is `SUN_DIRECTION` and stands still, because the shadows of the mountains are
+calculated from it. The air is 60 km high and `air` at most 1.5, or the tables of Bevy's atmosphere run out of numbers and a line shows at the horizon. Every new shader for something in the world ends with
+`main_pass_post_lighting_processing` or reads `fog` as `puff.wesl` does, or it stands out of the haze. The haze must leave targets within 6 km alone, a test checks it.
+
 `terrain::shape` is the truth about the land. It is sampled every 12 m for the map and every 24 m for the land around it. **What is seen is what is hit:** `Terrain::height` uses the same triangles as
 `chunk_mesh`, so change both together. Nothing is drawn differently at the edge of the map, and chunks nobody can come close to have no fine levels (`REACH`).
 

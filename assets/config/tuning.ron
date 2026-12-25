@@ -360,10 +360,21 @@
             height_high: 90.0,      // added at the ceiling
         ),
     ),
+    light: (                        // sky, sun and air; the sun itself stands still in the south-west
+        sun_color: (1.0, 0.93, 0.80),       // red, green and blue of the sunlight: a warm afternoon
+        exposure: 12.7,             // how bright the picture is; higher = darker
+        shade: 2.8,                 // light of the sky, which is all there is in the shade; 1.0 = as the sky is
+        air: 1.1,                   // how blue sky and distance are; 1.0 = as on earth
+        dust: 1.8,                  // brightness around the sun and at the horizon
+        haze_distance: 24000.0,     // metres at which haze has taken half of the contrast, hardly any of it within 6 km
+        haze_color: (1.4, 1.65, 1.9),     // red, green and blue of the sky at the horizon, or the land does not melt into it
+        glitter: 0.18,              // how bright the sea is below the sun; higher = nicer, but dazzles
+    ),
     graphics: (                     // read at start-up only, except for `damage_effects`
         antialiasing: 2,            // MSAA samples: 1 (off), 2 or 4
         shadows: true,              // turning this off also removes the mountain shadows
         shadow_map_size: 2048,
+        shadow_distance: 2200.0,    // metres in front of the camera; the shadows of mountains and clouds reach everywhere
         motion_blur: true,
         damage_effects: 2,          // smoke, fire and pieces of damage: 2 = all, 1 = fewer, for slow graphics
     ),

@@ -226,7 +226,7 @@ flight model: [docs/aircraft/flight-values.md](docs/aircraft/flight-values.md).
 
 ## Tuning
 
-All flight, weapon, combat, gamepad, camera, graphics and sound values are in `assets/config/tuning.ron`, with comments. The flight
+All flight, weapon, combat, gamepad, camera, light, graphics and sound values are in `assets/config/tuning.ron`, with comments. The flight
 values exist twice, as `f14` and `f16`. The section `profiles` lists the guns and missiles, and for each aircraft its engines, whether it may start from a carrier,
 its flares, the weapons it may carry, the slots for its missiles and what hangs in them at the start. A slot takes only missiles of its classes. Names of weapons are real, all values are made up.
 Edit the file while the game runs and press R to apply everything except the `graphics` section,

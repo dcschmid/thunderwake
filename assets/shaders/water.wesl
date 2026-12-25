@@ -10,6 +10,8 @@ import bevy_pbr::render::{
 struct WaterSettings {
     /// Half the edge length of the area covered by the coast map, metres. The map around it covers twice as much.
     map_half: f32,
+    /// How bright the sun in the waves is, see below.
+    glitter: f32,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var noise_texture: texture_2d<f32>;
@@ -75,6 +77,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
+    // The sun in the waves is many times brighter than white. It would hide the instruments and whatever flies in front of it.
+    // The logarithm leaves waves in it, a mere limit would make it one flat patch. Foam is white and stays so.
+    let bright = max(out.color.r, max(out.color.g, out.color.b));
+    let over = max(bright - 0.25, 0.0);
+    let calmed = min(bright, 0.25) + settings.glitter * log(1.0 + over / settings.glitter);
+    out.color = vec4(out.color.rgb * mix(calmed / max(bright, 0.001), 1.0, foam), out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

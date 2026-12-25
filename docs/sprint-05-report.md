@@ -2,7 +2,8 @@
 
 The packages of this sprint are 05.1 to 05.9. It ends with the internal mini-release `v0.0.5`, which is a package of its own (05.9).
 
-Status: **05.1 and 05.2 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew the F-14 of 05.2 in free flight on the same day and approved it. **05.3 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew it with the F-16 in free flight on the same day and approved it. A fight over the new land has not been flown by a person.
+Status: **05.1 and 05.2 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew the F-14 of 05.2 in free flight on the same day and approved it. **05.3 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew it with the F-16 in free flight on the same day and approved it. **05.4 built, checked and committed at Daniel's request on 2026-12-25.** Daniel
+flew it with the F-14 in free flight on the same day and approved it. A fight over the new land has not been flown by a person.
 
 ## 05.1 Environment art direction and level blockout
 
@@ -348,3 +349,124 @@ useless. In three of them other programs took 12 to 19 processor cores, in the f
 | Levels of detail for trees, rocks and houses. So far each square is drawn up to a fixed distance | 05.7 |
 | Houses, halls and containers have no windows or doors. From 100 m on nobody sees it | stays, unless a mission leads closer |
 | Nothing moves in harbour and towns: no cars, no people, no cranes at work | not planned |
+
+## 05.4 Sky, lighting and atmospheric perspective
+
+The sky is blue now and almost white at the horizon, mountains stand in rows that melt into it, sunlight is warm, and the sea below the sun no longer dazzles. Land, ways, flight, camera, controls and fights are the same.
+
+### What was there
+
+Bevy's physical atmosphere, one sun, an environment light made from the sky, three shadow cascades and the calculated shadows of the mountains were there since Sprint 02 and stay. No other pipeline was needed.
+Pictures from 32 places in all directions and heights and of nine moments of fights showed these faults:
+
+| Fault | Cause |
+|---|---|
+| Below the sun the sea was white. The panel with target and weapon could hardly be read in front of it, contrast 1.9:1 | the sun in the waves is many times brighter than white |
+| The whole sky was pale | Bevy's `ScatteringMedium::earth` is made for 60 km of air, its `Atmosphere::earth` spreads it over 100 km. So there was two thirds too much air, and our factor of 1.5 came on top |
+| A line of wrong colour, one pixel high, ran over every mountain at the height of the horizon | the same: so much air that the blue in Bevy's tables became 0 |
+| Far mountains all looked alike from high above, and the sea ended in a hard step below the sky | the blue of the air alone does not separate them |
+| Close to the horizon the sea got darker again | the table for the air ended after 40 km, the sea after 70 |
+| Clouds were pinkish grey in front of the sky | they had a haze colour of their own that did not fit |
+
+### What was changed
+
+| File | Change |
+|---|---|
+| `assets/config/tuning.ron`, `src/config.rs` | New section `light` with eight values, and `shadow_distance` in `graphics`. All with limits |
+| `src/environment.rs` | The air is 60 km high. `environment::light` applies the section at the start, and after a restart if the file has other values |
+| `src/camera.rs` | Bevy's own `DistanceFog`, and the air is calculated as far as the sea reaches |
+| `assets/shaders/water.wesl` | The light on the water is weakened by a logarithm, so waves stay visible in it. Foam is left out |
+| `assets/shaders/puff.wesl` | Clouds and smoke use the haze of the land instead of a colour of their own |
+| `docs/environment/art-direction.md`, `AGENTS.md`, `README.md` | What each value does, and what to look at after changing one |
+
+No new dependency, asset, control or render pipeline. The values and what they do are in the [art direction](environment/art-direction.md#light).
+
+### What it does to the picture
+
+Measured in the same pictures before and after, F-14, 1280x720:
+
+| | Old | New |
+|---|---|---|
+| Nearly white pixels in seven views into the sun | 1.1 to 1.8 % | 0 to 0.04 % |
+| Contrast of the panel in front of the glitter, no target | 1.8 to 2.0 : 1 | 2.6 to 3.0 : 1 |
+| The same with a locked target | 2.6 to 2.7 : 1 | 4.3 to 4.4 : 1 |
+| Brightness of a valley floor in the shade, linear | 0.045 | 0.039 |
+| Brightness of the rock above it | 0.084 | 0.102 |
+| Contrast that haze takes at 3, 6, 15 and 35 km, besides the blue of the air | 0 | 1, 4, 24 and 77 % |
+
+The valley floor is a little darker than before. Light from the sky is stronger to make up for the clearer air, more of it would have made the shade flat.
+
+**Shadows** stay as they were. 1400 and 2200 m were compared at 11 places from 40 to 1300 m high, 3000 m at six of them. The pictures hardly differ, and 1400 m saved no time that could be measured (see below).
+So the range stays at 2200 m, and is a value now. No acne, no double shadow and no visible seam between the cascades.
+
+### New tests
+
+| Test | What it guards |
+|---|---|
+| `a_restart_applies_other_light_and_the_same_light_changes_nothing` | the values of the file arrive, a restart with the same ones does not touch the sky, one with others does, and haze hides less than 5 % of a target at 6 km |
+| `unusable_values_are_refused_by_name`, nine new cases | the limits of the new values |
+
+### Frame times, old against new
+
+1920x1080, VSync off, F-14, release build. Old is the commit before this package. Four legs of 3 seconds each, old and new by turns, four runs each. Median time of a frame, mean of the runs, in brackets the fastest and the slowest:
+
+| Leg | 890M old | 890M new | 890M new, shadows 1400 m | RTX 5070 old | RTX 5070 new |
+|---|---|---|---|---|---|
+| `airfield` | 13.7 ms (11.8 to 14.9) | 13.7 ms (12.2 to 15.1) | 12.9 ms (11.9 to 13.9) | 7.3 ms (7.0 to 7.7) | 7.3 ms (7.1 to 7.6) |
+| `sun_sea`, low over the sea into the sun | 9.2 ms (8.2 to 9.7) | 9.1 ms (8.6 to 9.8) | 8.9 ms (8.2 to 9.7) | 6.8 ms (6.5 to 7.2) | 6.7 ms (6.4 to 7.2) |
+| `pass` | 13.6 ms (12.5 to 15.2) | 14.1 ms (13.0 to 15.4) | 13.7 ms (12.4 to 14.9) | 6.8 ms (6.6 to 7.2) | 6.8 ms (6.6 to 7.1) |
+| `high`, 2800 m | 9.8 ms (8.9 to 10.8) | 9.8 ms (9.0 to 10.8) | 9.6 ms (8.8 to 10.7) | 6.9 ms (6.6 to 7.3) | 6.9 ms (6.8 to 7.0) |
+
+**No measurable difference.** All differences are smaller than the spread between two runs of the same program. On the 890M the first half of the runs was up to 20 % slower than the second for every version, on average.
+On the RTX 5070 another program used about one processor core during most runs.
+
+### Pictures
+
+![Before and after](environment/light-before-after.jpg)
+
+### QA report of 05.4
+
+| | |
+|---|---|
+| Version | `ba0e9d2` with the changes of this package |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop, hidden window |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings`, `cargo build --release` | PASS |
+| `cargo test`: 350 tests, run in five parts at the same time | PASS, 342 passed, 0 failed, 8 ignored |
+| The eight ignored ones, run on their own: eight hours of flight of enemies, three hours of fights with random input, whole fights, map and measurements | PASS, no enemy lost to a mountain, no rule broken |
+| Pictures from the same 32 places before and after, in all directions, 14 to 3100 m high, both cameras | PASS after corrections. The first values made the sea below the sun one flat patch and the shade too dark |
+| Sky in eight directions at 300 and 2600 m, and during a loop into the sun | PASS, no seam, no jump of brightness |
+| The line of wrong colour on mountains at the height of the horizon | PASS, gone |
+| Nine moments of fights with F-14 and F-16, in front of sky, clouds, sun, sea, woods, rock and mountains: jets, enemies, marks, tracers, flares, missiles and smoke | PASS, readable. A target 0.5 miles away is a few pixels, as before. The mark shows where it is |
+| Shadows from 40 to 1300 m high, with three ranges | PASS |
+| `tools/environment.txt` with F-14 and F-16 | PASS |
+| Encounter A with the F-14, B with the F-16: won, lost, paused, restarted, crashed | PASS |
+| Restarts, number of entities | PASS, as before: 2351 F-14, 2339 F-16, 2398 in A, 2478 in B |
+| Other light in the file while the game runs, R, the old light again, R | PASS, applied each time, the last picture is like the first |
+| Pause for more than a second | PASS, the picture stands still |
+| Pictures in windows of 1024x768 without antialiasing, 1280x720 and 2560x1080, each started in its size | PASS |
+| Changing the size of a window while the game runs | **NOT RUN**, the hidden window cannot do it |
+| Frame times on 890M and RTX 5070 | PASS as a comparison, see above |
+| Radeon 780M, Windows, physical gamepad | **NOT RUN**, not available |
+| Flight by a person | PASS. Daniel, free flight with the F-14 on the RTX 5070, 2026-12-25: it fits |
+| F-16 and a fight in the new light, flown by a person | **NOT RUN**, up to Daniel |
+
+**FAIL:** none open.
+
+### Limits
+
+- Where the far sea meets the sky, one row of pixels is about 5 % darker than both. Bevy's sky looks at one sample of each pixel only, so edges in front of the sky are not smoothed fully. This was so before. With `antialiasing: 1` it was not seen.
+- Seen into the sun, the upper side of the light grey jets is nearly white. It stands out better than before, because the sea behind it is darker.
+- The haze knows one colour for all directions. It fits the horizon all around, but does not get warmer towards the sun. The blue of the air does.
+- `sun_color` changes the sun, not the calculated shadows of the mountains. Another direction of the sun needs a change of the code, see the art direction.
+
+### Open points
+
+| Point | For |
+|---|---|
+| Clouds are still small and alike. Whatever is added needs the haze as in `puff.wesl` | 05.5 |
+| Cheaper settings for slow graphics. `shadow_distance` is one more value for it, but saved nothing measurable on the 890M | 05.7 |
+| Time of day, weather and moving sun | not planned |

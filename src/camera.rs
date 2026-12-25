@@ -5,7 +5,7 @@ use bevy::{
     camera::{Exposure, Hdr, ScalingMode},
     core_pipeline::tonemapping::Tonemapping,
     light::AtmosphereEnvironmentMapLight,
-    pbr::AtmosphereSettings,
+    pbr::{AtmosphereSettings, DistanceFog},
     post_process::{
         bloom::Bloom,
         effect_stack::{ChromaticAberration, Vignette},
@@ -64,16 +64,17 @@ pub fn setup(mut commands: Commands, tuning: Res<Tuning>) {
             ..default()
         }),
         AtmosphereSettings {
-            aerial_view_lut_max_distance: 40_000.0,
+            // As far as the sea reaches, or it gets dark again behind this.
+            aerial_view_lut_max_distance: 75_000.0,
             ..default()
         },
+        // The values of these come from `environment::light`.
         AtmosphereEnvironmentMapLight {
             size: UVec2::splat(64),
-            // Valleys in the shade have to stay readable.
-            intensity: 1.4,
             ..default()
         },
-        Exposure { ev100: 12.5 },
+        Exposure::default(),
+        DistanceFog::default(),
         Tonemapping::AcesFitted,
         Bloom {
             intensity: 0.12,

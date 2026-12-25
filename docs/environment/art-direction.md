@@ -1,6 +1,6 @@
 # The world of THUNDERWAKE: art direction and level
 
-The base for all packages of Sprint 05 (written in 05.1, land and materials as of 05.2, landmarks and scenery as of 05.3): what the world is, how big it is, how it should look, and what is only there for now. The packages
+The base for all packages of Sprint 05 (written in 05.1, land and materials as of 05.2, landmarks and scenery as of 05.3, light and sky as of 05.4): what the world is, how big it is, how it should look, and what is only there for now. The packages
 that follow change how the world looks. They do not move the places, ways and limits of this page without a reason in their report.
 
 **Decision:** the coast that is there since Sprint 02 stays, and there is one map. It already has everything the sprint asks for: open sea,
@@ -162,9 +162,25 @@ The sea is flat at height 0. It is turquoise where it is shallow, has surf along
 
 ### Light
 
-- One sun from the west-south-west (bearing 240°), 34° high. It gives side light on the way north, which is where the flight begins, and long shadows in the valleys.
-- Shadows of the mountains are calculated once, shadows of clouds drift over land and sea. Valleys in the shade stay readable.
-- The view into the sun is bright over the water. It must not hide a target or an instrument.
+- One sun from the west-south-west (bearing 240°), 34° high. It gives side light on the way north, which is where the flight begins, and long shadows in the valleys. It never moves: the shadows of the mountains are
+  calculated from `environment::SUN_DIRECTION` when the game starts.
+- Sunlight is warm, the shade is lit by the blue sky. Valleys in the shade stay readable.
+- Shadows of the mountains are calculated once, shadows of clouds drift over land and sea. Jets, trees and buildings throw real ones up to 2200 m in front of the camera.
+- The view into the sun is bright over the water, but never white. It must not hide a target or an instrument.
+
+Everything else about light is one preset, the section `light` of `assets/config/tuning.ron`. A restart (R) applies it while the game runs.
+
+| Value | Now | What it does |
+|---|---|---|
+| `sun_color` | 1.0, 0.93, 0.80 | colour of the sunlight. Less blue is a later afternoon |
+| `exposure` | 12.7 | brightness of the whole picture, one more is half as bright. It never changes by itself, so nothing pumps |
+| `shade` | 2.8 | light of the sky: the shade, and what the sea reflects |
+| `air` | 1.1 | blue of the sky and of the distance. Not above 1.5, or a line of wrong colour shows at the horizon |
+| `dust` | 1.8 | brightness around the sun and at the horizon |
+| `haze_distance` | 24 km | here haze has taken half of the contrast. It grows with the square of the distance: 1 % at 3 km, 4 % at 6 km, 24 % at 15 km, 77 % at 35 km |
+| `haze_color` | 1.4, 1.65, 1.9 | has to fit the sky at the horizon. After changes of the other values look from 2800 m to the south: sea and sky must meet without a step |
+| `glitter` | 0.18 | brightness of the sea below the sun |
+| `shadow_distance`, in `graphics` | 2200 m | how far real shadows reach |
 
 ### Depth
 
@@ -172,10 +188,13 @@ The sea is flat at height 0. It is turquoise where it is shallow, has surf along
 |---|---|---|
 | Near | to 2 km | shows speed: trees, waves, texture of the ground |
 | Middle | 2 to 8 km | shows the way: coast, valleys, landmarks, targets (they can be chosen up to 6 km) |
-| Far | 8 to 40 km | shows direction: rows of mountains, each paler and bluer than the one in front |
-| Sky | behind it | bright at the horizon, darker above, small clouds between 1050 and 1750 m |
+| Far | 8 to 40 km | shows direction: rows of mountains, each paler than the one in front, until they melt into the horizon |
+| Sky | behind it | almost white at the horizon, blue above, small clouds between 1050 and 1750 m |
 
-The horizon is always a clear line or a clear ridge. Haze separates the layers and never swallows a target within 6 km.
+The horizon is a clear line or a clear ridge from low down, and soft from high above. Haze separates the layers and never swallows a target within 6 km. It is in the materials of what is drawn in the
+world, so instruments and the marks of targets have none.
+
+Two parts of Bevy make the depth together: its `Atmosphere` the sky and the blue of the air, its `DistanceFog` the haze. Clouds and smoke are drawn after the sky, so `puff.wesl` adds both itself.
 
 ## Only there for now
 
@@ -184,10 +203,11 @@ The horizon is always a clear line or a clear ridge. Haze separates the layers a
 | Houses, barracks, halls | plain shapes without windows, meant to be seen from 100 m and more | stays, unless a mission leads closer |
 | Containers, boats, vehicles | simple boxes | the same |
 | The full number of trees, rocks and houses is always there within its distance | no levels of detail but the distance | 05.7 |
-| Sky, haze, the bright water in the south-west | a first setting | 05.4 |
 | Clouds | one simple kind | 05.5 |
 
 The carrier is not one of them. It is a model of somebody else (CC BY 4.0, listed in `assets/CREDITS.md`) and circles slowly. The plan of the sprint asked for an own one that does not move, but Daniel decided on 2026-12-25 that it stays as it is.
+
+Replaced in 05.4: the pale sky, the weak haze, and the white water below the sun.
 
 Replaced in 05.3: trees of only one kind, houses in a loose crowd without streets, the parked F-14 of somebody else, and the straight wake of the carrier with its dark end.
 

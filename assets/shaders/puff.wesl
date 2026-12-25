@@ -1,6 +1,8 @@
 // Camera-facing soft puffs for clouds, smoke and explosions. One mesh holds many puffs:
 // position = puff centre, uv = corner, colour = (radius, random, height in cloud, opacity).
 
+@if(DISTANCE_FOG)
+import bevy_pbr::render::mesh_view_bindings::fog;
 import bevy_pbr::render::{
     mesh_functions::{get_world_from_local, mesh_position_local_to_world},
     mesh_view_bindings::{globals, view},
@@ -12,8 +14,6 @@ struct PuffSettings {
     lit: vec4<f32>,
     /// Colour of the side facing away from the sun.
     shade: vec4<f32>,
-    /// Horizon haze, w = distance in metres at which haze reaches 63 %.
-    haze: vec4<f32>,
     /// Direction towards the sun, w = overall opacity.
     sun: vec4<f32>,
     /// Aircraft position, w = radius of the clear bubble around the line of sight.
@@ -108,7 +108,11 @@ fn fragment(in: Interpolated) -> @location(0) vec4<f32> {
     let light = clamp(dot(normal, settings.sun.xyz) * 0.45 + 0.42 + (in.data.z - 0.5) * 0.65, 0.0, 1.0);
     var color = mix(settings.shade.rgb, settings.lit.rgb, light);
 
-    let haze = 1.0 - exp(-length(screen) / settings.haze.w);
-    color = mix(color, settings.haze.rgb, haze);
+    // The sky is drawn before the clouds, so they need the air in front of them here. The haze is that of the land.
+    @if(DISTANCE_FOG) {
+        let distance = length(screen);
+        let haze = distance * fog.be.x;
+        color = mix(fog.base_color.rgb, color, exp(-distance / 17000.0 - haze * haze));
+    }
     return vec4(color, alpha);
 }

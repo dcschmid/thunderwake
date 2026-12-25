@@ -27,6 +27,7 @@ pub struct Tuning {
     pub enemy: EnemyTuning,
     pub input: InputTuning,
     pub camera: CameraTuning,
+    pub light: LightTuning,
     pub graphics: GraphicsTuning,
     pub sound: SoundTuning,
     /// Why the file could not be used the last time it was read.
@@ -43,6 +44,7 @@ struct TuningFile {
     enemy: EnemyTuning,
     input: InputTuning,
     camera: CameraTuning,
+    light: LightTuning,
     graphics: GraphicsTuning,
     sound: SoundTuning,
 }
@@ -209,12 +211,28 @@ impl Default for Tuning {
     }
 }
 
+/// Sky, sun and air, see `environment::light`. The direction of the sun is `environment::SUN_DIRECTION`, because
+/// the shadows of the mountains are calculated from it.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct LightTuning {
+    pub sun_color: (f32, f32, f32),
+    pub exposure: f32,
+    pub shade: f32,
+    pub air: f32,
+    pub dust: f32,
+    pub haze_distance: f32,
+    pub haze_color: (f32, f32, f32),
+    pub glitter: f32,
+}
+
 /// Read once at start-up.
 #[derive(Deserialize, Clone, Debug)]
 pub struct GraphicsTuning {
     pub antialiasing: u32,
     pub shadows: bool,
     pub shadow_map_size: usize,
+    pub shadow_distance: f32,
     pub motion_blur: bool,
     /// How much smoke, fire and pieces damage may show, see `wear::Budget`.
     pub damage_effects: u32,
@@ -262,6 +280,7 @@ impl Tuning {
             ("", file.combat.limits()),
             ("enemy: ", file.enemy.limits()),
             ("", file.input.limits()),
+            ("light: ", file.light.limits()),
             ("", file.graphics.limits()),
             ("", file.sound.limits()),
         ];
@@ -311,6 +330,7 @@ impl Tuning {
             enemy: file.enemy,
             input: file.input,
             camera: file.camera,
+            light: file.light,
             graphics: file.graphics,
             sound: file.sound,
             problem: None,
@@ -432,10 +452,36 @@ impl SoundTuning {
     }
 }
 
+impl LightTuning {
+    fn limits(&self) -> Limits {
+        let (sun, haze) = (self.sun_color, self.haze_color);
+        vec![
+            ("sun_color", sun.0, 0.0..=1.0),
+            ("sun_color", sun.1, 0.0..=1.0),
+            ("sun_color", sun.2, 0.0..=1.0),
+            ("exposure", self.exposure, 8.0..=16.0),
+            ("shade", self.shade, 0.0..=5.0),
+            // With more air the tables of the sky run out of numbers, and a line shows at the horizon.
+            ("air", self.air, 0.2..=1.5),
+            ("dust", self.dust, 0.0..=10.0),
+            // Targets can be chosen up to 6 km away and have to be seen there.
+            ("haze_distance", self.haze_distance, 15_000.0..=200_000.0),
+            ("haze_color", haze.0, 0.0..=10.0),
+            ("haze_color", haze.1, 0.0..=10.0),
+            ("haze_color", haze.2, 0.0..=10.0),
+            ("glitter", self.glitter, 0.01..=10.0),
+        ]
+    }
+}
+
 impl GraphicsTuning {
     /// The others have no wrong values.
     fn limits(&self) -> Limits {
-        vec![("damage_effects", self.damage_effects as f32, 1.0..=2.0)]
+        vec![
+            // The nearest of the three parts already covers 260 m.
+            ("shadow_distance", self.shadow_distance, 500.0..=5000.0),
+            ("damage_effects", self.damage_effects as f32, 1.0..=2.0),
+        ]
     }
 }
 
@@ -639,6 +685,16 @@ pub mod tests {
             ("decoy_delay", "-1.0"),
             ("gives_up", "inf"),
             ("volume", "11.0"),
+            ("sun_color", "(2.0"),
+            ("exposure", "NaN"),
+            ("shade", "-1.0"),
+            ("air", "2.5"),
+            ("dust", "-1.0"),
+            // Would hide targets.
+            ("haze_distance", "6000.0"),
+            ("haze_color", "(-1.0"),
+            ("glitter", "0.0"),
+            ("shadow_distance", "100.0"),
             ("damage_effects", "0"),
             ("damage_effects", "3"),
         ] {
