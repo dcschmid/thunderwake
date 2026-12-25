@@ -6,7 +6,7 @@ islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
 [step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles, flares and chaff, enemies that attack and a [test encounter](#test-encounters) with victory and defeat work. A normal flight has neither enemies nor missions
 yet. To shoot at something without a fight, see [target practice](#target-practice). The last accepted version is 0.0.4, an internal pre-alpha. Its [release record](docs/release/0.0.4.md)
-lists the build, the tests and what is still open. This is 0.0.5-dev.45.4, a development build of [Sprint 04.5](docs/sprint-04.5-report.md).
+lists the build, the tests and what is still open. This is 0.0.5-dev.45.5, a development build of [Sprint 04.5](docs/sprint-04.5-report.md).
 
 ![The F-14 flying into the fjord, and the F-16 turning over the islands](docs/screenshot.jpg)
 
@@ -47,7 +47,7 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 | `--no-vsync` | uncapped frame rate |
 | `--aircraft f16` | fly the F-16 instead of the F-14 |
 | `--encounter a`, `--encounter b` | fight against one enemy or three, see [test encounters](#test-encounters) |
-| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/component_damage.txt` the parts of an aircraft, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/weapon_roles.txt` how they differ, `tools/loadout.txt` what hangs on the aircraft, `tools/countermeasures.txt` flares and chaff, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight, `tools/encounter.txt` the test encounters |
+| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/component_damage.txt` the parts of an aircraft, `tools/flight_damage.txt` what follows from their damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/weapon_roles.txt` how they differ, `tools/loadout.txt` what hangs on the aircraft, `tools/countermeasures.txt` flares and chaff, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight, `tools/encounter.txt` the test encounters |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one. Under X11 this only works with the GPU that
 draws the desktop; with the other one the game stops at the start. Wayland has no such limit.
@@ -160,8 +160,17 @@ nearly all of them miss. Only one enemy attacks at a time, there is a pause afte
 your 100 health, so the thirteenth ends the flight. `HEALTH` above the speed shows what is left and turns red at 30 % or less. After a hit the edge of the
 picture is red for half a second. The warning, the shots and every hit can also be heard.
 
-Every hit also damages the part of the aircraft on the side it comes from, such as an engine, a wing or the controls, yours as well as that of an enemy. The game
-only counts this so far: nothing shows it yet, and nothing follows from it.
+Every hit also damages the part of the aircraft on the side it comes from, yours as well as that of an enemy, and a damaged part does its work less well. Nothing breaks
+the controls completely, and R (X) repairs everything.
+
+- **Engines:** less speed and climb. The F-14 flies on with one of its two engines. Without any engine, which for the F-16 is its only one, there is no afterburner, the aircraft slows down to
+  its lowest speed, turns less hard and hardly climbs. The instruments say `NO THRUST` then.
+- **Wings and controls:** a damaged wing weakens turns to its own side. Damaged controls weaken all of them, and the aircraft follows the stick more slowly.
+- **Fuel:** once the fuel system is badly damaged, `FUEL LEAK` counts down 60 seconds. Then the engines stop: `NO FUEL`.
+- **Avionics:** a lock takes longer. Without them there is none, and the line of the missile says `AVIONICS OFFLINE`.
+- **Weapons:** the cannon fires more slowly. When they have failed, neither cannon nor missiles leave: `UNAVAILABLE`. Nothing is used up by trying, and flares always work.
+
+Smoke and more warnings are not there yet. All of this is a rule of the game with made-up values, in the section `combat` of `assets/config/tuning.ron`.
 
 `MISSILE LOCK` means that an enemy aims a missile at you. A second and a half later it launches, the line turns into a red `MISSILE`, and a beep goes on
 until the missile is gone. Press M or B (D-pad left) then: one press releases flares and chaff, and the missile flies to them instead of you. The line `FLARES` at the bottom

@@ -1,0 +1,75 @@
+# Sprint 04.5.5: what damaged parts do to the flight, the weapons and the lock, with either jet (54 s).
+#   cargo run --release -- --aircraft f14 --size 1280x720 --script tools/flight_damage.txt --out screenshots/worn_f14
+#   cargo run --release -- --aircraft f16 --size 1280x720 --script tools/flight_damage.txt --out screenshots/worn_f16
+# Commands are explained in tools/tour.txt. `pose` begins anew as well. A line says whenever the status of an aircraft is Severe or Emergency now.
+# To see the fuel run out, set `leak_time` in assets/config/tuning.ron to 3 before the start.
+
+0     help
+0     target -1085 900 3200 0        # beside our way; `damage` needs somebody who does it
+0     pose  -1385 900 5700 0 285
+0     input 0 0 1 0
+2     state whole                    # both 285 m/s
+
+# One engine: the F-14 flies on more slowly, for the F-16 it was the only one
+2     damage enemy player 100 engine1
+9     state engine_failed            # F-14 195 m/s, Severe; F-16 115 m/s, Emergency
+9     shot  1_engine_failed
+9     input 0 0 1 1
+14    state with_afterburner         # F-14 on its way to 332 m/s; F-16 still 115, burner 0
+14    shot  2_with_afterburner
+14    damage enemy player 100 engine2
+14    input 0 0 1 0
+21    state no_engine                # both at their lowest speed, 105 and 115 m/s, and level
+21    input 0 1 1 0
+25    state climbing                 # hardly any higher
+25    shot  3_no_engine
+
+# A wing weakens the turn to its own side, the controls both. The lean shows it
+26    pose  -1385 900 5700 0 190
+26    damage enemy player 100 left_wing
+26.2  input -1 0 0 0
+28    state left_turn                # bank -22
+28    shot  4_left_turn
+28    input 1 0 0 0
+30    state right_turn               # bank 45
+30    damage enemy player 100 controls
+31.5  state right_turn_worn          # bank 22
+31.5  input 0 0 0 0
+33    state released                 # bank 0
+
+# Failed weapons: nothing leaves and nothing is used up. Failed avionics: no lock, but the cannon fires
+34    pose  -1385 900 5700 0 190
+34.2  next_target
+35.6  state locked
+35.6  damage enemy player 100 weapons
+35.8  launch
+35.8  input 0 0 0 0 0 1
+36.4  state weapons_failed           # shots 0, no missile gone
+36.4  shot  5_weapons_failed
+36.5  input 0 0 0 0
+37    pose  -1385 900 5700 0 190
+37.2  next_target
+38.6  state locked_again
+38.6  damage enemy player 100 avionics
+39.2  launch
+39.2  input 0 0 0 0 0 1
+39.8  state avionics_failed          # lock lost, no missile gone, but shots
+39.8  shot  6_avionics_failed
+39.8  input 0 0 0 0
+
+# Leaking fuel: a warning with the seconds left
+44    pose  -1385 900 5700 0 190
+44.5  damage enemy player 70 fuel
+45.7  shot  7_leaking                # the warning blinks
+46.2  state leaking                  # fuel for 58 s
+46.4  pause
+47.4  pause
+48.2  state still_leaking            # the pause does not count
+51    state later
+51    shot  8_later
+
+# As new
+52    restart
+53    state restarted
+53    shot  9_restarted
+54    quit

@@ -163,6 +163,10 @@ pub mod tests {
             *self.game.app.world().get::<Dispenser>(entity).unwrap()
         }
 
+        pub fn flares_left(&self) -> u32 {
+            self.dispenser(self.player).left()
+        }
+
         fn bursts(&mut self) -> Vec<Decoy> {
             let world = self.game.app.world_mut();
             world.query::<&Decoy>().iter(world).copied().collect()

@@ -10,7 +10,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use crate::{
     combat::{self, DamageRequest, HitRadius, Source, Team},
     config::Tuning,
-    damage::{DamageState, Spot},
+    damage::{DamageState, Part, Spot},
     enemy::Stick,
     flight::{FlightState, first_contact},
     input::Controls,
@@ -76,8 +76,8 @@ impl Shot {
 }
 
 /// Fires along the flight path. Neither the drawn lean of the aircraft nor the camera has any part
-/// in it. A wreck does not fire. The same for everybody: an enemy has its trigger on its `Stick`, the
-/// player on the real `Controls`.
+/// in it. A wreck does not fire, and neither do weapons that have failed; damaged ones fire more slowly.
+/// The same for everybody: an enemy has its trigger on its `Stick`, the player on the real `Controls`.
 pub fn fire(
     mut commands: Commands,
     time: Res<Time>,
@@ -94,8 +94,10 @@ pub fn fire(
 ) {
     for (owner, flight, &team, health, mut cannon, stick) in &mut aircraft {
         let gun = tuning.profiles.gun(cannon.gun);
-        let trigger = stick.map_or(controls.fire, |stick| stick.0.fire) && health.alive();
-        if !cannon.shoots(trigger, gun.fire_rate, time.delta_secs()) {
+        let works = health.output(Part::WeaponSystem, &tuning.combat);
+        let held = stick.map_or(controls.fire, |stick| stick.0.fire);
+        let trigger = held && health.alive() && works > 0.0;
+        if !cannon.shoots(trigger, gun.fire_rate * works, time.delta_secs()) {
             continue;
         }
         let position = flight.position + flight.forward() * MUZZLE;

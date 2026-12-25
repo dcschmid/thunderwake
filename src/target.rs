@@ -12,7 +12,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use crate::{
     combat::{self, Team},
     config::Tuning,
-    damage::DamageState,
+    damage::{DamageState, Part},
     flight::{FlightState, Player, first_contact},
     input::Actions,
     missile::Rack,
@@ -46,6 +46,8 @@ pub enum Aim {
     Far,
     /// Behind a mountain.
     Hidden,
+    /// The avionics have failed. No target helps then.
+    Blind,
 }
 
 /// Whom the player has chosen. Emptied by a restart and by the end of a flight.
@@ -219,9 +221,12 @@ pub fn track(
         return;
     };
     let missile = field.tuning.profiles.missile(kind);
+    let avionics = health.output(Part::Avionics, &field.tuning.combat);
     let way = position - flight.position;
     let ground = |p: Vec3| p.y < terrain.height(p.x, p.z);
-    let aim = if off_nose(flight, way) > missile.lock_angle.to_radians() {
+    let aim = if avionics <= 0.0 {
+        Aim::Blind
+    } else if off_nose(flight, way) > missile.lock_angle.to_radians() {
         Aim::Aside
     } else if way.length() > missile.lock_range {
         Aim::Far
@@ -231,7 +236,9 @@ pub fn track(
         Aim::Clear
     };
     let grace = field.tuning.combat.lock_grace;
-    targeting.tick(aim, missile.lock_time, grace, time.delta_secs());
+    // Half of the avionics need twice as long. Without any the time does not matter.
+    let time_needed = missile.lock_time / avionics.max(0.01);
+    targeting.tick(aim, time_needed, grace, time.delta_secs());
 }
 
 #[cfg(test)]

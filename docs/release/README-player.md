@@ -1,4 +1,4 @@
-# THUNDERWAKE 0.0.5-dev.45.4
+# THUNDERWAKE 0.0.5-dev.45.5
 
 Internal development build, not a public release. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast, alone or against
 enemies that shoot back. There are no missions, no menu and no music yet.
@@ -79,6 +79,18 @@ Enemies always warn before they attack:
   burn only two seconds. You have eight in the F-14 and six in the F-16.
 
 `HEALTH` above the speed shows what is left.
+
+Each hit also damages what is on its side, on your aircraft and on that of an enemy:
+
+| Damaged | Effect |
+|---|---|
+| Engine | slower, less climb. Without any engine (`NO THRUST`) you can only fly slowly and level: the F-14 has two, the F-16 one |
+| Wing, controls | weaker turns, for a wing only to its side; with damaged controls it also reacts later |
+| Fuel | `FUEL LEAK` counts down 60 seconds, then the engines stop (`NO FUEL`) |
+| Avionics | locks take longer, at last none (`AVIONICS OFFLINE`); the cannon still works |
+| Weapons | the cannon fires more slowly, at last nothing leaves (`UNAVAILABLE`); flares always work |
+
+R repairs everything.
 
 ## The two aircraft
 

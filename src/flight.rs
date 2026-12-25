@@ -9,8 +9,10 @@ use crate::{
     GameState,
     config::{FlightTuning, Tuning},
     damage::DamageState,
+    handling::Handling,
     input::Controls,
     landmarks::Obstacle,
+    missile::Rack,
     terrain::Terrain,
 };
 
@@ -218,13 +220,14 @@ impl FlightState {
     }
 
     /// One tick. Everything changes here exactly once, in this order: engine, speed, stunt,
-    /// heading, climb, position.
+    /// heading, climb, position. `t.handling` is what damage has left of these values. It only changes what the
+    /// aircraft moves towards and how fast, never the state itself, so nothing ever jumps.
     pub fn step(&mut self, mut input: Controls, t: &FlightTuning, dt: f32) {
         self.settle();
 
         // Braking puts the afterburner out, so the two never work against each other.
         let braking = (-input.throttle).clamp(0.0, 1.0);
-        let boost = input.afterburner && braking == 0.0;
+        let boost = input.afterburner && braking == 0.0 && t.handling.thrust > 0.0;
         let lever = input.throttle.clamp(-1.0, 1.0) * t.throttle_rate;
         self.throttle = (self.throttle + lever * dt).clamp(0.0, 1.0);
         self.afterburner +=
@@ -247,8 +250,8 @@ impl FlightState {
         spring(
             &mut self.turn,
             &mut self.turn_velocity,
-            input.turn.clamp(-1.0, 1.0),
-            t.turn_response,
+            input.turn.clamp(-1.0, 1.0) * t.handling.turn(input.turn),
+            t.turn_response * t.handling.response,
             dt,
         );
         self.heading = wrap_angle(self.heading + max_turn_rate(self.speed, t) * self.turn * dt);
@@ -263,22 +266,24 @@ impl FlightState {
     /// aircraft at the altitude reached.
     fn follow_stick(&mut self, stick: f32, t: &FlightTuning, dt: f32) {
         let steepest = if stick >= 0.0 {
-            t.max_climb_angle
+            t.max_climb_angle * t.handling.climb
         } else {
             t.max_dive_angle
         };
         let wanted = stick.clamp(-1.0, 1.0) * steepest.to_radians();
+        let response = t.pitch_response * t.handling.response;
         // Climbs fade out below the ceiling, slowly enough for the spring to follow without
         // swinging (up to 4/27 of its frequency).
-        let (lowest, highest) = self.climb_limits(t.pitch_response / 7.0, t);
+        let (lowest, highest) = self.climb_limits(response / 7.0, t);
         spring(
             &mut self.climb,
             &mut self.climb_velocity,
             wanted.clamp(lowest, highest),
-            t.pitch_response,
+            response,
             dt,
         );
-        // The spring lags a little behind. This is what guarantees the limits.
+        // The spring lags a little behind. This is what guarantees the limits, with the whole response, or
+        // damage in a climb just below the ceiling would push the nose down at once.
         let (lowest, highest) = self.climb_limits(t.pitch_response, t);
         self.climb = self.climb.clamp(lowest, highest);
     }
@@ -308,10 +313,11 @@ impl FlightState {
         }
         self.pull += dt;
         let steepest = angle_of_rate(t.max_vertical_speed, self.speed);
+        let angle = (t.max_climb_angle * t.handling.climb).to_radians();
         self.pull >= PULL_TIME
             && self.stunt.is_none()
             && self.speed >= t.loop_speed
-            && self.climb > 0.9 * steepest.min(t.max_climb_angle.to_radians())
+            && self.climb > 0.9 * steepest.min(angle)
     }
 
     /// Flies the loop in thought first, and the climb out of it: whether that stays below the ceiling and
@@ -400,14 +406,16 @@ impl FlightState {
     /// The engine pulls towards a single target speed and eases off just before it, so the speed
     /// never overshoots. Climbing and hard turns cost some of it, diving adds some.
     fn acceleration(&self, braking: f32, t: &FlightTuning) -> f32 {
+        let thrust = t.handling.thrust;
         let target = t
             .min_speed
-            .lerp(t.max_speed, self.throttle)
-            .lerp(t.afterburner_speed, self.afterburner);
+            .lerp(t.max_speed, self.throttle * thrust)
+            .lerp(t.afterburner_speed, self.afterburner * thrust);
         let gap = target - self.speed;
         let strength = if gap > 0.0 {
             t.acceleration
                 .lerp(t.afterburner_acceleration, self.afterburner)
+                * thrust
         } else {
             t.deceleration + t.airbrake * braking
         };
@@ -540,7 +548,7 @@ pub fn fly(
     terrain: Res<Terrain>,
     controls: Res<Controls>,
     obstacles: Query<(&GlobalTransform, &Obstacle)>,
-    mut player: Single<(&mut FlightState, &mut DamageState), With<Player>>,
+    mut player: Single<(&mut FlightState, &mut DamageState, &Rack), With<Player>>,
     mut crashed: MessageWriter<Crashed>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
@@ -548,8 +556,9 @@ pub fn fly(
     if !matches!(*next_state, NextState::Unchanged) {
         return;
     }
-    let (state, damage) = &mut *player;
-    let t = &tuning.flight;
+    let (state, damage, rack) = &mut *player;
+    let handling = Handling::of(damage, rack, &tuning.combat);
+    let t = &tuning.flight.with(handling);
     let mut input = *controls;
     keep_in_area(state, &mut input, t.play_radius);
     let from = state.position;

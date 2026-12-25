@@ -23,6 +23,7 @@ use crate::{
     encounter::{Encounter, Profile, Stage},
     enemy::{Attack, Phase, Pilot, Squadron, Weapon},
     flight::{FlightState, Player},
+    handling::StatusChanged,
     input::{self, Actions, Controls},
     missile::{Impact, Missile, Rack},
     target::{self, Aim, Lock, Targeting},
@@ -155,7 +156,7 @@ pub fn plugin(app: &mut App, options: Options) {
     .add_systems(
         Update,
         (
-            (print_hits, print_changes).chain(),
+            (print_hits, print_changes, print_status).chain(),
             print_lock.after(target::switch),
             print_missiles,
             print_enemies,
@@ -308,11 +309,21 @@ fn print_changes(mut changes: MessageReader<ConditionChanged>) {
     }
 }
 
+fn print_status(mut news: MessageReader<StatusChanged>) {
+    for news in news.read() {
+        println!("         {:?} is {:?} now", news.team, news.to);
+    }
+}
+
 /// Every part that is not as new, nothing for an aircraft that is.
 fn damage_line(state: &DamageState, t: &CombatTuning) -> String {
     let worn = state.parts().filter(|(_, left)| *left < 1.0);
     let line = worn.map(|(part, left)| format!(" {part} {left:.2} {:?}", Condition::of(left, t)));
-    line.collect()
+    let mut line: String = line.collect();
+    if let Some(left) = state.fuel_time(t) {
+        line += &format!(" fuel for {left:.0} s");
+    }
+    line
 }
 
 fn run_script(

@@ -11,7 +11,7 @@ use crate::{
     aircraft::ModelProblem,
     camera::{CameraMode, Rig},
     config::Tuning,
-    damage::DamageState,
+    damage::{DamageState, Part},
     decoy::Dispenser,
     effects::EffectAssets,
     encounter::{Encounter, Stage},
@@ -602,7 +602,7 @@ pub fn update(
     model: Res<ModelProblem>,
     diagnostics: Res<DiagnosticsStore>,
     encounter: Option<Res<Encounter>>,
-    aircraft: Single<&Shown, With<Player>>,
+    aircraft: Single<(&Shown, &DamageState), With<Player>>,
     mut readouts: Query<(&Readout, &mut Text, &mut TextColor, &mut Visibility)>,
     mut marks: Query<(&CompassMark, &mut UiTransform)>,
     mut lever: Single<(&mut Node, &mut BackgroundColor), With<ThrottleBar>>,
@@ -610,6 +610,7 @@ pub fn update(
     mut banner: Single<&mut Visibility, (With<Banner>, Without<Readout>, Without<Help>)>,
     mut banner_texts: Query<(&BannerText, &mut Text), Without<Readout>>,
 ) {
+    let (aircraft, damage) = *aircraft;
     let heading = aircraft.heading.to_degrees().rem_euclid(360.0);
     for (mark, mut transform) in &mut marks {
         let offset = wrap_angle((mark.0 - heading).to_radians()).to_degrees() * PIXELS_PER_DEGREE;
@@ -620,7 +621,8 @@ pub fn update(
         .height(aircraft.position.x, aircraft.position.z)
         .max(0.0);
     let clearance = aircraft.position.y - ground;
-    let warning = warning(&aircraft, &terrain, clearance);
+    let fuel = damage.fuel_time(&tuning.combat);
+    let warning = warning(aircraft, &terrain, clearance, fuel);
     let blink = time.elapsed_secs().fract() < 0.6;
     let burner = aircraft.afterburner > 0.5;
 
@@ -650,6 +652,9 @@ pub fn update(
                 )
             }
             Readout::Heading => (format!("{:03.0}", heading.round() % 360.0), INK),
+            // The lever still moves, but it does nothing.
+            Readout::Engine if fuel == Some(0.0) => ("NO FUEL".into(), RED),
+            Readout::Engine if damage.power(&tuning.combat) <= 0.0 => ("NO THRUST".into(), RED),
             Readout::Engine if burner => ("AFTERBURNER".into(), AMBER),
             Readout::Engine => (format!("THR {:.0} %", aircraft.throttle * 100.0), INK),
             Readout::Camera => match *mode {
@@ -658,7 +663,8 @@ pub fn update(
             },
             Readout::Warning => {
                 let flying = *state.get() == GameState::Flying;
-                (if flying && blink { warning } else { "" }.into(), RED)
+                let shown = flying && blink;
+                (if shown { warning.clone() } else { default() }, RED)
             }
             Readout::Notice => {
                 let tuning = tuning.problem.as_ref();
@@ -980,13 +986,18 @@ pub fn show_encounter(
 pub fn count_missiles(
     tuning: Res<Tuning>,
     targeting: Res<Targeting>,
-    rack: Single<&Rack, With<Player>>,
+    player: Single<(&Rack, &DamageState), With<Player>>,
     status: Single<(&mut Text, &mut TextColor), With<MissileStatus>>,
 ) {
+    let (rack, damage) = *player;
     let (mut text, mut color) = status.into_inner();
-    let (word, tint) = match rack.readiness(targeting.locked().is_some()) {
+    let locked = targeting.locked().is_some();
+    let blind = damage.output(Part::Avionics, &tuning.combat) <= 0.0;
+    let (word, tint) = match rack.readiness(locked, damage, &tuning.combat) {
         Readiness::Empty => ("EMPTY", FAINT),
+        Readiness::Blocked => ("UNAVAILABLE", RED),
         Readiness::Reloading => ("RELOADING", FAINT),
+        Readiness::NoLock if blind => ("AVIONICS OFFLINE", RED),
         // Also the reason, because it is another one for each kind.
         Readiness::NoLock if targeting.state().is_none() => ("NO LOCK", FAINT),
         Readiness::NoLock => match targeting.aim() {
@@ -994,6 +1005,8 @@ pub fn count_missiles(
             Aim::Aside => ("NOT AHEAD", FAINT),
             Aim::Far => ("TOO FAR", FAINT),
             Aim::Hidden => ("NO SIGHT", FAINT),
+            // Caught above.
+            Aim::Blind => ("AVIONICS OFFLINE", RED),
         },
         Readiness::Ready => ("READY", AMBER),
     };
@@ -1059,8 +1072,9 @@ fn side(way: Vec3, heading: f32) -> &'static str {
     }
 }
 
-/// Looks along the flight path for terrain within the next seconds.
-fn warning(aircraft: &FlightState, terrain: &Terrain, clearance: f32) -> &'static str {
+/// The most urgent thing. First of all terrain on the flight path within the next seconds. `fuel` are the seconds
+/// left if it is leaking.
+fn warning(aircraft: &FlightState, terrain: &Terrain, clearance: f32, fuel: Option<f32>) -> String {
     // A loop comes back up by itself.
     let ahead = !aircraft.looping()
         && (1..=6).any(|i| {
@@ -1068,11 +1082,13 @@ fn warning(aircraft: &FlightState, terrain: &Terrain, clearance: f32) -> &'stati
             p.y < terrain.height(p.x, p.z).max(0.0) + 6.0
         });
     if ahead || clearance < 12.0 {
-        "PULL UP"
+        "PULL UP".into()
     } else if aircraft.leaving_area {
-        "LEAVING AREA - TURNING BACK"
+        "LEAVING AREA - TURNING BACK".into()
+    } else if let Some(left) = fuel.filter(|left| *left > 0.0) {
+        format!("FUEL LEAK  {:.0} S", left.ceil())
     } else {
-        ""
+        default()
     }
 }
 
@@ -1182,7 +1198,7 @@ mod tests {
             texts.single(world).unwrap().0.clone()
         }
 
-        fn missile_status(&mut self) -> String {
+        pub fn missile_status(&mut self) -> String {
             let world = self.game.app.world_mut();
             let mut texts = world.query_filtered::<&Text, With<MissileStatus>>();
             texts.single(world).unwrap().0.clone()
@@ -1369,6 +1385,21 @@ mod tests {
         fight.game.tap(KeyCode::KeyN);
         fight.game.frames(1);
         assert_eq!(fight.missile_status(), "SPARROW 3  LOCKING");
+    }
+
+    #[test]
+    fn the_ground_is_more_urgent_than_the_fuel() {
+        let f = &Tuning::default().flight;
+        let sea = Terrain::flat(0.0);
+        let at = |altitude| FlightState::at(Vec3::Y * altitude, 0.0, 190.0, f);
+        let mut high = at(900.0);
+        assert_eq!(warning(&high, &sea, 900.0, None), "");
+        assert_eq!(warning(&high, &sea, 900.0, Some(12.3)), "FUEL LEAK  13 S");
+        assert_eq!(warning(&high, &sea, 900.0, Some(0.0)), "");
+        assert_eq!(warning(&at(8.0), &sea, 8.0, Some(12.3)), "PULL UP");
+        high.leaving_area = true;
+        let line = warning(&high, &sea, 900.0, Some(12.3));
+        assert_eq!(line, "LEAVING AREA - TURNING BACK");
     }
 
     #[test]

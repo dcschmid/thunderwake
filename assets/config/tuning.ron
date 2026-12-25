@@ -255,10 +255,19 @@
         player_health: 100.0,       // damage that the hull stands; without a hull the aircraft is lost
         enemy_health: 100.0,
 
-        // --- Parts: engines, wings, controls, fuel, avionics, weapons. So far only counted, nothing fails yet ---
-        part_damage: 2.0,           // what a hit costs the part it strikes; the hull always takes the damage itself
+        // --- Parts: engines, wings, controls, fuel, avionics, weapons ---
+        part_damage: 2.0,           // what a hit costs the part of an enemy that it strikes; the hull takes the damage itself
+        player_part_damage: 3.0,    // the same for the player, who is hit much less often
         damaged_at: 0.7,            // a part with this share left is damaged ...
         critical_at: 0.35,          // ... with this one critical, and with nothing left it has failed
+
+        // --- What damaged parts still do; every flight begins again with all of them as new ---
+        damaged_output: 0.8,        // share of thrust, turning, rate of fire and speed of the lock with a damaged part ...
+        critical_output: 0.5,       // ... and with a critical one; a failed one does nothing any more
+        least_control: 0.5,         // it always turns and answers the stick this well, also without wings, controls or engines
+        least_climb: 0.05,          // share of the steepest climb without any engine: it hardly gains height
+        leak_time: 60.0,            // seconds until a critical fuel system is empty and the engines stop; 0 = never leaks
+        missile_drag: 0.0,          // share of the thrust that each missile on the aircraft costs; 0 = flies as approved
 
         hit_radius: 10.0,           // sphere around the aircraft centre; the jets are 15 and 19 m long
 

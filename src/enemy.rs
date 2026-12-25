@@ -15,8 +15,9 @@ use crate::{
     aircraft::{self, Aircraft, Model, Pose},
     combat::{Team, combatant},
     config::{EnemyTuning, FlightTuning, Tuning},
-    damage::DamageState,
+    damage::{DamageState, Part},
     flight::{self, FlightState, Player, Shown, max_turn_rate, wrap_angle},
+    handling::Handling,
     input::Controls,
     landmarks::Obstacle,
     missile::{Missile, Rack},
@@ -86,8 +87,11 @@ pub struct Pilot {
     stuck: f32,
     attack: Attack,
     weapon: Weapon,
-    /// The missile that would leave next, if one is left. `think` looks after that.
+    /// The missile that would leave next, if one is left and can be launched, whether the cannon fires, and how
+    /// the aircraft still flies. `think` looks after these three.
     armed: Option<MissileId>,
+    gun: bool,
+    handling: Handling,
     /// Seconds since the start. Its hand is never quite steady, and this moves it.
     clock: f32,
 }
@@ -161,6 +165,8 @@ impl Pilot {
             attack: Attack::Rest(t.attack_grace),
             weapon: Weapon::Cannon,
             armed: None,
+            gun: true,
+            handling: Handling::default(),
             clock: 0.0,
         }
     }
@@ -283,7 +289,7 @@ impl Pilot {
         }
         let angle = angle.max(slope);
         let steepest = if angle > 0.0 {
-            f.max_climb_angle
+            f.max_climb_angle * self.handling.climb
         } else {
             f.max_dive_angle
         };
@@ -442,7 +448,9 @@ impl Pilot {
             (1.5 * t.attack_angle, 0.8)
         } else {
             // Half as long again, because the player moves on in the meantime.
-            let turn = 1.5 * off / (t.agility * max_turn_rate(me.speed, &tuning.enemy_flight));
+            let rate = max_turn_rate(me.speed, &tuning.enemy_flight);
+            let weaker = self.handling.left.min(self.handling.right);
+            let turn = 1.5 * off / (t.agility * weaker * rate);
             (
                 t.attack_angle,
                 turn.max(t.warning_time) + 0.5 * t.burst_time,
@@ -451,7 +459,7 @@ impl Pilot {
         let engages = self.phase == Phase::Engage
             && (begun || self.time + seconds < t.engage_time * self.rhythm());
         let (fits, range) = match weapon {
-            Weapon::Cannon => (engages, t.attack_range),
+            Weapon::Cannon => (engages && self.gun, t.attack_range),
             // It breaks off rather than launch from too close, and is bound to the range in which the player could
             // lock on with the same missile.
             Weapon::Missile => self.armed.map_or((false, 0.0), |missile| {
@@ -698,7 +706,10 @@ pub fn think(
     tuning: Res<Tuning>,
     terrain: Res<Terrain>,
     player: Option<Single<(Entity, &FlightState, &DamageState), With<Player>>>,
-    mut enemies: Query<(&FlightState, &mut Pilot, &mut Stick, &Rack), Without<Player>>,
+    mut enemies: Query<
+        (&FlightState, &mut Pilot, &mut Stick, &Rack, &DamageState),
+        Without<Player>,
+    >,
     missiles: Query<&Missile>,
     // How many attacked after the last tick.
     mut attacking: Local<u32>,
@@ -719,8 +730,14 @@ pub fn think(
         .map(|(flight, pilot, ..)| contact(Some(pilot.number), flight))
         .collect();
     let ground = |p: Vec3| terrain.height(p.x, p.z).max(0.0);
-    for (flight, mut pilot, mut stick, rack) in &mut enemies {
-        pilot.armed = rack.selected().map(|(missile, _)| missile);
+    for (flight, mut pilot, mut stick, rack, damage) in &mut enemies {
+        // Whoever cannot attack any more does not warn of an attack either. A missile also needs a lock.
+        let works = |part| damage.output(part, &tuning.combat) > 0.0;
+        pilot.gun = works(Part::WeaponSystem);
+        let guided = pilot.gun && works(Part::Avionics);
+        let next = rack.selected().filter(|_| guided);
+        pilot.armed = next.map(|(missile, _)| missile);
+        pilot.handling = Handling::of(damage, rack, &tuning.combat);
         let mut others = all.clone();
         others.retain(|other| other.number != Some(pilot.number));
         stick.0 = pilot.decide(flight, player, &others, ground, &tuning, time.delta_secs());
@@ -762,10 +779,11 @@ pub fn fly(
     tuning: Res<Tuning>,
     terrain: Res<Terrain>,
     obstacles: Query<(&GlobalTransform, &Obstacle)>,
-    mut enemies: Query<(Entity, &Stick, &mut FlightState), With<Pilot>>,
+    mut enemies: Query<(Entity, &Stick, &mut FlightState, &DamageState, &Rack), With<Pilot>>,
 ) {
-    let f = &tuning.enemy_flight;
-    for (entity, stick, mut state) in &mut enemies {
+    for (entity, stick, mut state, damage, rack) in &mut enemies {
+        let handling = Handling::of(damage, rack, &tuning.combat);
+        let f = &tuning.enemy_flight.with(handling);
         let mut input = stick.0;
         flight::keep_in_area(&mut state, &mut input, f.play_radius);
         let from = state.position;

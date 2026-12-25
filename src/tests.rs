@@ -239,7 +239,7 @@ impl Session {
         *self.app.world().resource::<CameraMode>()
     }
 
-    fn text(&mut self, wanted: Readout) -> String {
+    pub fn text(&mut self, wanted: Readout) -> String {
         let world = self.app.world_mut();
         let mut texts = world.query::<(&Readout, &Text)>();
         let (_, text) = texts

@@ -426,6 +426,8 @@ mod tests {
             .insert_resource(crate::combat::TestTargets::default());
         fight.tuning().combat.player_health = 100_000.0;
         fight.game.tap(KeyCode::KeyR);
+        // A damaged aircraft would fly differently.
+        fight.tuning().combat.player_part_damage = 0.0;
         fight.heard();
         let (mut aims, mut aimed, mut heard) = (0, false, Vec::new());
         for _ in 0..60 * 60 {

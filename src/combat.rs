@@ -6,8 +6,9 @@
 //! in a new condition is a `ConditionChanged`. Effects, sounds and instruments only read, they never do damage.
 //!
 //! Order within a tick: `flight::fly`, `enemy::think`, `enemy::fly`, `cannon::fire`, `cannon::fly_shots`,
-//! `missile::enemies_launch`, `decoy::enemies_release`, `missile::fly`, `decoy::drift`, `apply_damage`, `remove_destroyed`, `target::track`, `encounter::judge`. So a shot sees where everybody is now and
-//! counts in the tick in which it hits, and nobody aims at a target that is gone.
+//! `missile::enemies_launch`, `decoy::enemies_release`, `missile::fly`, `decoy::drift`, `apply_damage`,
+//! `remove_destroyed`, `handling::watch`, `target::track`, `encounter::judge`. So a shot sees where everybody
+//! is now and counts in the tick in which it hits, and nobody aims at a target that is gone.
 
 use bevy::prelude::*;
 
@@ -21,6 +22,7 @@ use crate::{
     encounter::{self, Encounter},
     enemy::{self, Squadron},
     flight::{self, Crashed, FlightState, Player},
+    handling::{self, Status, StatusChanged},
     hud,
     missile::{self, Impact, Missile, Rack},
     profile::{AircraftProfile, Role},
@@ -41,11 +43,7 @@ pub enum Team {
 pub struct HitRadius(pub f32);
 
 /// What makes an aircraft part of the fight, as new and with the weapons of its profile.
-pub fn combatant(
-    team: Team,
-    profile: &AircraftProfile,
-    t: &CombatTuning,
-) -> (Team, DamageState, HitRadius, Cannon, Rack, Dispenser) {
+pub fn combatant(team: Team, profile: &AircraftProfile, t: &CombatTuning) -> impl Bundle + use<> {
     let (health, missiles, decoys) = match team {
         Team::Player => (t.player_health, u32::MAX, profile.decoys),
         Team::Enemy => (t.enemy_health, t.enemy_missiles, t.enemy_decoys),
@@ -53,6 +51,7 @@ pub fn combatant(
     (
         team,
         DamageState::new(profile.engine_count, health),
+        Status::default(),
         HitRadius(t.hit_radius),
         Cannon::new(profile.gun),
         Rack::new(&profile.slots, missiles),
@@ -129,6 +128,7 @@ pub fn plugin(app: &mut App) {
     app.add_message::<DamageRequest>()
         .add_message::<Hit>()
         .add_message::<ConditionChanged>()
+        .add_message::<StatusChanged>()
         .add_message::<Impact>()
         .init_resource::<TestTargets>()
         .init_resource::<Targeting>()
@@ -153,6 +153,7 @@ pub fn plugin(app: &mut App) {
                 decoy::drift,
                 apply_damage,
                 remove_destroyed,
+                handling::watch,
                 target::track,
                 encounter::judge.run_if(resource_exists::<Encounter>),
             )
@@ -213,7 +214,12 @@ fn apply_damage(
             });
         let from = |point: Vec3| facing.inverse() * (point - position);
         let before = state.clone();
-        let Some(part) = state.take(request.spot, from, request.amount, t) else {
+        // The player is hit much less often than enemies, and should feel it when it happens.
+        let part_damage = match team {
+            Team::Player => t.player_part_damage,
+            Team::Enemy => t.part_damage,
+        };
+        let Some(part) = state.take(request.spot, from, request.amount, part_damage) else {
             warn!("no hit: {team:?} has no {:?}", request.spot);
             continue;
         };
@@ -291,6 +297,7 @@ pub fn reset(
     mut requests: ResMut<Messages<DamageRequest>>,
     mut hits: ResMut<Messages<Hit>>,
     mut changes: ResMut<Messages<ConditionChanged>>,
+    mut news: ResMut<Messages<StatusChanged>>,
     mut impacts: ResMut<Messages<Impact>>,
     player: Single<Entity, With<Player>>,
     others: Query<Entity, (With<Team>, Without<Player>)>,
@@ -298,6 +305,7 @@ pub fn reset(
     requests.clear();
     hits.clear();
     changes.clear();
+    news.clear();
     impacts.clear();
     *targeting = default();
     if let Some(mut encounter) = encounter {

@@ -13,6 +13,7 @@ mod encounter;
 mod enemy;
 mod environment;
 mod flight;
+mod handling;
 mod hud;
 mod input;
 mod landmarks;

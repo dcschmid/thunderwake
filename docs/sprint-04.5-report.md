@@ -3,8 +3,8 @@
 Inserted between Sprint 04 (`v0.0.4`) and Sprint 05 at Daniel's request. Not to be confused with package 04.5 of Sprint 04, the enemies that fly. The packages of
 this sprint are 04.5.1 to 04.5.9, their versions 0.0.5-dev.45.1 to 0.0.5-dev.45.9. Sprint 05 stays `v0.0.5`.
 
-Status: **04.5.1 to 04.5.4 done** (aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged). Daniel approved 04.5.2, 04.5.3 and
-04.5.4 on 2026-12-25; no playtest by a person is on record for any of the four.
+Status: **04.5.1 to 04.5.4 done** (aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged), **04.5.5 built and
+checked** (what damage does to flight, weapons and lock), committed and pushed at Daniel's request, to be tried by Daniel. Daniel approved 04.5.2, 04.5.3 and 04.5.4 on 2026-12-25; no playtest by a person is on record for any of the five.
 
 ## Kickoff: what is there
 
@@ -499,7 +499,7 @@ got worse than `Damaged`.
 ### Open points
 
 - **Decided by Daniel on 2026-12-25, for 04.5.5:** with so few hits on the player, damage would hardly ever be felt in a normal fight. So hits will cost the parts of the player more, and enemies
-  will not hit more often: the fights stay as hard as they are. The value is chosen in 04.5.5, when something follows from damage and it can be tried.
+  will not hit more often: the fights stay as hard as they are. Done in 04.5.5 with `player_part_damage`.
 - **Idea of Daniel for later: levels of difficulty**, from beginners to experts. They are in none of the sprint packages. Agreed on for Sprint 08 with the main menu, because they need a
   selection. Most of the values are already there: the section `enemy` and what a hit costs the hull and the parts of the player.
 - The open points of 04.5.3 remain: roles and Phoenix, N and the lock, the variants, the names of the weapons.
@@ -514,3 +514,135 @@ got worse than `Damaged`.
 | `damage FROM TO AMOUNT PART` | hurts one part in a script |
 
 **Next:** 04.5.5, when Daniel hands it over.
+
+## 04.5.5 Flight degradation and subsystem effects
+
+Damage can now be felt. A damaged aircraft is slower, turns less hard, locks on later or cannot fire, depending on what was hit. An undamaged one flies exactly as approved. All of this is a rule of
+the game with made-up values, no model of real failures.
+
+### What was there
+
+| Subject | Before | Now |
+|---|---|---|
+| Flight values | `FlightState::step` gets a `FlightTuning` from outside | the same, and it carries `Handling`: shares that are all 1 for an aircraft as new |
+| Damage | counted, without consequences | `DamageState::output` says how much a part still does |
+| Lock, launch, cannon | ask for a target, a missile, a cooldown | also ask what the avionics and the weapon system still do |
+| Enemies | fly with the values of the F-16 | the same way as the player, damaged as well |
+
+### How it works
+
+`src/handling.rs` works out a few shares from the `DamageState` in every tick and hands them to `FlightState::step`. They are stored nowhere and never multiplied with themselves, so nothing can
+add up, and a restart brings back the approved flight to the last digit. The shares change what the aircraft moves towards and how fast, never its position, speed or angles, so nothing jumps when
+something breaks.
+
+A part works in four steps, the conditions of 04.5.4, because a step can be felt and named: Healthy 100 %, Damaged 80 %, Critical 50 %, Failed 0 %.
+
+| Part | What it does |
+|---|---|
+| Engines | thrust: top speed, acceleration and afterburner, the mean of all engines. Less thrust also means less climb and weaker turns |
+| Wings | a damaged wing weakens the turn to its own side, at most by half |
+| Control surfaces | turns to both sides, at most by half, and the aircraft follows the stick later |
+| Fuel system | from Critical on a leak: 60 seconds with a warning, then the engines stop. A simple timer, there is no fuel otherwise. `leak_time: 0` switches it off |
+| Avionics | the lock takes longer: 0.6 s become 0.75 s and 1.2 s for the Sidewinder. Failed: no lock, and one that was there is lost |
+| Weapon system | the cannon fires more slowly. Failed: neither cannon nor missiles. Trying costs nothing, choosing still works, and flares always do |
+
+**The two aircraft.** Level speed in m/s after a minute at full throttle, without and with the afterburner:
+
+| Engines | F-14 | F-16 |
+|---|---|---|
+| as new | 285 / 470 | 285 / 410 |
+| one critical | 240 / 412 | 200 / 305 |
+| one failed | 195 / 332, Severe | 115 / 115, Emergency |
+| both failed | 105 / 105, Emergency | - |
+
+Without any engine there is no afterburner. The aircraft slows down to its lowest speed, can fly level, turns half as hard and gains a few metres of height per second at most. It never falls out
+of the sky: how such a flight can end is up to 04.5.8.
+
+**What is told.** `Status` of an aircraft is `Normal`, `Severe` (something is critical or has failed) or `Emergency` (no thrust any more). Each change is one `StatusChanged`, for 04.5.7 and 04.5.8.
+
+**On the screen** only what is needed to understand a refused action: `NO THRUST` and `NO FUEL` instead of the throttle, a blinking `FUEL LEAK 42 S`, and in the line of the missile `UNAVAILABLE` or
+`AVIONICS OFFLINE`. The rest comes with 04.5.7.
+
+**Enemies** follow the same rules. One without weapons does not warn of an attack any more, one without avionics only uses its cannon.
+
+### Values, all in the section `combat`
+
+| Value | | Meaning |
+|---|---|---|
+| `player_part_damage` | 3.0 | what a hit costs the part of the player, decided by Daniel; `part_damage` stays 2.0 and is for enemies now. One missile of an enemy makes a part critical, a second one ends it; two hits of the cannon damage it |
+| `damaged_output`, `critical_output` | 0.8, 0.5 | the steps above |
+| `least_control` | 0.5 | what is always left of turning and of the answer to the stick |
+| `least_climb` | 0.05 | share of the steepest climb without any engine |
+| `leak_time` | 60 | seconds, 0 = never |
+| `missile_drag` | **0.0** | the loadout modifier from 04.5.2: share of the thrust that each missile costs, at most half in all. It works, but is off, because Daniel approved the flight without it |
+
+A file without them is refused, so **a changed `tuning.ron` of 04.5.4 does not work any more**.
+
+### Found on the way
+
+The first values let an enemy without an engine climb from 470 to 1870 m, and it turned tighter than a healthy one, because slow aircraft do. Two of 72 simulated fights did not end within five
+minutes. So thrust now also limits climb and turns, for both sides. After that all 72 fights end again.
+
+### Left out on purpose
+
+- **Smoke, fire and dark nozzles:** 04.5.6. Until then the nozzles of a dead engine still glow.
+- **A line for each engine, warnings for every part, sounds:** 04.5.7.
+- **Landing, ejection, giving up:** 04.5.8. Until then a flight without thrust only ends with R or in the ground.
+- **Repair during a flight:** not planned.
+
+### QA report of 04.5.5
+
+| | |
+|---|---|
+| Version | 0.0.5-dev.45.5, tag `v0.0.5-dev.45.5`; object IDs of the source in the [release record](release/0.0.5-dev.45.5.md) |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop; program of the archive (release build) |
+| Baseline | `v0.0.5-dev.45.4`, `c0bcb1f` |
+
+| ID | Expected | Evidence | Result |
+|---|---|---|---|
+| F01 | Damaged flight against undamaged, bounded and repeatable | tests `an_aircraft_as_new_flies_exactly_as_approved`, `nothing_adds_up_however_long_it_flies`, `a_restart_brings_back_the_approved_flight`; real game with both jets | PASS |
+| F02 | One engine of the F-14 and the only one of the F-16 are different failures | tests `engines_decide_how_fast_it_is`, `without_an_engine_it_hardly_climbs_and_stays_level`; real game: 195 against 115 m/s | PASS |
+| F03 | Wings, controls, avionics, weapons, afterburner, leak | tests `wings_and_controls_weaken_turns_but_never_stop_them`, `avionics_decide_how_quickly_it_locks_on`, `failed_weapons_do_nothing_and_cost_nothing`, `worn_weapons_fire_more_slowly`, `leaking_fuel_warns_and_then_stops_the_engines`, `a_damaged_enemy_only_warns_of_what_it_can_still_do`; real game with both jets | PASS |
+| F04 | No drift, NaN, jump, stuck control or influence of the frame rate | tests `nothing_jumps_when_something_breaks`, `whatever_breaks_the_flight_stays_sound_and_can_be_steered`, `the_frame_rate_does_not_change_a_damaged_flight` (8 to 240 per second) | PASS |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings` | PASS |
+| `cargo test`: 293 tests, run in four parts at the same time | PASS, 286 passed, 7 ignored (five print measurements, two are long searches) |
+| Undamaged flight against 04.5.4: flight, attacks, missiles of enemies and flight values, printed by four simulations | PASS, all lines identical |
+| Whole encounters with both values of the damage to parts at 0, against 04.5.4 | PASS, all lines identical: whatever is different comes from the damage |
+| Real game from the archive, 10 scripted flights: damage to the flight, one attacking enemy (both jets), parts, 24 restarts, encounter B, exchanged values (F-14), flares, encounter A (F-16) | PASS by the logs, no error in them |
+| Values exchanged during a flight: the file of 04.5.4, a leak of 2 seconds, `critical_output` above `damaged_output`, the good one again | PASS: the first and the third refused with the name of the value, the others used after the restart |
+| Entities after each of 24 restarts, F-14 | PASS, always 1677, one of them a gamepad. Without it one more than in 04.5.4, the new message |
+| Pictures looked at | 6 of the final program, both jets and both views, and 14 of the build before it |
+| Playtest by a person: is it felt, is it fair | **NOT RUN**, up to Daniel |
+| Physical gamepad | **NOT RUN**, simulated events in the tests only |
+| Frame rate | **NOT RUN** |
+| Windows, Radeon 780M | **NOT RUN**, not available |
+
+**Whole fights.** 72 simulated encounters, as in 04.5.4: all won, before and now. The player was hit 26 times in both. The struck parts of the player were at most `Damaged` before; now 19 are `Critical` and
+one is `Damaged` at the end. The median time of a fight against three enemies was 43 to 123 s before and is 48 to 147 s now.
+
+**What it is like to ignore every warning.** An enemy fired two missiles at an aircraft that flew straight on. The first one made the avionics critical, the second one an engine. With the same throttle the F-14
+then flew 169 instead of 190 m/s and the F-16 153.
+
+### Open points
+
+- **To be tried by Daniel:** whether damage is felt enough and stays fair. The first values to change are `player_part_damage` and the two outputs.
+- **To be decided by Daniel:** whether missiles should make the aircraft slower (`missile_drag`). With 0.02 a full F-14 would lose 14 % of its thrust.
+- A player whose weapons have failed cannot win any more and has to begin anew. 04.5.8 brings other ways out.
+- After a victory a leak goes on, because the damage is still there.
+- `tools/enemy_attack.txt` was timed for undamaged aircraft. The attack with the cannon now comes later, so its last pictures show the warning instead of the shots.
+- The open points of 04.5.3 and the levels of difficulty remain.
+
+### For 04.5.6 to 04.5.8
+
+| Name | Use |
+|---|---|
+| `DamageState::output(part)`, `power()` | whether an engine still burns, for its nozzle |
+| `ConditionChanged`, `StatusChanged` | one message for each change of a part and of the whole aircraft |
+| `Status` | component of every aircraft; `Emergency` is where 04.5.8 begins |
+| `DamageState::fuel_time()` | seconds left if fuel is leaking |
+
+**Next:** 04.5.6, when Daniel hands it over.

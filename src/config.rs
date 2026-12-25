@@ -8,6 +8,7 @@ use serde::Deserialize;
 use crate::{
     aircraft::Aircraft,
     enemy,
+    handling::Handling,
     profile::{AircraftProfile, GunProfile, Profiles, ProfilesFile},
 };
 
@@ -87,6 +88,9 @@ pub struct FlightTuning {
     pub loop_speed: f32,
     pub crash_clearance: f32,
     pub play_radius: f32,
+    /// Not in the file: what damage has left of the values above, see `FlightTuning::with`.
+    #[serde(skip)]
+    pub handling: Handling,
 }
 
 /// Shared by all aircraft and all weapons. What belongs to one weapon is in its profile.
@@ -96,8 +100,15 @@ pub struct CombatTuning {
     pub player_health: f32,
     pub enemy_health: f32,
     pub part_damage: f32,
+    pub player_part_damage: f32,
     pub damaged_at: f32,
     pub critical_at: f32,
+    pub damaged_output: f32,
+    pub critical_output: f32,
+    pub least_control: f32,
+    pub least_climb: f32,
+    pub leak_time: f32,
+    pub missile_drag: f32,
     pub hit_radius: f32,
     pub target_range: f32,
     pub lock_grace: f32,
@@ -332,6 +343,7 @@ impl CombatTuning {
             ("player_health", self.player_health, 1.0..=100_000.0),
             ("enemy_health", self.enemy_health, 1.0..=100_000.0),
             ("part_damage", self.part_damage, 0.0..=10.0),
+            ("player_part_damage", self.player_part_damage, 0.0..=10.0),
             ("damaged_at", self.damaged_at, 0.02..=0.99),
             // Always worse than damaged.
             (
@@ -339,6 +351,18 @@ impl CombatTuning {
                 self.critical_at,
                 0.01..=self.damaged_at - 0.01,
             ),
+            // Never better when it is worse, and something is left until it has failed.
+            ("damaged_output", self.damaged_output, 0.05..=1.0),
+            (
+                "critical_output",
+                self.critical_output,
+                0.05..=self.damaged_output,
+            ),
+            // However bad it is, it can be steered.
+            ("least_control", self.least_control, 0.25..=1.0),
+            ("least_climb", self.least_climb, 0.0..=1.0),
+            ("leak_time", self.leak_time, 0.0..=600.0),
+            ("missile_drag", self.missile_drag, 0.0..=0.1),
             ("hit_radius", self.hit_radius, 1.0..=100.0),
             ("target_range", self.target_range, 100.0..=30_000.0),
             ("lock_grace", self.lock_grace, 0.0..=5.0),
@@ -544,6 +568,13 @@ pub mod tests {
             ("part_damage", "-1.0"),
             ("damaged_at", "1.0"),
             ("critical_at", "0.8"),
+            ("player_part_damage", "11.0"),
+            ("damaged_output", "1.1"),
+            ("critical_output", "0.9"),
+            ("least_control", "0.1"),
+            ("least_climb", "-0.1"),
+            ("leak_time", "-1.0"),
+            ("missile_drag", "0.2"),
             ("hit_radius", "-8.0"),
             ("target_range", "inf"),
             ("lock_grace", "-1.0"),

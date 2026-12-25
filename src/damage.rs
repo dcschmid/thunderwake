@@ -3,7 +3,8 @@
 //!
 //! `DamageState` is the one truth. The health that the instruments show is what is left of its hull, and
 //! nothing else stores it. Only `combat::apply_damage` takes something away, and `flight::crash` ends it.
-//! Without a hull the aircraft is lost; without any other part it flies on.
+//! Without a hull the aircraft is lost; without any other part it flies on, but not as well: `output` says how
+//! much a part still does, and `handling` what that means for the flight.
 //!
 //! What a weapon has struck follows from the side it came from, by a few coarse regions around the aircraft
 //! as it flies. Its drawn lean and its rolls are only for the eye and do not count, see `FlightState::facing`.
@@ -90,6 +91,8 @@ pub struct DamageState {
     parts: Vec<(Part, f64)>,
     /// The damage that a whole part stands.
     health: f32,
+    /// Seconds for which fuel has been leaking.
+    leaked: f32,
 }
 
 impl DamageState {
@@ -106,6 +109,7 @@ impl DamageState {
         Self {
             parts: parts.map(|part| (part, 1.0)).collect(),
             health,
+            leaked: 0.0,
         }
     }
 
@@ -124,19 +128,65 @@ impl DamageState {
         self.parts[0].1 > 0.0
     }
 
+    /// How much this part still does: 1 as new, 0 failed, in one step for each condition. A step can be felt
+    /// and named, a slow fade could not. Nothing at all from a part that the aircraft does not have.
+    pub fn output(&self, part: Part, t: &CombatTuning) -> f32 {
+        let mut parts = self.parts();
+        let left = parts.find(|(other, _)| *other == part);
+        left.map_or(0.0, |(_, left)| match Condition::of(left, t) {
+            Condition::Healthy => 1.0,
+            Condition::Damaged => t.damaged_output,
+            Condition::Critical => t.critical_output,
+            Condition::Failed => 0.0,
+        })
+    }
+
+    /// The same for all engines together. Nothing without fuel.
+    pub fn power(&self, t: &CombatTuning) -> f32 {
+        if self.fuel_time(t) == Some(0.0) {
+            return 0.0;
+        }
+        let engines = self.parts.iter().map(|(part, _)| *part);
+        let engines = engines.filter(|part| matches!(part, Part::Engine(_)));
+        let (count, sum) = engines.fold((0, 0.0), |(count, sum), engine| {
+            (count + 1, sum + self.output(engine, t))
+        });
+        sum / count.max(1) as f32
+    }
+
+    /// Whether fuel is leaking: from a critical fuel system on. A simple timer of the game, there is no fuel
+    /// otherwise. A `leak_time` of 0 switches it off.
+    pub fn leaks(&self, t: &CombatTuning) -> bool {
+        let mut parts = self.parts();
+        t.leak_time > 0.0
+            && parts.any(|(part, left)| {
+                part == Part::FuelSystem && Condition::of(left, t) >= Condition::Critical
+            })
+    }
+
+    pub fn leak(&mut self, seconds: f32) {
+        self.leaked += seconds;
+    }
+
+    /// Seconds until the fuel has run out, `None` if none is leaking.
+    pub fn fuel_time(&self, t: &CombatTuning) -> Option<f32> {
+        self.leaks(t).then(|| (t.leak_time - self.leaked).max(0.0))
+    }
+
     /// For an end without an attacker, such as flying into a mountain.
     pub fn destroy(&mut self) {
         self.parts[0].1 = 0.0;
     }
 
     /// The answer is the part that was struck, `None` if there is none and nothing has happened. `from` is the
-    /// way from the centre of the aircraft to a point, seen from its seat: right, up and back.
+    /// way from the centre of the aircraft to a point, seen from its seat: right, up and back. `part_damage` is
+    /// how many times the damage of the hull the part takes.
     pub fn take(
         &mut self,
         spot: Spot,
         from: impl Fn(Vec3) -> Vec3,
         amount: f32,
-        t: &CombatTuning,
+        part_damage: f32,
     ) -> Option<Part> {
         let part = match spot {
             Spot::At(point) => self.part_at(from(point)),
@@ -148,7 +198,7 @@ impl DamageState {
             && part != Part::Hull
         {
             self.lose(0, share);
-            self.lose(struck, share * f64::from(t.part_damage));
+            self.lose(struck, share * f64::from(part_damage));
         } else {
             self.lose(struck, share);
         }
@@ -432,7 +482,7 @@ mod tests {
                     let point = at(coordinate(), coordinate(), coordinate());
                     let amount = random.unit() * 30.0;
                     let before = state.clone();
-                    let part = state.take(Spot::At(point), |p| p, amount, &tuning);
+                    let part = state.take(Spot::At(point), |p| p, amount, tuning.part_damage);
                     let part = part.expect("a point is always somewhere");
                     for ((other, was), (_, is)) in before.parts().zip(state.parts()) {
                         assert!((0.0..=1.0).contains(&is) && is <= was);
@@ -456,7 +506,7 @@ mod tests {
             let tuning = Tuning::default().combat;
             for hit in 1..=hits {
                 assert!(state.alive(), "{hit} of {hits} with {amount}");
-                state.take(Spot::Only(Hull), |p| p, amount, &tuning);
+                state.take(Spot::Only(Hull), |p| p, amount, tuning.part_damage);
                 let left = health - amount * hit as f32;
                 assert!((state.health() - left).abs() < 1e-3 * amount, "{left}");
             }
@@ -552,6 +602,9 @@ mod tests {
         fight.hit_at(player, Spot::At(north), 20.0);
         fight.game.frames(1);
         assert_eq!(fight.log().hits.last().unwrap().part, LEFT);
+        // It costs the hull of the player the same, and the part more.
+        let state = fight.damage(player);
+        assert_eq!((state.health(), state.integrity(LEFT)), (80.0, Some(0.4)));
     }
 
     #[test]
@@ -615,31 +668,24 @@ mod tests {
     }
 
     #[test]
-    fn only_the_hull_ends_an_aircraft_and_nothing_else_changes_its_flight() {
-        let mut flights = Vec::new();
-        for damaged in [false, true] {
-            let mut fight = recorded();
-            let (player, enemy) = (fight.player, fight.enemy());
-            for target in [player, enemy] {
-                for (part, _) in fight.damage(target).parts().skip(1).collect::<Vec<_>>() {
-                    fight.strike(target, part, if damaged { 500.0 } else { 0.0 });
-                }
+    fn only_the_hull_ends_an_aircraft() {
+        let mut fight = recorded();
+        let (player, enemy) = (fight.player, fight.enemy());
+        for target in [player, enemy] {
+            for (part, _) in fight.damage(target).parts().skip(1).collect::<Vec<_>>() {
+                fight.strike(target, part, 500.0);
             }
-            fight.game.hold(&[KeyCode::KeyA, KeyCode::ShiftLeft]);
-            fight.game.fly(2.0);
-            for target in [player, enemy] {
-                let state = fight.damage(target);
-                assert!(state.alive() && state.health() == 100.0);
-                let left = if damaged { 0.0 } else { 1.0 };
-                assert!(state.parts().skip(1).all(|(_, now)| now == left));
-            }
-            assert_eq!(fight.changes().len(), if damaged { 8 + 7 } else { 0 });
-            assert_eq!(fight.game.state(), GameState::Flying);
-            assert_eq!(fight.log().crashes, 0);
-            flights.push(fight.game.flight());
         }
-        // What a damaged aircraft can still do is up to 04.5.5.
-        assert_eq!(flights[0], flights[1]);
+        fight.game.hold(&[KeyCode::KeyA, KeyCode::ShiftLeft]);
+        fight.game.fly(2.0);
+        for target in [player, enemy] {
+            let state = fight.damage(target);
+            assert!(state.alive() && state.health() == 100.0);
+            assert!(state.parts().skip(1).all(|(_, left)| left == 0.0));
+        }
+        assert_eq!(fight.changes().len(), 8 + 7);
+        assert_eq!(fight.game.state(), GameState::Flying);
+        assert_eq!(fight.log().crashes, 0);
     }
 
     #[test]

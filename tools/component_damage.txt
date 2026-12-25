@@ -2,7 +2,7 @@
 #   cargo run --release -- --aircraft f14 --size 1280x720 --script tools/component_damage.txt --out screenshots/parts_f14
 #   cargo run --release -- --aircraft f16 --size 1280x720 --script tools/component_damage.txt --out screenshots/parts_f16
 # Commands are explained in tools/tour.txt. `state` prints every part that is not as new, and every change of its condition
-# has a line of its own. The instruments show nothing of it yet, only the health, which is what is left of the hull.
+# has a line of its own. What follows from the damage is in tools/flight_damage.txt.
 
 0     help
 0     input 0 0 0 0
@@ -23,7 +23,7 @@
 2.8   damage enemy player 30 engine1
 3     damage enemy player 5000 engine1
 3.2   damage enemy player 30 engine1 # it cannot get worse
-3.4   state failed                   # engine1 0.00 Failed, health 100, and the aircraft flies on
+3.4   state failed                   # engine1 0.00 Failed, health 100, and the aircraft flies on, more slowly
 3.6   damage enemy player 40
 3.8   state hull                     # health 60, hull 0.60 Damaged
 4     shot  1_damaged

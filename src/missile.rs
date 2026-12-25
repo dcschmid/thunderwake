@@ -13,8 +13,8 @@ use bevy::prelude::*;
 use crate::{
     cannon::{Scenery, entry},
     combat::{self, DamageRequest, HitRadius, Source, Team},
-    config::{FlightTuning, Tuning},
-    damage::{DamageState, Spot},
+    config::{CombatTuning, FlightTuning, Tuning},
+    damage::{DamageState, Part, Spot},
     decoy::Decoy,
     encounter::Encounter,
     enemy::Pilot,
@@ -44,6 +44,8 @@ pub struct Rack {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Readiness {
     Empty,
+    /// The weapon system has failed.
+    Blocked,
     Reloading,
     NoLock,
     Ready,
@@ -89,10 +91,12 @@ impl Rack {
         self.selected = kinds.get(next).map(|(kind, _)| *kind);
     }
 
-    /// Both the launch and the instruments ask this, so they cannot disagree.
-    pub fn readiness(&self, locked: bool) -> Readiness {
+    /// Both the launch and the instruments ask this, so they cannot disagree. `damage` is that of the aircraft.
+    pub fn readiness(&self, locked: bool, damage: &DamageState, t: &CombatTuning) -> Readiness {
         if self.selected.is_none() {
             Readiness::Empty
+        } else if damage.output(Part::WeaponSystem, t) <= 0.0 {
+            Readiness::Blocked
         } else if self.cooldown > 0.0 {
             Readiness::Reloading
         } else if !locked {
@@ -219,10 +223,11 @@ pub fn launch(
     actions: Res<Actions>,
     tuning: Res<Tuning>,
     mut targeting: ResMut<Targeting>,
-    player: Single<(Entity, &FlightState, &Team, &mut Rack), With<Player>>,
+    player: Single<(Entity, &FlightState, &Team, &DamageState, &mut Rack), With<Player>>,
 ) {
-    let (owner, flight, &team, mut rack) = player.into_inner();
-    let ready = rack.readiness(targeting.locked().is_some()) == Readiness::Ready;
+    let (owner, flight, &team, damage, mut rack) = player.into_inner();
+    let locked = targeting.locked().is_some();
+    let ready = rack.readiness(locked, damage, &tuning.combat) == Readiness::Ready;
     if let Some(target) = targeting.locked().filter(|_| actions.launch && ready) {
         let (f, profiles, kind) = (&tuning.flight, &tuning.profiles, rack.selected);
         if let Some(missile) = rack.launch((owner, team), target, flight, f, profiles) {
@@ -255,10 +260,11 @@ pub fn enemies_launch(
     mut commands: Commands,
     tuning: Res<Tuning>,
     player: Single<Entity, With<Player>>,
-    mut enemies: Query<(Entity, &Pilot, &FlightState, &Team, &mut Rack)>,
+    mut enemies: Query<(Entity, &Pilot, &FlightState, &Team, &DamageState, &mut Rack)>,
 ) {
-    for (owner, pilot, flight, &team, mut rack) in &mut enemies {
-        if pilot.launches() && rack.readiness(true) == Readiness::Ready {
+    for (owner, pilot, flight, &team, damage, mut rack) in &mut enemies {
+        let ready = rack.readiness(true, damage, &tuning.combat) == Readiness::Ready;
+        if pilot.launches() && ready {
             let (f, profiles) = (&tuning.enemy_flight, &tuning.profiles);
             if let Some(missile) = rack.launch((owner, team), *player, flight, f, profiles) {
                 commands.spawn(missile);
@@ -612,7 +618,8 @@ mod tests {
         fight.game.release(&[KeyN, KeyR]);
         fight.game.tap(KeyN);
         assert_eq!(fight.selected(), None);
-        assert_eq!(fight.rack().readiness(true), Readiness::Empty);
+        let (new, t) = (fight.damage(fight.player), Tuning::default().combat);
+        assert_eq!(fight.rack().readiness(true, &new, &t), Readiness::Empty);
         assert_eq!(fight.rack().slots().len(), FULL as usize);
     }
 
