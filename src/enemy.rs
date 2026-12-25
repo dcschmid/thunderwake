@@ -1275,10 +1275,9 @@ pub mod tests {
     /// The same, but without missiles. A restart brings them back.
     pub fn scramble(places: &[(Vec3, f32)]) -> Fight {
         let mut fight = scramble_armed(places);
-        let weapon = Tuning::default().profile(AIRCRAFT).loadout.missile;
         let world = fight.game.app.world_mut();
         for (mut rack, _) in world.query::<(&mut Rack, &Pilot)>().iter_mut(world) {
-            *rack = Rack::new(weapon, 0);
+            *rack = Rack::new(&[], 0);
         }
         fight
     }
@@ -2123,7 +2122,7 @@ pub mod tests {
     fn every_missile_is_announced_and_leaves_time_for_an_answer() {
         let few = Tuning::default();
         let mut many = Tuning::default();
-        many.combat.enemy_missiles = 20;
+        many.combat.enemy_missiles = 6;
         let fights = [
             (1, "straight", &few),
             (3, "weaving", &few),
@@ -2424,7 +2423,7 @@ pub mod tests {
         const RUNS: u64 = 8;
         let mut tuning = Tuning::default();
         // Enough of them for a clear picture.
-        tuning.combat.enemy_missiles = 20;
+        tuning.combat.enemy_missiles = 6;
         if let Ok(changes) = std::env::var("MISSILES") {
             for change in changes.split(',') {
                 let (name, value) = change.split_once('=').unwrap();

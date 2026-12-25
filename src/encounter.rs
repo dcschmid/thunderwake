@@ -611,8 +611,9 @@ mod tests {
                 let world = fight.game.app.world();
                 assert_eq!(*world.resource::<Targeting>(), default(), "{how}");
                 let rack = world.get::<Rack>(fight.player).unwrap();
-                let loadout = Tuning::default().profile(Aircraft::F14).loadout;
-                assert_eq!(*rack, Rack::new(loadout.missile, loadout.missiles), "{how}");
+                let tuning = Tuning::default();
+                let slots = &tuning.profile(Aircraft::F14).slots;
+                assert_eq!(*rack, Rack::new(slots, u32::MAX), "{how}");
                 fight.game.release(&[key]);
                 fight.game.frames(1);
             }
@@ -737,7 +738,7 @@ mod tests {
         let fresh = fight.game.entities();
         let t = Tuning::default();
         let own = Aircraft::F14;
-        let (enemies, full) = (profile.enemies().len(), t.profile(own).loadout.missiles);
+        let (enemies, full) = (profile.enemies().len(), t.profile(own).missiles());
         let most_shots = (t.gun(own).fire_rate * t.gun(own).lifetime).ceil() as usize + 1;
         let mut tally = Tally {
             flights: 1,
@@ -1163,7 +1164,7 @@ mod tests {
             fight.game.frames(1);
         }
         let rack = fight.game.app.world().get::<Rack>(fight.player).unwrap();
-        let full = Tuning::default().profile(Aircraft::F14).loadout.missiles;
+        let full = Tuning::default().profile(aircraft).missiles();
         outcome.launched = full - rack.left();
         let dispenser = fight.game.app.world().get::<Dispenser>(fight.player);
         outcome.bursts.0 = Tuning::default().combat.decoys - dispenser.unwrap().left();

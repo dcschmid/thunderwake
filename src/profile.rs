@@ -5,6 +5,9 @@
 //! `GunId` and `MissileId`, so whoever holds one of those can rely on it. Everything that is fired knows its
 //! weapon by such an id, and no code of the fight asks which aircraft it came from: another aircraft is
 //! another profile.
+//!
+//! Missiles hang in slots. A slot is a place on the model and the classes it takes. The loadout says what hangs
+//! where at the start, in the order in which it leaves. `missile::Rack` is what is left of it during a flight.
 
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -30,11 +33,18 @@ impl MissileId {
     pub const FIRST: Self = Self(0);
 }
 
-/// The shapes that `effects` can draw for something that was fired.
+/// The shapes that can be drawn for a weapon, see `stores::look` for the missiles.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Visual {
     Tracer,
-    Missile,
+    Sidewinder,
+    Sparrow,
+    Amraam,
+    Phoenix,
+}
+
+impl Visual {
+    pub const MISSILES: [Self; 4] = [Self::Sidewinder, Self::Sparrow, Self::Amraam, Self::Phoenix];
 }
 
 /// What a missile is for, a class of this game. Guns are a class of their own.
@@ -63,7 +73,7 @@ pub struct MissileProfile {
     pub id: String,
     pub name: String,
     pub role: Role,
-    visual: Visual,
+    pub visual: Visual,
     pub damage: f32,
     pub cooldown: f32,
     pub speed: f32,
@@ -81,15 +91,38 @@ pub struct AircraftProfile {
     pub engine_count: u32,
     /// May start from a carrier. Nothing in the game does that yet.
     pub carrier_capable: bool,
-    pub loadout: Loadout,
+    pub gun: GunId,
+    /// All places for missiles with what hangs there at the start of a flight. The first one leaves first.
+    pub slots: Vec<Slot>,
 }
 
-/// What an aircraft carries at the start of a flight.
+impl AircraftProfile {
+    /// How many missiles it starts with, of all kinds together.
+    pub fn missiles(&self) -> u32 {
+        self.slots.iter().flat_map(|slot| slot.missile).count() as u32
+    }
+}
+
+/// A place for one missile on the model of an aircraft.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Loadout {
-    pub gun: GunId,
-    pub missile: MissileId,
-    pub missiles: u32,
+pub struct Slot {
+    /// Centre of the missile: metres to the right, up and back from the origin of the model.
+    pub at: Vec3,
+    /// From there to the aircraft, right and up: the pylon or the rail.
+    pub mount: Vec2,
+    pub missile: Option<MissileId>,
+}
+
+/// Every kind that hangs in these slots, in their order, and how many of it.
+pub fn count(slots: &[Slot]) -> Vec<(MissileId, u32)> {
+    let mut kinds: Vec<(MissileId, u32)> = Vec::new();
+    for missile in slots.iter().filter_map(|slot| slot.missile) {
+        match kinds.iter_mut().find(|(kind, _)| *kind == missile) {
+            Some((_, count)) => *count += 1,
+            None => kinds.push((missile, 1)),
+        }
+    }
+    kinds
 }
 
 #[derive(Clone, Debug)]
@@ -118,15 +151,25 @@ struct AircraftFile {
     carrier_capable: bool,
     /// Everything it may carry.
     weapons: Vec<String>,
+    slots: Vec<SlotFile>,
     loadout: LoadoutFile,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SlotFile {
+    id: String,
+    takes: Vec<Role>,
+    at: (f32, f32, f32),
+    mount: (f32, f32),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LoadoutFile {
     gun: String,
-    missile: String,
-    missiles: u32,
+    /// Slot and missile.
+    missiles: Vec<(String, String)>,
 }
 
 impl Profiles {
@@ -146,11 +189,11 @@ impl Profiles {
                 .map(|aircraft| (&aircraft.id, &aircraft.name)),
         )?;
         for gun in &guns {
-            fits(&gun.id, gun.visual, Visual::Tracer)?;
+            fits(&gun.id, gun.visual, &[Visual::Tracer])?;
             check(&format!("{}: ", gun.id), gun.limits())?;
         }
         for missile in &missiles {
-            fits(&missile.id, missile.visual, Visual::Missile)?;
+            fits(&missile.id, missile.visual, &Visual::MISSILES)?;
             check(&format!("{}: ", missile.id), missile.limits())?;
         }
         let aircraft = aircraft
@@ -183,10 +226,12 @@ impl Profiles {
 
     /// One line for the log.
     pub fn describe(&self, aircraft: &AircraftProfile) -> String {
-        let loadout = aircraft.loadout;
-        let missile = self.missile(loadout.missile);
+        let missiles = count(&aircraft.slots).into_iter().map(|(id, count)| {
+            let missile = self.missile(id);
+            format!(", {count} x {} ({:?})", missile.name, missile.role)
+        });
         format!(
-            "{} ({}): engines {}, carrier {}, {}, {} x {} ({:?})",
+            "{} ({}): engines {}, carrier {}, {}{}",
             aircraft.name,
             aircraft.variant,
             aircraft.engine_count,
@@ -195,10 +240,8 @@ impl Profiles {
             } else {
                 "no"
             },
-            self.gun(loadout.gun).name,
-            loadout.missiles,
-            missile.name,
-            missile.role
+            self.gun(aircraft.gun).name,
+            missiles.collect::<String>()
         )
     }
 }
@@ -207,21 +250,21 @@ impl AircraftFile {
     fn resolve(
         self,
         guns: &[GunProfile],
-        missiles: &[MissileProfile],
+        all: &[MissileProfile],
     ) -> Result<AircraftProfile, String> {
         let id = &self.id;
         if self.variant.trim().is_empty() {
             return Err(format!("{id}: variant is empty"));
         }
         let gun = |name: &str| guns.iter().position(|gun| gun.id == name);
-        let missile = |name: &str| missiles.iter().position(|missile| missile.id == name);
+        let missile = |name: &str| all.iter().position(|missile| missile.id == name);
         let known = |name: &str| gun(name).is_some() || missile(name).is_some();
         let LoadoutFile {
             gun: own_gun,
-            missile: own_missile,
             missiles,
         } = &self.loadout;
-        for weapon in self.weapons.iter().chain([own_gun, own_missile]) {
+        let carried = missiles.iter().map(|(_, missile)| missile);
+        for weapon in self.weapons.iter().chain([own_gun]).chain(carried) {
             if !known(weapon) {
                 return Err(format!("{id}: there is no weapon \"{weapon}\""));
             }
@@ -233,24 +276,77 @@ impl AircraftFile {
         }
         let limits = vec![
             ("engine_count", self.engine_count as f32, 1.0..=2.0),
-            ("missiles", *missiles as f32, 0.0..=99.0),
+            ("number of slots", self.slots.len() as f32, 0.0..=16.0),
         ];
         check(&format!("{id}: "), limits)?;
-        let loadout = Loadout {
-            gun: GunId(gun(own_gun).ok_or(format!("{id}: {own_gun} is not a gun"))?),
-            missile: MissileId(
-                missile(own_missile).ok_or(format!("{id}: {own_missile} is not a missile"))?,
-            ),
-            missiles: *missiles,
-        };
+        let gun = GunId(gun(own_gun).ok_or(format!("{id}: {own_gun} is not a gun"))?);
+
+        unique(self.slots.iter().map(|slot| (&slot.id, &slot.id)))
+            .map_err(|error| format!("{id}: slots: {error}"))?;
+        for slot in &self.slots {
+            check(&format!("{id}: slot {}: ", slot.id), slot.limits())?;
+        }
+        for weapon in &self.weapons {
+            let role = missile(weapon).map(|missile| all[missile].role);
+            if role.is_some_and(|role| !self.slots.iter().any(|slot| slot.takes.contains(&role))) {
+                return Err(format!("{id}: no slot takes {weapon}"));
+            }
+        }
+        // Those with a missile first, in the order of the loadout.
+        let mut empty: Vec<_> = self.slots.iter().collect();
+        let mut slots = Vec::new();
+        for (name, weapon) in missiles {
+            let missile = missile(weapon).ok_or(format!("{id}: {weapon} is not a missile"))?;
+            let Some(place) = empty.iter().position(|slot| slot.id == *name) else {
+                let known = self.slots.iter().any(|slot| slot.id == *name);
+                return Err(if known {
+                    format!("{id}: slot {name} is used twice")
+                } else {
+                    format!("{id}: there is no slot \"{name}\"")
+                });
+            };
+            let slot = empty.remove(place);
+            let role = all[missile].role;
+            if !slot.takes.contains(&role) {
+                return Err(format!(
+                    "{id}: slot {name} does not take {weapon}, it is {role:?}"
+                ));
+            }
+            slots.push(slot.with(Some(MissileId(missile))));
+        }
+        slots.extend(empty.into_iter().map(|slot| slot.with(None)));
         Ok(AircraftProfile {
             id: self.id,
             name: self.name,
             variant: self.variant,
             engine_count: self.engine_count,
             carrier_capable: self.carrier_capable,
-            loadout,
+            gun,
+            slots,
         })
+    }
+}
+
+impl SlotFile {
+    fn with(&self, missile: Option<MissileId>) -> Slot {
+        Slot {
+            at: self.at.into(),
+            mount: self.mount.into(),
+            missile,
+        }
+    }
+
+    /// Somewhere on the aircraft.
+    fn limits(&self) -> Limits {
+        let ((right, up, back), (across, above)) = (self.at, self.mount);
+        vec![
+            ("at, right", right, -12.0..=12.0),
+            ("at, up", up, -3.0..=3.0),
+            ("at, back", back, -12.0..=12.0),
+            ("mount, right", across, -2.0..=2.0),
+            ("mount, up", above, -2.0..=2.0),
+            ("number of classes", self.takes.len() as f32, 1.0..=3.0),
+        ]
     }
 }
 
@@ -258,9 +354,9 @@ impl AircraftFile {
 fn unique<'a>(all: impl Iterator<Item = (&'a String, &'a String)>) -> Result<(), String> {
     let mut seen = Vec::new();
     for (id, name) in all {
-        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
         if id.is_empty() || !id.chars().all(plain) {
-            return Err(format!("\"{id}\" is no id, use a to z and 0 to 9"));
+            return Err(format!("\"{id}\" is no id, use a to z, 0 to 9 and _"));
         }
         if name.trim().is_empty() {
             return Err(format!("{id}: name is empty"));
@@ -273,11 +369,11 @@ fn unique<'a>(all: impl Iterator<Item = (&'a String, &'a String)>) -> Result<(),
     Ok(())
 }
 
-fn fits(id: &str, visual: Visual, wanted: Visual) -> Result<(), String> {
-    if visual == wanted {
+fn fits(id: &str, visual: Visual, wanted: &[Visual]) -> Result<(), String> {
+    if wanted.contains(&visual) {
         return Ok(());
     }
-    Err(format!("{id}: visual is {visual:?}, only {wanted:?} fits"))
+    Err(format!("{id}: visual is {visual:?}, allowed is {wanted:?}"))
 }
 
 impl GunProfile {
@@ -293,6 +389,12 @@ impl GunProfile {
 }
 
 impl MissileProfile {
+    /// Short name for the instruments, the last word: `SIDEWINDER`.
+    pub fn label(&self) -> String {
+        let word = self.name.split_whitespace().last();
+        word.unwrap_or_default().to_uppercase()
+    }
+
     pub fn limits(&self) -> Limits {
         vec![
             ("damage", self.damage, 0.1..=100_000.0),
@@ -342,12 +444,44 @@ mod tests {
         assert!(f14.carrier_capable && !f16.carrier_capable);
         assert_eq!(tuning.profiles.all().len(), Aircraft::ALL.len());
         for profile in [f14, f16] {
-            assert!(profile.loadout.missiles > 0);
             let line = tuning.profiles.describe(profile);
             for part in [&profile.name, &profile.variant, "M61A1 Vulcan", "AIM-9"] {
                 assert!(line.contains(part), "{line}");
             }
         }
+    }
+
+    #[test]
+    fn both_aircraft_start_with_missiles_of_their_own_families() {
+        let tuning = Tuning::default();
+        for (aircraft, wanted) in [
+            (
+                Aircraft::F14,
+                [("aim9", 2), ("aim7", 3), ("aim54", 2)].as_slice(),
+            ),
+            (Aircraft::F16, &[("aim9", 2), ("aim120", 4)]),
+        ] {
+            let profile = tuning.profile(aircraft);
+            let kinds = count(&profile.slots);
+            let kinds = kinds
+                .iter()
+                .map(|&(id, count)| (&*tuning.profiles.missile(id).id, count));
+            assert_eq!(kinds.collect::<Vec<_>>(), wanted);
+            // The same on both sides.
+            for slot in &profile.slots {
+                let mirrored = Slot {
+                    at: slot.at * Vec3::new(-1.0, 1.0, 1.0),
+                    mount: slot.mount * Vec2::new(-1.0, 1.0),
+                    ..*slot
+                };
+                assert!(profile.slots.contains(&mirrored), "{slot:?}");
+            }
+        }
+        let labels = ["aim9", "aim7", "aim120", "aim54"].map(|id| {
+            let all = &tuning.profiles.missiles;
+            all.iter().find(|missile| missile.id == id).unwrap().label()
+        });
+        assert_eq!(labels, ["SIDEWINDER", "SPARROW", "AMRAAM", "PHOENIX"]);
     }
 
     /// Which families an aircraft may carry decides the file, so it is asked by trying each of them.
@@ -358,12 +492,22 @@ mod tests {
             ("f16", &["aim9", "aim120"]),
         ] {
             for missile in ["aim9", "aim7", "aim54", "aim120"] {
-                let place = format!("id: \"{aircraft}\"");
-                let read = parse(&replaced(&place, "missile", &format!("\"{missile}\"")));
+                // In a slot for all classes, so that only the family counts.
+                let whole = include_str!("../assets/config/tuning.ron");
+                let whole = whole.replace("takes: [Short]", "takes: [Short, Medium]");
+                let whole = whole.replace("takes: [Short, Medium]", "takes: [Short, Medium, Long]");
+                let first = whole.find(&format!("id: \"{aircraft}\"")).unwrap();
+                let start = first + whole[first..].find("_l\", \"aim9\"").unwrap();
+                let text = format!(
+                    "{}_l\", \"{missile}\"{}",
+                    &whole[..start],
+                    &whole[start + 11..]
+                );
+                let read = parse(&text);
                 if own.contains(&missile) {
                     let tuning = read.unwrap();
-                    let loadout = tuning.profiles.aircraft(aircraft).unwrap().loadout;
-                    assert_eq!(tuning.profiles.missile(loadout.missile).id, missile);
+                    let first = tuning.profiles.aircraft(aircraft).unwrap().slots[0].missile;
+                    assert_eq!(tuning.profiles.missile(first.unwrap()).id, missile);
                 } else {
                     let error = read.unwrap_err();
                     let what = format!("{aircraft}: loadout has {missile}");
@@ -371,6 +515,119 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The built-in file with this text replaced by that, once, in the profile of this aircraft.
+    fn rewritten(aircraft: &str, this: &str, that: &str) -> String {
+        let whole = include_str!("../assets/config/tuning.ron");
+        let place = whole.find(&format!("id: \"{aircraft}\"")).unwrap();
+        assert!(whole[place..].contains(this), "{aircraft} has no {this}");
+        let rest = whole[place..].replacen(this, that, 1);
+        format!("{}{rest}", &whole[..place])
+    }
+
+    #[test]
+    fn unusable_slots_are_refused_by_name() {
+        for (aircraft, this, that, wanted) in [
+            // A missile that does not fit.
+            (
+                "f14",
+                "(\"shoulder_l\", \"aim9\")",
+                "(\"shoulder_l\", \"aim54\")",
+                "f14: slot shoulder_l does not take aim54, it is Long",
+            ),
+            (
+                "f14",
+                "(\"rear\", \"aim7\")",
+                "(\"rear\", \"aim9\")",
+                "f14: slot rear does not take aim9, it is Short",
+            ),
+            (
+                "f16",
+                "(\"tip_l\", \"aim9\")",
+                "(\"tip_l\", \"m61a1\")",
+                "f16: m61a1 is not a missile",
+            ),
+            (
+                "f16",
+                "(\"tip_l\", \"aim9\")",
+                "(\"tip_l\", \"\")",
+                "f16: there is no weapon \"\"",
+            ),
+            // A slot that means nothing or two things.
+            (
+                "f14",
+                "(\"shoulder_l\", \"aim9\")",
+                "(\"nose\", \"aim9\")",
+                "f14: there is no slot \"nose\"",
+            ),
+            (
+                "f14",
+                "(\"shoulder_r\", \"aim9\")",
+                "(\"shoulder_l\", \"aim9\")",
+                "f14: slot shoulder_l is used twice",
+            ),
+            (
+                "f14",
+                "id: \"shoulder_r\"",
+                "id: \"shoulder_l\"",
+                "f14: slots: the id shoulder_l is used twice",
+            ),
+            (
+                "f14",
+                "id: \"shoulder_l\"",
+                "id: \"left wing\"",
+                "f14: slots: \"left wing\" is no id",
+            ),
+            // A weapon without any place for it.
+            (
+                "f14",
+                "takes: [Short]",
+                "takes: []",
+                "f14: slot shoulder_l: number of classes is 0",
+            ),
+            ("f14", "takes: [Short]", "takes: [Gun]", "Gun"),
+            // Somewhere else, or nowhere.
+            (
+                "f14",
+                "at: (-3.01,",
+                "at: (-30.1,",
+                "slot shoulder_l: at, right is -30.1",
+            ),
+            (
+                "f14",
+                "at: (-3.01,",
+                "at: (NaN,",
+                "slot shoulder_l: at, right is NaN",
+            ),
+            (
+                "f16",
+                "mount: (0.2,",
+                "mount: (inf,",
+                "slot tip_l: mount, right is inf",
+            ),
+        ] {
+            let error = parse(&rewritten(aircraft, this, that)).expect_err(wanted);
+            assert!(error.contains(wanted), "{error}, expected {wanted}");
+        }
+        let whole = include_str!("../assets/config/tuning.ron");
+        let no_long = whole.replace(", Long]", "]");
+        assert_eq!(parse(&no_long).unwrap_err(), "f14: no slot takes aim54");
+        // Enemies cannot get more than hangs on their aircraft.
+        let error = parse(&replaced("combat: (", "enemy_missiles", "7")).unwrap_err();
+        assert_eq!(error, "enemy_missiles is 7, their aircraft starts with 6");
+    }
+
+    #[test]
+    fn a_slot_may_be_empty() {
+        let text = rewritten("f16", "(\"tip_l\", \"aim9\"),", "");
+        let tuning = Tuning::parse(&text, Aircraft::F16).unwrap();
+        let profile = tuning.profile(Aircraft::F16);
+        assert_eq!((profile.missiles(), profile.slots.len()), (5, 6));
+        // The empty ones are the last, and still there.
+        assert_eq!(profile.slots[5].at.x, -4.9);
+        assert_eq!(profile.slots[5].missile, None);
+        assert!(tuning.profiles.describe(profile).contains("1 x AIM-9"));
     }
 
     #[test]
@@ -382,12 +639,6 @@ mod tests {
                 "gun",
                 "\"gau8\"",
                 "f16: there is no weapon \"gau8\"",
-            ),
-            (
-                "id: \"f16\"",
-                "missile",
-                "\"\"",
-                "f16: there is no weapon \"\"",
             ),
             (
                 "id: \"f14\"",
@@ -415,16 +666,10 @@ mod tests {
             // The wrong kind of thing.
             ("id: \"f14\"", "gun", "\"aim9\"", "f14: aim9 is not a gun"),
             (
-                "id: \"f14\"",
-                "missile",
-                "\"m61a1\"",
-                "f14: m61a1 is not a missile",
-            ),
-            (
                 "id: \"m61a1\"",
                 "visual",
-                "Missile",
-                "m61a1: visual is Missile",
+                "Phoenix",
+                "m61a1: visual is Phoenix",
             ),
             (
                 "id: \"aim54\"",
@@ -448,8 +693,7 @@ mod tests {
                 "2",
                 "f16: engine_count is 2, its model has 1",
             ),
-            ("id: \"f16\"", "engine_count", "-1", "-1"),
-            ("id: \"f14\"", "missiles", "1000", "f14: missiles is 1000"),
+            ("id: \"f16\"", "engine_count", "-1", "out of bounds"),
             ("id: \"m61a1\"", "fire_rate", "0.0", "m61a1: fire_rate is 0"),
             ("id: \"m61a1\"", "damage", "-8.0", "m61a1: damage is -8"),
             ("id: \"m61a1\"", "speed", "inf", "m61a1: speed is inf"),
@@ -501,12 +745,19 @@ mod tests {
             r#"(
             guns: [(id: "testgun", name: "Test gun", visual: Tracer,
                 fire_rate: 20.0, damage: 5.0, speed: 900.0, lifetime: 1.4)],
-            missiles: [(id: "testmissile", name: "Test missile", role: Long, visual: Missile,
+            missiles: [(id: "testmissile", name: "Test missile", role: Long, visual: Phoenix,
                 damage: 25.0, cooldown: 0.5, speed: 900.0, acceleration: 900.0, turn_rate: 200.0,
                 reach: 15.0, lifetime: 9.0)],
             aircraft: [(id: "test3", name: "Third", variant: "T-3", engine_count: 1,
                 carrier_capable: false, weapons: ["testgun", "testmissile"],
-                loadout: (gun: "testgun", missile: "testmissile", missiles: 3))],
+                slots: [
+                    (id: "one", takes: [Long], at: (0.0, -1.0, 0.0), mount: (0.0, 0.5)),
+                    (id: "two", takes: [Long], at: (1.0, -1.0, 0.0), mount: (0.0, 0.5)),
+                    (id: "three", takes: [Long], at: (2.0, -1.0, 0.0), mount: (0.0, 0.5)),
+                ],
+                loadout: (gun: "testgun", missiles: [
+                    ("one", "testmissile"), ("two", "testmissile"), ("three", "testmissile"),
+                ]))],
         )"#,
         )
         .unwrap();
@@ -517,13 +768,13 @@ mod tests {
     }
 
     /// Puts this side into the third aircraft, in the same way as everybody is equipped.
-    fn equip(fight: &mut Fight, entity: Entity, team: Team) -> Loadout {
+    fn equip(fight: &mut Fight, entity: Entity, team: Team) -> MissileId {
         fight.tuning().profiles = with_a_third();
         let tuning = fight.tuning().clone();
         let profile = tuning.profiles.aircraft("test3").unwrap();
         let new = combatant(team, profile, &tuning.combat);
         fight.game.app.world_mut().entity_mut(entity).insert(new);
-        profile.loadout
+        profile.slots[0].missile.unwrap()
     }
 
     #[test]
@@ -533,7 +784,7 @@ mod tests {
         equip(&mut fight, player, Team::Player);
         let target = fight.lock_on();
         fight.game.tap(KeyCode::KeyL);
-        let rack = *fight.game.app.world().get::<Rack>(player).unwrap();
+        let rack = fight.game.app.world().get::<Rack>(player).unwrap();
         assert_eq!(rack.left(), 2);
         fight.game.fly(3.0);
         assert_eq!(fight.health(target), Some(75.0), "its own missile");
@@ -557,7 +808,7 @@ mod tests {
             fight.game.frames(1);
             let world = fight.game.app.world_mut();
             for missile in world.query::<&Missile>().iter(world) {
-                assert_eq!(missile.weapon(), own.missile);
+                assert_eq!(missile.weapon(), own);
                 launched = true;
             }
             fired |= world.query::<&Shot>().iter(world).next().is_some();

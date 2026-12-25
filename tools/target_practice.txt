@@ -1,7 +1,7 @@
 # Motionless aircraft to aim at by hand:
 #   cargo run --release -- --script tools/target_practice.txt
 # Three enemies and one friend, who can neither be chosen nor hit. Next target: K, G or a press of the right stick.
-# Fire: J, F or B. Missile at a locked target: L, V or D-pad right, eight per flight. R brings everybody and all missiles back.
+# Fire: J, F or B. Missile at a locked target: L, V or D-pad right, seven per flight with the F-14, six with the F-16. R brings everybody and all missiles back.
 # Hits, launches and every stage of the lock print a line in the terminal. The game does not pause when its window loses the focus. There is no `input` line, so keyboard and gamepad stay in charge.
 
 0     target -1385 135 4200 90          # straight ahead of the start, 1500 m away

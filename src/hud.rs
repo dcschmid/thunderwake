@@ -484,6 +484,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
              J F    cannon            B\n\
              K G    next target       RS press\n\
              L V    missile           D-PAD right\n\
+             N      next missile      BACK\n\
              M B    flares + chaff    D-PAD left\n\
              C      camera            Y\n\
              R      restart           X\n\
@@ -974,8 +975,10 @@ pub fn show_encounter(
     });
 }
 
-/// The line under the target. `READY` means that the button launches one now.
+/// The line under the target: the selected missile and how many of it are left. `READY` means that the button
+/// launches one now.
 pub fn count_missiles(
+    tuning: Res<Tuning>,
     targeting: Res<Targeting>,
     rack: Single<&Rack, With<Player>>,
     status: Single<(&mut Text, &mut TextColor), With<MissileStatus>>,
@@ -987,7 +990,11 @@ pub fn count_missiles(
         Readiness::NoLock => ("NO LOCK", FAINT),
         Readiness::Ready => ("READY", AMBER),
     };
-    let line = format!("MISSILES {}  {word}", rack.left());
+    let (name, left) = rack.selected().map_or_else(
+        || ("MISSILES".into(), 0),
+        |(kind, left)| (tuning.profiles.missile(kind).label(), left),
+    );
+    let line = format!("{name} {left}  {word}");
     if text.0 != line {
         text.0 = line;
     }
@@ -1289,12 +1296,18 @@ mod tests {
     #[test]
     fn missiles_are_counted_and_ready_means_ready() {
         let mut fight = Fight::new();
-        assert_eq!(fight.missile_status(), "MISSILES 8  NO LOCK");
-        fight.missile().damage = 1.0;
+        assert_eq!(fight.missile_status(), "SIDEWINDER 2  NO LOCK");
+        fight.every_missile(|missile| missile.damage = 1.0);
         fight.game.place(PLACE + Vec3::Z * 2900.0, 0.0, 190.0);
         fight.game.tap(KeyCode::KeyK);
         fight.game.fly(0.5);
-        assert_eq!(fight.missile_status(), "MISSILES 8  NO LOCK");
+        assert_eq!(fight.missile_status(), "SIDEWINDER 2  NO LOCK");
+        // The button names what would leave now. It does not touch the lock.
+        for name in ["SPARROW 3", "PHOENIX 2", "SIDEWINDER 2"] {
+            fight.game.tap(KeyCode::KeyN);
+            assert_eq!(fight.missile_status(), format!("{name}  NO LOCK"));
+        }
+        fight.game.frames(1);
         // Pressed in every second frame, one leaves exactly when it was announced.
         let mut announced = Vec::new();
         for _ in 0..60 * 12 / 2 {
@@ -1302,20 +1315,26 @@ mod tests {
             fight.game.tap(KeyCode::KeyL);
             let after = fight.missile_status();
             if before.ends_with("READY") {
-                let empty = before.starts_with("MISSILES 1");
+                let empty = before.starts_with("PHOENIX 1");
                 assert!(after.ends_with(if empty { "EMPTY" } else { "RELOADING" }));
                 announced.push(before);
-            } else if after[..10] != before[..10] {
+            } else if after.split("  ").next() != before.split("  ").next() {
                 panic!("{before} -> {after}");
             }
             fight.game.frames(1);
         }
-        let expected = [8, 7, 6, 5, 4, 3, 2, 1].map(|left| format!("MISSILES {left}  READY"));
-        assert_eq!(announced, expected);
+        // After the last one of a kind the next kind follows by itself.
+        let kinds = [("SIDEWINDER", 2), ("SPARROW", 3), ("PHOENIX", 2)];
+        let expected = kinds.into_iter().flat_map(|(name, count)| {
+            (1..=count)
+                .rev()
+                .map(move |left| format!("{name} {left}  READY"))
+        });
+        assert_eq!(announced, expected.collect::<Vec<_>>());
         assert_eq!(fight.missile_status(), "MISSILES 0  EMPTY");
         fight.game.tap(KeyCode::KeyR);
         fight.game.frames(1);
-        assert_eq!(fight.missile_status(), "MISSILES 8  NO LOCK");
+        assert_eq!(fight.missile_status(), "SIDEWINDER 2  NO LOCK");
     }
 
     #[test]

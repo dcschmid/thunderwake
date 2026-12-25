@@ -6,7 +6,7 @@ islands, a winding fjord, an airfield, small towns and an aircraft carrier.
 This is **phase 1**. It covers flight feel, camera and one environment. Air combat is being added
 [step by step](docs/sprint-04-report.md): cannon, target lock, guided missiles, flares and chaff, enemies that attack and a [test encounter](#test-encounters) with victory and defeat work. A normal flight has neither enemies nor missions
 yet. To shoot at something without a fight, see [target practice](#target-practice). The last accepted version is 0.0.4, an internal pre-alpha. Its [release record](docs/release/0.0.4.md)
-lists the build, the tests and what is still open. This is 0.0.5-dev.45.1, a development build of [Sprint 04.5](docs/sprint-04.5-report.md).
+lists the build, the tests and what is still open. This is 0.0.5-dev.45.2, a development build of [Sprint 04.5](docs/sprint-04.5-report.md).
 
 ![The F-14 flying into the fjord, and the F-16 turning over the islands](docs/screenshot.jpg)
 
@@ -47,7 +47,7 @@ container and writes a ZIP that runs on Linux systems with glibc 2.35 or newer. 
 | `--no-vsync` | uncapped frame rate |
 | `--aircraft f16` | fly the F-16 instead of the F-14 |
 | `--encounter a`, `--encounter b` | fight against one enemy or three, see [test encounters](#test-encounters) |
-| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/countermeasures.txt` flares and chaff, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight, `tools/encounter.txt` the test encounters |
+| `--script FILE --out DIR` | replay a test flight, see `tools/tour.txt`; `tools/combat_damage.txt` checks health and damage, `tools/cannon.txt` the cannon, `tools/target_lock.txt` the target lock, `tools/missiles.txt` the missiles, `tools/loadout.txt` what hangs on the aircraft, `tools/countermeasures.txt` flares and chaff, `tools/enemy_flight.txt` how enemies fly, `tools/enemy_attack.txt` how they attack, `tools/combat_feedback.txt` what is seen and heard of a fight, `tools/encounter.txt` the test encounters |
 
 On machines with two GPUs, `WGPU_ADAPTER_NAME=<part of the name>` selects one. Under X11 this only works with the GPU that
 draws the desktop; with the other one the game stops at the start. Wayland has no such limit.
@@ -65,6 +65,7 @@ draws the desktop; with the other one the game stops at the start. Wayland has n
 | Fire the cannon | hold J or F | hold B |
 | Choose a target, next target | K or G | press the right stick |
 | Launch a missile at the locked target | L or V | D-pad right |
+| Choose another kind of missile | N | Back (Select) |
 | Release flares and chaff | M or B | D-pad left |
 | Switch camera | C | Y |
 | Pause | Esc | Start |
@@ -104,10 +105,14 @@ bracket turns orange and gets a closed frame. If you turn away for longer than a
 bottom always says whether there is a target, how far away it is and, if you cannot see it, on which side. The cannon does not
 need a lock.
 
-L or V launches a guided missile, but only at a locked target. You have eight of them, and the next one is ready after 1.5 seconds. Each
-press launches one, and a press that cannot launch anything costs nothing. The line `MISSILES` at the bottom says what is missing: `NO LOCK`,
-`RELOADING` or `EMPTY`. A hit takes 40 of 100 health, so three missiles bring a target down, or fewer together with the cannon. A
-missile stays with the target it was launched at, even if you choose another one. R brings all eight back.
+L or V launches a guided missile, but only at a locked target. You have seven of them in the F-14 and six in the F-16, and the next one is ready after 1.5 seconds. Each
+press launches one, and a press that cannot launch anything costs nothing. The line at the bottom names the chosen missile, how many of
+it are left and what is missing: `SIDEWINDER 2  NO LOCK`, `RELOADING` or, when all are gone, `EMPTY`. A hit takes 40 of 100 health, so three missiles bring a target down, or fewer together with the cannon. A
+missile stays with the target it was launched at, even if you choose another one. R brings all of them back.
+
+The missiles hang on the aircraft, and each launch takes one away. The F-14 has two AIM-9 Sidewinders, three AIM-7 Sparrows and two AIM-54 Phoenix,
+the F-16 has two AIM-9 Sidewinders and four AIM-120 AMRAAM. N chooses the next kind that is left. When the last one of a kind is gone, the
+next kind follows by itself. For now all kinds fly and hit alike.
 
 ### Test encounters
 
@@ -142,7 +147,7 @@ counts them. You have six, and the next ones are ready after two seconds.
 
 Enemies do the same with your missiles, but each has only one burst, and needs a second and a half to notice a missile. Launched from far away, a missile is
 lured off completely. From less than about 1000 m, or 1500 m head-on, the enemy is still near the explosion and loses a part of its health, and from very
-close by the missile arrives before the flares. The second missile finds an enemy without any. Each enemy carries two missiles.
+close by the missile arrives before the flares. The second missile finds an enemy without any. Each enemy carries two missiles, at its wing tips.
 
 Choosing, locking, cannon and missiles work as in target practice. How hard they are to fight is set by the attack values in the section `enemy` of `assets/config/tuning.ron`.
 
@@ -165,7 +170,7 @@ flight model: [docs/aircraft/flight-values.md](docs/aircraft/flight-values.md).
 
 All flight, weapon, combat, gamepad, camera, graphics and sound values are in `assets/config/tuning.ron`, with comments. The flight
 values exist twice, as `f14` and `f16`. The section `profiles` lists the guns and missiles, and for each aircraft its engines, whether it may start from a carrier,
-the weapons it may carry and those it starts with. For now both fly with an M61A1 Vulcan and eight AIM-9 Sidewinders. Names of weapons are real, all values are made up.
+the weapons it may carry, the slots for its missiles and what hangs in them at the start. A slot takes only missiles of its classes. Names of weapons are real, all values are made up.
 Edit the file while the game runs and press R to apply everything except the `graphics` section,
 which is read at start-up. If the file contains an impossible value, the game keeps the values in use
 and names the reason on the screen and in the terminal. For slower GPUs, set `antialiasing: 1` first. `volume` in the section `sound` sets

@@ -4,19 +4,22 @@
 //! `launch` answers the button, `enemies_launch` does the same for enemies, and `fly` moves the missiles in
 //! every tick between `cannon::fly_shots` and `combat::apply_damage`. Like a shot, a missile never changes
 //! health itself, it writes a `DamageRequest`. What it looks like is up to `effects::draw_missiles`.
+//!
+//! What an aircraft has left is its `Rack` and nothing else. The missiles that are seen on it only follow, see
+//! `stores::hang`.
 
 use bevy::prelude::*;
 
 use crate::{
     cannon::{Scenery, entry},
     combat::{self, DamageRequest, Health, HitRadius, Team},
-    config::Tuning,
+    config::{FlightTuning, Tuning},
     decoy::Decoy,
     encounter::Encounter,
     enemy::Pilot,
     flight::{FlightState, Player},
     input::Actions,
-    profile::{MissileId, MissileProfile},
+    profile::{self, MissileId, Profiles, Slot},
     target::Targeting,
 };
 
@@ -25,12 +28,14 @@ const DROP: f32 = 2.5;
 /// A missile that was fooled explodes this close to the burst.
 const BURST: f32 = 15.0;
 
-/// The missiles an aircraft still carries.
-#[derive(Component, Clone, Copy, PartialEq, Debug)]
+/// The missiles an aircraft still carries, slot by slot.
+#[derive(Component, Clone, PartialEq, Debug)]
 pub struct Rack {
-    weapon: MissileId,
-    left: u32,
-    /// Seconds until the next one may leave.
+    /// In the order in which they leave.
+    slots: Vec<Slot>,
+    /// What the button launches: always a kind that is still there, `None` when everything is gone.
+    selected: Option<MissileId>,
+    /// Seconds until the next one may leave, whatever is selected.
     cooldown: f32,
 }
 
@@ -44,21 +49,48 @@ pub enum Readiness {
 }
 
 impl Rack {
-    pub fn new(weapon: MissileId, missiles: u32) -> Self {
-        Self {
-            weapon,
-            left: missiles,
-            cooldown: 0.0,
+    /// The slots of a profile, but not more than so many missiles. The other slots are empty.
+    pub fn new(slots: &[Slot], most: u32) -> Self {
+        let mut slots = slots.to_vec();
+        let loaded = slots.iter_mut().filter(|slot| slot.missile.is_some());
+        for slot in loaded.skip(most as usize) {
+            slot.missile = None;
         }
+        let mut rack = Self {
+            slots,
+            selected: None,
+            cooldown: 0.0,
+        };
+        rack.switch();
+        rack
     }
 
+    pub fn slots(&self) -> &[Slot] {
+        &self.slots
+    }
+
+    /// Of all kinds together.
     pub fn left(&self) -> u32 {
-        self.left
+        self.slots.iter().flat_map(|slot| slot.missile).count() as u32
+    }
+
+    /// The kind that leaves next, and how many of it are left.
+    pub fn selected(&self) -> Option<(MissileId, u32)> {
+        let mut kinds = profile::count(&self.slots).into_iter();
+        kinds.find(|(kind, _)| Some(*kind) == self.selected)
+    }
+
+    /// Selects the next kind that is still there, or the first one if the selected kind is used up.
+    fn switch(&mut self) {
+        let kinds = profile::count(&self.slots);
+        let now = kinds.iter().position(|(k, _)| Some(*k) == self.selected);
+        let next = now.map_or(0, |now| (now + 1) % kinds.len());
+        self.selected = kinds.get(next).map(|(kind, _)| *kind);
     }
 
     /// Both the launch and the instruments ask this, so they cannot disagree.
     pub fn readiness(&self, locked: bool) -> Readiness {
-        if self.left == 0 {
+        if self.selected.is_none() {
             Readiness::Empty
         } else if self.cooldown > 0.0 {
             Readiness::Reloading
@@ -69,23 +101,33 @@ impl Rack {
         }
     }
 
-    /// Takes one off the rack. It starts below the aircraft and with its speed.
+    /// Takes one of the selected kind out of its slot. It starts below the aircraft and with its speed.
     fn launch(
         &mut self,
         (owner, team): (Entity, Team),
         target: Entity,
         flight: &FlightState,
-        t: &MissileProfile,
-    ) -> impl Bundle + use<> {
-        self.left -= 1;
+        f: &FlightTuning,
+        profiles: &Profiles,
+    ) -> Option<impl Bundle + use<>> {
+        let weapon = self.selected?;
+        let mut slots = self.slots.iter_mut();
+        let slot = slots.find(|slot| slot.missile == Some(weapon))?;
+        slot.missile = None;
+        let hung = flight.rotation(f) * slot.at;
+        if slots.all(|slot| slot.missile != Some(weapon)) {
+            self.switch();
+        }
+        let t = profiles.missile(weapon);
         self.cooldown = t.cooldown;
         let right = Vec3::new(flight.heading.cos(), 0.0, flight.heading.sin());
-        let position = flight.position - right.cross(flight.forward()) * DROP;
-        (
+        let below = -right.cross(flight.forward()) * DROP;
+        let position = flight.position + below;
+        Some((
             Missile {
                 owner,
                 team,
-                weapon: self.weapon,
+                weapon,
                 target: Some(target),
                 lure: None,
                 position,
@@ -93,10 +135,11 @@ impl Rack {
                 speed: flight.speed,
                 age: 0.0,
                 remaining: t.lifetime,
+                seen_from: hung - below,
             },
             Transform::from_translation(position),
             Visibility::default(),
-        )
+        ))
     }
 }
 
@@ -117,6 +160,8 @@ pub struct Missile {
     age: f32,
     /// Seconds until it disappears.
     remaining: f32,
+    /// From `position` at the launch to the slot on the drawn aircraft. Only for the eye.
+    pub seen_from: Vec3,
 }
 
 impl Missile {
@@ -153,6 +198,7 @@ impl Missile {
             speed,
             age: 0.0,
             remaining: 8.0,
+            seen_from: Vec3::ZERO,
         }
     }
 }
@@ -176,8 +222,17 @@ pub fn launch(
     let (owner, flight, &team, mut rack) = player.into_inner();
     let ready = rack.readiness(targeting.locked().is_some()) == Readiness::Ready;
     if let Some(target) = targeting.locked().filter(|_| actions.launch && ready) {
-        let weapon = tuning.profiles.missile(rack.weapon);
-        commands.spawn(rack.launch((owner, team), target, flight, weapon));
+        let (f, profiles) = (&tuning.flight, &tuning.profiles);
+        if let Some(missile) = rack.launch((owner, team), target, flight, f, profiles) {
+            commands.spawn(missile);
+        }
+    }
+}
+
+/// The other button. Pressed together with the first, what was selected before still leaves.
+pub fn switch(actions: Res<Actions>, mut rack: Single<&mut Rack, With<Player>>) {
+    if actions.next_weapon {
+        rack.switch();
     }
 }
 
@@ -190,8 +245,10 @@ pub fn enemies_launch(
 ) {
     for (owner, pilot, flight, &team, mut rack) in &mut enemies {
         if pilot.launches() && rack.readiness(true) == Readiness::Ready {
-            let weapon = tuning.profiles.missile(rack.weapon);
-            commands.spawn(rack.launch((owner, team), *player, flight, weapon));
+            let (f, profiles) = (&tuning.enemy_flight, &tuning.profiles);
+            if let Some(missile) = rack.launch((owner, team), *player, flight, f, profiles) {
+                commands.spawn(missile);
+            }
         }
     }
 }
@@ -330,12 +387,13 @@ mod tests {
     const TICK: f32 = 1.0 / 120.0;
     const FRAME_RATES: [f64; 5] = [8.0, 30.0, 60.0, 144.0, 240.0];
     /// What the player carries.
-    const FULL: u32 = 8;
+    const FULL: u32 = 7;
 
     fn full() -> Rack {
-        let loadout = Tuning::default().profile(Aircraft::F14).loadout;
-        assert_eq!(loadout.missiles, FULL);
-        Rack::new(loadout.missile, FULL)
+        let tuning = Tuning::default();
+        let rack = Rack::new(&tuning.profile(Aircraft::F14).slots, u32::MAX);
+        assert_eq!(rack.left(), FULL);
+        rack
     }
 
     /// Every tick of every missile, and when each was launched.
@@ -377,7 +435,15 @@ mod tests {
 
     impl Fight {
         fn rack(&self) -> Rack {
-            *self.game.app.world().get::<Rack>(self.player).unwrap()
+            let rack = self.game.app.world().get::<Rack>(self.player);
+            rack.unwrap().clone()
+        }
+
+        /// What the button would launch, and how many of it are left.
+        fn selected(&self) -> Option<(String, u32)> {
+            let tuning = self.game.app.world().resource::<Tuning>();
+            let (kind, left) = self.rack().selected()?;
+            Some((tuning.profiles.missile(kind).id.clone(), left))
         }
 
         fn missiles(&mut self) -> Vec<Missile> {
@@ -397,11 +463,12 @@ mod tests {
 
         /// Presses the button, which must do nothing at all.
         fn refused(&mut self, why: &str) {
-            let (left, count) = (self.rack().left, self.missiles().len());
+            let (rack, count) = (self.rack(), self.missiles().len());
             for key in [KeyL, KeyV] {
                 self.game.tap(key);
                 self.game.frames(1);
-                assert_eq!(self.rack().left, left, "{why}");
+                assert_eq!(self.rack().slots, rack.slots, "{why}");
+                assert_eq!(self.rack().selected, rack.selected, "{why}");
                 assert_eq!(self.missiles().len(), count, "{why}");
             }
         }
@@ -417,7 +484,7 @@ mod tests {
                 let target = fight.lock_on();
                 let flight = fight.game.flight();
                 fight.game.tap(key);
-                assert_eq!(fight.rack().left, FULL - 1, "{fps} FPS");
+                assert_eq!(fight.rack().left(), FULL - 1, "{fps} FPS");
                 assert_eq!(fight.missiles().len(), 1, "{fps} FPS");
                 let launched = fight.flown().launches[0].1;
                 assert_eq!(
@@ -431,6 +498,110 @@ mod tests {
                 assert!(fight.log().hits.is_empty());
                 assert_eq!(fight.health(target), Some(100.0));
             }
+        }
+    }
+
+    #[test]
+    fn the_selected_kind_leaves_from_the_first_slot_that_has_it() {
+        for fps in FRAME_RATES {
+            let mut fight = missile_range();
+            fight.game.fps = fps;
+            fight.every_missile(|missile| missile.damage = 1.0);
+            fight.missile().cooldown = 0.0;
+            fight.lock_on();
+            let kind = |name: &str, left: u32| Some((name.to_string(), left));
+            assert_eq!(fight.selected(), kind("aim9", 2));
+            for next in [("aim7", 3), ("aim54", 2), ("aim9", 2), ("aim7", 3)] {
+                fight.game.tap(KeyN);
+                fight.game.frames(1);
+                assert_eq!(fight.selected(), kind(next.0, next.1), "{fps} FPS");
+            }
+            assert_eq!(fight.rack().slots, full().slots, "choosing costs nothing");
+
+            // Pressed together, the one that was announced leaves.
+            fight.game.hold(&[KeyL, KeyN]);
+            fight.game.frames(1);
+            fight.game.release(&[KeyL, KeyN]);
+            fight.game.frames(1);
+            let launched = fight.flown().launches[0].1;
+            let mut expected = full().slots;
+            assert_eq!(expected[2].missile, Some(launched.weapon), "pylon_l");
+            expected[2].missile = None;
+            assert_eq!(fight.rack().slots, expected, "{fps} FPS");
+            assert_eq!(fight.selected(), kind("aim54", 2));
+
+            // Another kind does not reload faster.
+            fight.refused("reloading");
+            fight.game.tap(KeyN);
+            fight.refused("still reloading");
+            fight.game.tap(KeyN);
+            for (slot, left) in [(3, 2), (4, 1)] {
+                // Back to the start, or the target would be passed.
+                fight.game.place(START, 0.0, 190.0);
+                fight.game.fly(1.6);
+                assert_eq!(fight.selected(), kind("aim7", left));
+                fight.game.tap(KeyL);
+                expected[slot].missile = None;
+                assert_eq!(fight.rack().slots, expected, "{fps} FPS");
+            }
+            // The last one of a kind: the first kind that is still there follows, and the empty one never again.
+            assert_eq!(fight.selected(), kind("aim9", 2));
+            for next in [("aim54", 2), ("aim9", 2)] {
+                fight.game.tap(KeyN);
+                assert_eq!(fight.selected(), kind(next.0, next.1), "{fps} FPS");
+                fight.game.frames(1);
+            }
+        }
+    }
+
+    #[test]
+    fn choosing_works_only_in_flight_and_a_restart_begins_with_the_first_kind() {
+        let mut fight = missile_range();
+        let first = fight.selected();
+        fight.game.tap(Escape);
+        fight.game.tap(KeyN);
+        assert_eq!(fight.selected(), first, "paused");
+        fight.game.tap(Escape);
+        fight.game.frames(1);
+        assert_eq!(fight.selected(), first, "not made up for later");
+        fight.game.hold(&[KeyN]);
+        fight.game.fly(1.0);
+        assert_eq!(fight.selected().unwrap().0, "aim7", "once per press");
+        fight.game.release(&[KeyN]);
+        fight.game.crash();
+        let at_the_end = fight.selected();
+        fight.game.tap(KeyN);
+        assert_eq!(fight.selected(), at_the_end, "crashed");
+        // Together with the restart it does not count for the new flight.
+        fight.game.hold(&[KeyN, KeyR]);
+        fight.game.frames(2);
+        assert_eq!(fight.game.state(), GameState::Flying);
+        assert_eq!(fight.rack(), full());
+
+        // With nothing left there is nothing to choose.
+        let player = fight.player;
+        let mut world = fight.game.app.world_mut().entity_mut(player);
+        *world.get_mut::<Rack>().unwrap() = Rack::new(&full().slots, 0);
+        fight.game.release(&[KeyN, KeyR]);
+        fight.game.tap(KeyN);
+        assert_eq!(fight.selected(), None);
+        assert_eq!(fight.rack().readiness(true), Readiness::Empty);
+        assert_eq!(fight.rack().slots().len(), FULL as usize);
+    }
+
+    #[test]
+    fn a_missile_is_seen_leaving_its_slot() {
+        for keys in [&[][..], &[KeyD], &[KeyS, KeyA]] {
+            let mut fight = missile_range();
+            fight.lock_on();
+            fight.game.hold(keys);
+            fight.game.frames(12);
+            fight.game.tap(KeyL);
+            let (flight, t) = (fight.game.flight(), Tuning::default());
+            let missile = fight.flown().launches[0].1;
+            let slot = flight.position + flight.rotation(&t.flight) * full().slots[0].at;
+            let seen = missile.position + missile.seen_from;
+            assert!(seen.distance(slot) < 1e-3, "{keys:?}");
         }
     }
 
@@ -483,7 +654,7 @@ mod tests {
             fight.game.fly(2.0);
             assert!(fight.targeting().state().is_some() && fight.missiles().is_empty());
             fight.refused("lock lost");
-            assert_eq!(fight.rack().left, FULL - 1);
+            assert_eq!(fight.rack().left(), FULL - 1);
             assert_eq!(fight.health(target), Some(60.0));
 
             // `crash` waits for 240 frames, which must be long enough to fall.
@@ -503,7 +674,7 @@ mod tests {
             let enemy = fight.lock_on();
             fight.request(enemy, Team::Enemy, fight.player, 100.0);
             fight.game.tap(KeyL);
-            assert_eq!(fight.rack().left, FULL, "{fps} FPS");
+            assert_eq!(fight.rack().left(), FULL, "{fps} FPS");
             fight.game.frames(2);
             assert_eq!(fight.game.state(), GameState::Crashed);
             assert!(fight.flown().launches.is_empty(), "{fps} FPS");
@@ -521,7 +692,7 @@ mod tests {
             fight.game.hold(&[KeyL]);
             fight.game.fly(4.0);
             assert_eq!(fight.flown().launches.len(), 1, "{fps} FPS");
-            assert_eq!(fight.rack().left, FULL - 1);
+            assert_eq!(fight.rack().left(), FULL - 1);
             fight.game.release(&[KeyL]);
             fight.game.frames(1);
             fight.game.tap(KeyL);
@@ -534,7 +705,7 @@ mod tests {
         for fps in FRAME_RATES {
             let mut fight = missile_range();
             fight.game.fps = fps;
-            fight.missile().damage = 1.0;
+            fight.every_missile(|missile| missile.damage = 1.0);
             let target = fight.lock_on();
             // Hammering on the button, and never getting closer.
             for _ in 0..(14.0 * fps) as usize / 2 {
@@ -551,7 +722,7 @@ mod tests {
                 let late = 3.0 / fps + 2.0 * TICK as f64;
                 assert!((1.499..1.5 + late).contains(&pause), "{fps} FPS: {pause} s");
             }
-            assert_eq!(fight.rack().left, 0);
+            assert_eq!(fight.rack().left(), 0);
             fight.refused("empty");
             fight.game.fly(3.0);
             fight.refused("empty for good");
@@ -672,7 +843,7 @@ mod tests {
         for fps in [8.0, 60.0, 144.0] {
             let mut fight = missile_range();
             fight.game.fps = fps;
-            fight.missile().cooldown = 0.0;
+            fight.every_missile(|missile| missile.cooldown = 0.0);
             let target = fight.lock_on();
             for _ in 0..4 {
                 fight.game.tap(KeyL);
@@ -891,14 +1062,14 @@ mod tests {
         let entities = fight.game.entities();
         for round in 0..12 {
             // The restart has read the values from the file again.
-            fight.missile().damage = 1.0;
+            fight.every_missile(|missile| missile.damage = 1.0);
             fight.game.place(START + Vec3::Z * 1000.0, 0.0, 190.0);
             fight.lock_on();
             for _ in 0..=round % 4 {
                 fight.game.tap(KeyL);
                 fight.game.fly(1.55);
             }
-            assert_eq!(fight.rack().left, FULL - 1 - round % 4, "round {round}");
+            assert_eq!(fight.rack().left(), FULL - 1 - round % 4, "round {round}");
             assert!(!fight.missiles().is_empty(), "round {round}");
             match round % 3 {
                 0 => {}
@@ -931,9 +1102,10 @@ mod tests {
             fight.game.fps = fps;
             // A target without a pilot carries some and never launches one.
             let enemy = fight.enemy();
-            let rack = *fight.game.app.world().get::<Rack>(enemy).unwrap();
-            let weapon = Tuning::default().profile(Aircraft::F16).loadout.missile;
-            assert_eq!(rack, Rack::new(weapon, 2));
+            let rack = fight.game.app.world().get::<Rack>(enemy).unwrap();
+            let tuning = Tuning::default();
+            assert_eq!(*rack, Rack::new(&tuning.profile(Aircraft::F16).slots, 2));
+            assert_eq!(rack.left(), 2);
             fight.game.fly(3.0);
             assert!(fight.flown().launches.is_empty());
 

@@ -3,7 +3,7 @@
 Inserted between Sprint 04 (`v0.0.4`) and Sprint 05 at Daniel's request. Not to be confused with package 04.5 of Sprint 04, the enemies that fly. The packages of
 this sprint are 04.5.1 to 04.5.9, their versions 0.0.5-dev.45.1 to 0.0.5-dev.45.9. Sprint 05 stays `v0.0.5`.
 
-Status: **04.5.1 done** (aircraft and weapon profiles), not yet flown by a person.
+Status: **04.5.1 and 04.5.2 done** (aircraft and weapon profiles, slots and loadout). Daniel approved 04.5.2 on 2026-12-25; no playtest by a person is on record for either.
 
 ## Kickoff: what is there
 
@@ -128,7 +128,7 @@ opened again for this package. That the F-14 has no AIM-120 and the F-16 no AIM-
 | The five tests that print whole fights, attacks, missiles and flight values, with the source of `v0.0.4` and with this one | PASS, 162 lines, all identical |
 | Scripts in the real game against `v0.0.4`: missiles, cannon, flares, enemy attacks, encounter A | PASS, the same number of launches, hits, flares and aircraft shot down. Positions and order differ by some frames, because these scripts run by the clock |
 | Training area in the real game: both jets with missiles, flares, enemy attacks and many restarts; cannon and encounter B with the F-16, encounter A with the F-14 | PASS by the logs, no error in them; ten of the pictures looked at |
-| Entities after 30 restarts | PASS, 1661 with the F-14 and 1652 with the F-16, as in `v0.0.4` |
+| Entities after each of 24 restarts | PASS, 1661 with the F-14 and 1652 with the F-16, as in `v0.0.4` |
 | Playtest by a person, keyboard and camera by hand | **NOT RUN** |
 | Physical gamepad | **NOT RUN**, none here; simulated events in the tests only |
 | Frame rate | **NOT RUN**. Nothing that is drawn has changed |
@@ -142,7 +142,129 @@ In the flare script the number of missiles that explode is 2 or 3. `v0.0.4` does
 ### Open points
 
 - Daniel: are F-14A and F-16C the right variants?
-- Daniel: is it fine that both start with the AIM-9 only, until 04.5.2 brings the choice?
+- Daniel: is it fine that both start with the AIM-9 only, until 04.5.2 brings the choice? *(No longer a question since 04.5.2.)*
 - The names of the weapons are not legally cleared, like those of the aircraft. Required before the public alpha.
 
-**Next:** 04.5.2, when Daniel hands it over.
+## 04.5.2 Hardpoints and loadout
+
+Missiles hang on the aircraft, each launch takes one away, and the player chooses between the kinds that are left. Their values are still all alike. The first version kept the
+eight missiles of 04.5.1; after a question of Daniel the loadouts follow loads that were really flown, and both aircraft have fewer.
+
+### What was checked first
+
+- The two GLB files have nodes for nozzles, wing tips and lamps, but **none for weapons, and no pylons**. They stay untouched. The slots are places in `tuning.ron`, and simple shapes
+  are hung there as children of the loaded scene.
+- The places were measured on **our** meshes and chosen for the looks. They are no plan of a real aircraft.
+- Nothing on the F-14 is fixed to the swinging wing. Its missiles hang at a pylon below the fixed part in front of it, and between the engines.
+- There was no way to choose a weapon, so one new input was needed. N and Back (Select) were free on keyboard and gamepad.
+
+### What was added
+
+| File | Change |
+|---|---|
+| `src/profile.rs`, `tuning.ron` | `slots` (id, classes it takes, place, way to the aircraft) and a `loadout` that says what hangs in which slot. Checked when the file is read |
+| `src/missile.rs` | `Rack` holds the slots, not a number any more. `Rack::launch` empties the first slot with the selected kind, and nothing else ever does |
+| `src/stores.rs` | New: shows missiles and pylons. Compares in every frame what the rack says with what hangs there, and changes the difference. The shapes of the four missiles, made in code, each below 250 triangles |
+| `src/effects.rs` | A missile in flight has the shape of its kind and is seen leaving its slot. It still starts 2.5 m below the aircraft; the rest is only for the eye and gone after 0.4 s |
+| `src/input.rs`, `src/hud.rs` | N or Back chooses the next kind that is left. The line of the missiles names it: `SPARROW 2  READY` |
+| `src/capture.rs`, `tools/loadout.txt` | Command `next_weapon`, the selected missile in every state line, a scripted flight for this package |
+
+No new dependency, no new file from others.
+
+### The loadouts
+
+| Slot | F-14 | Takes | | Slot | F-16 | Takes |
+|---|---|---|---|---|---|---|
+| `shoulder_l`, `shoulder_r` | AIM-9 | Short | | `tip_l`, `tip_r` | AIM-9 | Short, Medium |
+| `pylon_l`, `pylon_r` | AIM-7 | all | | `outer_l`, `outer_r` | AIM-120 | Short, Medium |
+| `rear` | AIM-7 | Medium | | `middle_l`, `middle_r` | AIM-120 | Short, Medium |
+| `belly_l`, `belly_r` | AIM-54 | Medium, Long | | | | |
+
+- **F-14: 2 AIM-9, 3 AIM-7, 2 AIM-54.** Named as the most common load of the Cold War. Each side has one large pylon with one rail for a Sidewinder outside, so two Sidewinders and a Phoenix at the
+  same pylon, as in the first version, were not possible.
+- **F-16: 2 AIM-9, 4 AIM-120.** Six is the most it carries. The AIM-9 at the wing tips are how it flew for more than its first 15 years; US aircraft mostly have the AIM-120 there now. The slots allow both.
+- **Enemies** have the first two of the F-16, the AIM-9 at the wing tips. Their other pylons are empty. `enemy_missiles` may not be higher than what their aircraft starts with.
+- **When the last one of a kind is gone**, the first kind that is left is selected by itself. A kind that is used up cannot be selected. The time between two launches counts for all kinds together.
+- **N and L in the same frame:** the missile that was announced leaves, then the next kind is selected.
+
+Where this comes from, read on 2026-12-25:
+
+| Fact | Source | How sure |
+|---|---|---|
+| F-16: up to six AIM-9 or AIM-120 | [Air & Space Forces Magazine](https://www.airandspaceforces.com/weapons/f-16/) | good; the fact sheet of the US Air Force says six as well, but was only seen as a search result |
+| F-16: which missile at the wing tips | [The War Zone](https://www.twz.com/40382/the-definitive-answer-on-why-f-16s-carry-aim-120-amraams-on-their-wingtip-rails), with an answer of the manufacturer | good |
+| F-14: loads, one rail at each pylon | [F-14](https://en.wikipedia.org/wiki/Grumman_F-14_Tomcat) and [AIM-54](https://en.wikipedia.org/wiki/AIM-54_Phoenix) in Wikipedia | fair, partly without a reference there |
+| F-14: Phoenix in front, Sparrow behind them | [forum of FineScale Modeler](https://forum.finescale.com/t/f-14a-gulf-of-sidra-shootdown-weapons-loadout/227746) about two aircraft in 1981 | weak |
+
+Only the mix and the rough places are taken from there. The exact places fit our models, and all values of the weapons stay made up.
+
+### What is refused
+
+In addition to 04.5.1, always with the name of aircraft and slot: a missile of a class that the slot does not take, an unknown slot, a slot used twice, two slots with the same id, a slot without a
+class, a weapon that fits into no slot, more than 16 slots, places outside of the aircraft, NaN and infinity, too many missiles for enemies. A slot without a missile is allowed and stays empty.
+**A `tuning.ron` of 04.5.1 is refused**, because `loadout` looks different.
+
+### Left out on purpose
+
+- **Weight and drag of the missiles:** moved to 04.5.5. The flight values were approved by playing, and nothing in the flight can scale them yet. 04.5.5 builds that for damage, and missiles can use the same way.
+- **Different values of the missiles** (reach, speed, damage, lock): 04.5.3.
+- **A screen to choose the loadout:** not part of this sprint. It can be changed in `tuning.ron`.
+
+### QA report of 04.5.2
+
+| | |
+|---|---|
+| Version | 0.0.5-dev.45.2, tag `v0.0.5-dev.45.2`; object IDs of the source in the [release record](release/0.0.5-dev.45.2.md) |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop; program of the archive (release build) |
+| Baseline | `v0.0.5-dev.45.1`, `e091ab0` |
+
+| ID | Expected | Evidence | Result |
+|---|---|---|---|
+| L01 | Both loadouts and what is seen agree with the count | tests `both_aircraft_start_with_missiles_of_their_own_families`, `enemies_show_their_own_missiles_and_take_them_along`; real game with both jets, pictures and state lines | PASS |
+| L02 | One launch uses exactly one missile, a refused one none | tests `the_selected_kind_leaves_from_the_first_slot_that_has_it`, `a_launch_takes_one_missile_from_its_slot_and_a_restart_brings_all_back`, `unusable_slots_are_refused_by_name`; real game: 7 launches with each jet, in two flights | PASS |
+| L03 | Empty, switching, start and restart leave nothing twice and nothing old | tests `choosing_works_only_in_flight_and_a_restart_begins_with_the_first_kind`, `other_slots_in_the_file_replace_the_old_ones`; real game: 24 restarts with each jet, crashes, and a file with fewer weapons, a broken one and the good one again during the flight | PASS |
+| L04 | Both cameras, moving wings, nothing floats or cuts into the aircraft | test `nothing_floats_and_nothing_touches_the_aircraft` with the real models in six positions of wings and surfaces, with these loadouts and two others each that the slots allow: at least 6 cm of room; pictures from behind, from above, rolling, turning, wings swept | PASS |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings` | PASS |
+| `cargo test`: 256 tests, run in four parts at the same time | PASS, 249 passed, 7 ignored (five print measurements, two are long searches) |
+| Flight, attacks and missiles of enemies as simulated by four tests that print them, with the source of 04.5.1 and with this one | PASS, 150 lines, all identical. In one of them enemies had 20 missiles; both sides ran it with 6, the most that is possible now |
+| Whole encounters with a simulated player, 04.5.1 against this one | Encounter A identical. **Encounter B takes longer**, see below |
+| Real game from the archive: loadout script and 24 restarts with both jets, missiles and enemy attacks with the F-14, encounter A with the F-16 | PASS by the logs, no error in them |
+| Pictures looked at | 16 pictures of the final program, enlarged: both jets full, with swept wings, rolling, turning and after four launches, and an enemy. The help panel, the overview and the line of the missiles were looked at in a build of the same day with the first loadouts |
+| Entities after each of 24 restarts | PASS, always 1675 with the F-14 and 1664 with the F-16: 14 and 12 more than before, one for each missile and one for what it hangs on |
+| Encounter B with three enemies | PASS by the log: victory, defeat, pause and restarts by script. Not fought to the end by launching missiles |
+| Playtest by a person, keyboard and camera by hand | **NOT RUN** |
+| Physical gamepad | **NOT RUN**, none here; simulated events in the tests only |
+| Frame rate | **NOT RUN**. Each aircraft has up to 14 small meshes more to draw |
+| Windows, Radeon 780M | **NOT RUN**, not available |
+
+**What fewer missiles do to encounter B.** Six simulated flights each, time until the middle one was over, with 04.5.1 and now. Nobody was shot down in any of them.
+
+| Simulated player | F-14, 8 to 7 missiles | F-16, 8 to 6 missiles |
+|---|---|---|
+| beginner | 125 s to 151 s | 95 s to 173 s, **2 of 6 not finished after 300 s** |
+| average | 68 s to 96 s | 60 s to 92 s |
+| practised | 68 s to 68 s | 40 s to 48 s |
+
+Three enemies need nine full hits of missiles, and flares take some away, so the cannon counts more now. No value was changed because of this: 04.5.3 gives the missiles values of their own.
+
+### Open points
+
+- Daniel: is encounter B still fun with six missiles in the F-16?
+- Daniel: do the missiles look right, and is N the right key?
+- From the normal view behind the F-14 the two AIM-54 cannot be seen, only in a roll. The third AIM-7 can be seen below the tail.
+- Still open from 04.5.1: the variants F-14A and F-16C, and the names of the weapons before the public alpha.
+
+### For 04.5.3
+
+| Name | Use |
+|---|---|
+| `MissileProfile` | every kind has its own values already, all still equal |
+| `Rack::selected()` | the kind that leaves next, for a lock that depends on it |
+| `launch_speed`, `launch_turn_rate`, `launch_damage` in `enemy` | still replace the values of the missile of an enemy |
+| `MissileProfile::label()` | name for the instruments, the last word of `name` |
+
+**Next:** 04.5.3, when Daniel hands it over.

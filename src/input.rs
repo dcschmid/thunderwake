@@ -34,6 +34,8 @@ pub struct Actions {
     pub next_target: bool,
     /// Launches one missile, see `missile::launch`.
     pub launch: bool,
+    /// Selects another kind of missile, see `missile::switch`.
+    pub next_weapon: bool,
     /// Releases flares and chaff, see `decoy::release`.
     pub flares: bool,
     pub pause: bool,
@@ -122,6 +124,8 @@ pub fn read_input(
         launch: keys.any_just_pressed([KeyCode::KeyL, KeyCode::KeyV]),
         // Below them: M under J and K, B beside V.
         flares: keys.any_just_pressed([KeyCode::KeyM, KeyCode::KeyB]),
+        // Between those two, so one key is enough for both hands.
+        next_weapon: keys.just_pressed(KeyCode::KeyN),
         pause: keys.just_pressed(KeyCode::Escape),
         restart: keys.just_pressed(KeyCode::KeyR),
         confirm: keys.just_pressed(KeyCode::Enter),
@@ -141,7 +145,7 @@ pub fn read_input(
             trigger(GamepadButton::RightTrigger2) - trigger(GamepadButton::LeftTrigger2),
         );
         // Bevy's names: RightTrigger is RB, LeftTrigger is LB, North is Y, West is X, South is A,
-        // East is B, RightThumb is a press of the right stick.
+        // East is B, RightThumb is a press of the right stick, Select is the small button left of the middle.
         let tapped = |button| pad.pressed(button) || pad.just_pressed(button);
         c.afterburner |= pad.pressed(GamepadButton::RightTrigger);
         c.roll |= tapped(GamepadButton::LeftTrigger);
@@ -149,6 +153,7 @@ pub fn read_input(
         a.camera |= pad.just_pressed(GamepadButton::North);
         a.next_target |= pad.just_pressed(GamepadButton::RightThumb);
         a.launch |= pad.just_pressed(GamepadButton::DPadRight);
+        a.next_weapon |= pad.just_pressed(GamepadButton::Select);
         a.flares |= pad.just_pressed(GamepadButton::DPadLeft);
         a.pause |= pad.just_pressed(GamepadButton::Start);
         a.restart |= pad.just_pressed(GamepadButton::West);
@@ -428,6 +433,10 @@ mod tests {
             launch: true,
             ..default()
         };
+        let next_weapon = Actions {
+            next_weapon: true,
+            ..default()
+        };
         let flares = Actions {
             flares: true,
             ..default()
@@ -460,8 +469,14 @@ mod tests {
             ),
             ("Start", button(GamepadButton::Start), pause),
             ("X", button(GamepadButton::West), restart),
-            // Free for later: Select used to restart.
-            ("Select", button(GamepadButton::Select), Actions::default()),
+            ("N", key(KeyCode::KeyN), next_weapon),
+            ("Select", button(GamepadButton::Select), next_weapon),
+            // Free for later.
+            (
+                "left stick",
+                button(GamepadButton::LeftThumb),
+                Actions::default(),
+            ),
         ] {
             let mut rig = Rig::new();
             let pad = rig.connect();

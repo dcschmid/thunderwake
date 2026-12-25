@@ -1,6 +1,6 @@
 //! Everything on and around the aircraft that trails, glows or explodes.
 
-use std::{collections::VecDeque, f32::consts::FRAC_PI_2};
+use std::collections::VecDeque;
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -23,7 +23,9 @@ use crate::{
     environment::{PuffMaterial, PuffSettings, puff_mesh},
     flight::{Crashed, FlightState, Player, SPEED_OF_SOUND, Shown},
     missile::{Impact, Missile},
+    profile::Visual,
     sound::Voice,
+    stores::look,
     terrain::noise,
     textures::NoiseTexture,
 };
@@ -67,8 +69,12 @@ pub struct EffectAssets {
     tracer_material: Handle<StandardMaterial>,
     /// Shots of enemies, and the light that announces them.
     hostile_material: Handle<StandardMaterial>,
-    missile: Handle<Mesh>,
-    missile_material: Handle<StandardMaterial>,
+    /// In the order of `Visual::MISSILES`.
+    missiles: [Handle<Mesh>; Visual::MISSILES.len()],
+    pub missile_material: Handle<StandardMaterial>,
+    /// What missiles hang on, one metre in every direction.
+    pub mount: Handle<Mesh>,
+    pub mount_material: Handle<StandardMaterial>,
     flare_material: Handle<StandardMaterial>,
     chaff_material: Handle<StandardMaterial>,
     wings: Handle<PuffMaterial>,
@@ -78,6 +84,14 @@ pub struct EffectAssets {
     /// How fresh the last hit on the player is, 1 to 0. The instruments show it.
     pub hurt: f32,
     was_supersonic: bool,
+}
+
+impl EffectAssets {
+    pub fn missile(&self, visual: Visual) -> &Handle<Mesh> {
+        let all = Visual::MISSILES.iter();
+        let known = all.zip(&self.missiles).find(|(known, _)| **known == visual);
+        known.expect("`Profiles::read` refuses others").1
+    }
 }
 
 pub fn setup(
@@ -172,16 +186,16 @@ pub fn setup(
             unlit: true,
             ..default()
         }),
-        // Its nose points along -Z, like that of the aircraft.
-        missile: meshes.add(
-            Capsule3d::new(0.25, MISSILE_LENGTH - 0.5)
-                .mesh()
-                .build()
-                .rotated_by(Quat::from_rotation_x(FRAC_PI_2)),
-        ),
+        missiles: Visual::MISSILES.map(|visual| meshes.add(look(visual).mesh())),
+        // The colours are in the meshes.
         missile_material: materials.add(StandardMaterial {
-            base_color: Color::linear_rgb(0.75, 0.77, 0.80),
             perceptual_roughness: 0.6,
+            ..default()
+        }),
+        mount: meshes.add(Cuboid::from_length(1.0)),
+        mount_material: materials.add(StandardMaterial {
+            base_color: Color::linear_rgb(0.16, 0.17, 0.19),
+            perceptual_roughness: 0.7,
             ..default()
         }),
         flare_material: materials.add(StandardMaterial {
@@ -592,7 +606,7 @@ pub fn update_trails(
         let (source, strength, life, width, speed) = match (trail.kind, anchor) {
             // It hangs in the air for a moment longer than the missile.
             (TrailKind::Missile, anchor) => (
-                anchor.map(|anchor| anchor.transform_point(Vec3::Z * MISSILE_LENGTH / 2.0)),
+                anchor.map(|anchor| anchor.transform_point(Vec3::Z * MISSILE_TAIL)),
                 0.85,
                 2.2,
                 (0.45, 2.6),
@@ -849,7 +863,10 @@ pub fn draw_aim_lights(
 // ------------------------------------------------------------------------------------------------
 // Missiles and hits
 
-const MISSILE_LENGTH: f32 = 4.5;
+/// The smoke begins this far behind the centre of a missile.
+const MISSILE_TAIL: f32 = 2.0;
+/// Seconds until a missile that has left its slot is seen where it really is.
+const DEPARTURE: f32 = 0.4;
 /// Seconds a flash lasts, and its largest radius in metres: where a missile has hit, where a shot has
 /// hit, and the same on the aircraft of the player, which is close to the camera.
 const FLASH: (f32, f32) = (0.4, 13.0);
@@ -874,6 +891,7 @@ pub struct Flash {
 pub fn draw_missiles(
     mut commands: Commands,
     time: Res<Time<Fixed>>,
+    tuning: Res<Tuning>,
     effects: Res<EffectAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
     camera: Single<&Transform, (With<Rig>, Without<Missile>)>,
@@ -886,23 +904,27 @@ pub fn draw_missiles(
                 Team::Player => &effects.tracer_material,
                 Team::Enemy => &effects.hostile_material,
             };
+            let visual = tuning.profiles.missile(missile.weapon()).visual;
             commands
                 .entity(entity)
                 .insert((
-                    Mesh3d(effects.missile.clone()),
+                    Mesh3d(effects.missile(visual).clone()),
                     MeshMaterial3d(effects.missile_material.clone()),
                     NotShadowCaster,
                 ))
                 .with_child((
                     Mesh3d(effects.tracer.clone()),
                     MeshMaterial3d(flame.clone()),
-                    Transform::from_xyz(0.0, 0.0, MISSILE_LENGTH / 2.0 + 1.2)
+                    Transform::from_xyz(0.0, 0.0, look(visual).length / 2.0 + 1.2)
                         .with_scale(Vec3::new(0.7, 0.7, 3.6)),
                     NotShadowCaster,
                 ));
             commands.spawn(trail(entity, TrailKind::Missile, &effects, &mut meshes));
         }
-        let position = missile.position - missile.direction * missile.speed * late;
+        // It leaves its slot on the drawn aircraft and soon is where it belongs.
+        let way = 1.0 - ((missile.age() - late) / DEPARTURE).clamp(0.0, 1.0);
+        let position = missile.position - missile.direction * missile.speed * late
+            + missile.seen_from * way * way;
         // Far away it is drawn larger: like a tracer never thinner than a few pixels.
         let size = (position.distance(camera.translation) / 110.0).max(1.0);
         *transform = Transform::from_translation(position)
@@ -1420,6 +1442,7 @@ mod tests {
         world.init_resource::<Time<Fixed>>();
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<EffectAssets>();
+        world.init_resource::<Tuning>();
         world.init_resource::<Messages<Impact>>();
         world.init_resource::<Messages<Hit>>();
         world.insert_resource(State::new(GameState::Flying));

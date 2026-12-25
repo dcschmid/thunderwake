@@ -1,0 +1,84 @@
+# Sprint 04.5.2: missiles on the aircraft in the running game (31 s). With each aircraft:
+#   cargo run --release -- --size 1920x1080 --script tools/loadout.txt --out screenshots/loadout --aircraft f14
+# Commands are explained in tools/tour.txt. `weapon aim9 2` in a state line is the selected missile and how many of it are left.
+# After every launch exactly one missile more has to be gone from the aircraft in the picture.
+
+0     help
+0     input 0 0 0 0
+0     target -1385 300 1500 90
+0     target -1385 300 6500 90         # a motionless one to look at, right in front at the start
+0     pose  -1385 300 6560 0 190
+0.3   shot  01_enemy
+0.8   pose  -1385 300 5700 0 190
+1.5   state full                       # F-14: 7, F-16: 6, both weapon aim9 2
+1.5   shot  02_full
+
+# Choosing costs nothing, and without a lock nothing leaves
+1.6   next_weapon
+1.7   state second
+1.8   launch
+1.9   next_weapon
+2     state third
+2.1   next_weapon
+2.2   state refused                    # as many as before
+
+# From below, in a roll and with swept wings
+2.4   input 1 0 0 0 1
+2.7   shot  03_rolling
+2.9   shot  04_inverted
+3.1   shot  05_rolling
+3.6   input 1 0 0 0
+4.6   shot  06_turn
+4.7   input 0 1 1 1
+6.5   shot  07_climb
+7     pose  -1385 300 5700 0 470
+7     input 0 0 1 1
+7.6   shot  08_fast
+
+# Four, one after the other: both AIM-9, then the next kind follows by itself
+8     input 0 0 0 0
+8     pose  -1385 300 4400 0 190
+8.1   next_target
+9.2   launch
+9.25  shot  09_first
+9.4   state first
+10.8  launch
+11    state two
+11    shot  10_two
+12.4  launch
+14    launch
+14.2  state four
+14.2  shot  11_four
+14.3  next_target                      # the first target is gone after three hits
+14.4  pause
+14.6  shot  12_paused
+14.8  pause
+15    pose  -1385 300 4400 0 190       # everything is there again
+15.1  next_target
+15.3  state again                      # all
+15.4  next_weapon
+16.3  launch
+16.4  shot  13_second_kind
+17.9  launch
+18.1  state second_kind
+19.5  launch
+19.7  state three_gone                 # the F-14 has no AIM-7 any more and goes back to its AIM-9
+19.7  shot  14_three_gone
+
+# Overview, crash and restart
+20    camera
+20.5  shot  15_overview
+21    restart
+21.4  state restarted                  # all
+21.4  shot  16_overview_full
+22    input 1 0 0 0
+23    shot  17_overview_turn
+23.5  camera
+24    input 0 -1 1 1
+27    state crashed
+27    shot  18_crashed
+28    input 0 0 0 0
+28    restart
+28.5  state after_the_crash            # all, as many entities as after the restart before
+29    shot  19_after_the_crash
+29.5  quit

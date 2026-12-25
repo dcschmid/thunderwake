@@ -397,6 +397,7 @@ fn run_script(
             "camera" => actions.camera = true,
             "next_target" => actions.next_target = true,
             "launch" => actions.launch = true,
+            "next_weapon" => actions.next_weapon = true,
             "flares" => actions.flares = true,
             "pause" => actions.pause = true,
             "restart" => actions.restart = true,
@@ -414,7 +415,7 @@ fn run_script(
             }
             // state LABEL: print where the aircraft is
             "state" => println!(
-                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {} missiles {} + {} flares {} {}{}{}",
+                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {} missiles {} + {} flares {} weapon {} {}{}{}",
                 kind.id(),
                 words.get(1).map_or("", String::as_str),
                 aircraft.position,
@@ -430,6 +431,10 @@ fn run_script(
                 counts.3.0.left(),
                 counts.2.iter().count(),
                 counts.3.1.left(),
+                counts.3.0.selected().map_or_else(
+                    || "none".into(),
+                    |(kind, left)| format!("{} {left}", tuning.profiles.missile(kind).id)
+                ),
                 lock_line(&targets.1, &targets.2),
                 combatants
                     .iter()

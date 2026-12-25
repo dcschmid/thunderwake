@@ -83,6 +83,7 @@ impl Session {
                     camera::toggle_mode,
                     flight::show,
                     camera::follow,
+                    stores::hang,
                     effects::explode,
                     effects::draw_missiles,
                     effects::draw_decoys,
@@ -805,7 +806,7 @@ fn locking_and_launching_change_neither_the_flight_nor_the_picture() {
     let world = locking.app.world_mut();
     let rack = world.query_filtered::<&Rack, With<Player>>();
     let left = { rack }.single(world).unwrap().left();
-    let full = Tuning::default().profile(Aircraft::F14).loadout.missiles;
+    let full = Tuning::default().profile(Aircraft::F14).missiles();
     assert!(left < full, "there was a launch");
 }
 

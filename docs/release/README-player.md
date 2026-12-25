@@ -1,4 +1,4 @@
-# THUNDERWAKE 0.0.5-dev.45.1
+# THUNDERWAKE 0.0.5-dev.45.2
 
 Internal development build, not a public release. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast, alone or against
 enemies that shoot back. There are no missions, no menu and no music yet.
@@ -40,6 +40,7 @@ card that draws the desktop; with the other one the game stops at the start. Way
 | Cannon | hold J or F | hold B |
 | Choose a target, next target | K or G | press the right stick |
 | Missile at the locked target | L or V | D-pad right |
+| Another kind of missile | N | Back (Select) |
 | Flares and chaff | M or B | D-pad left |
 | Switch camera | C | Y |
 | Pause | Esc | Start |
@@ -57,7 +58,7 @@ Shoot down every enemy to win. If you are shot down or fly into something before
 
 1. **Find:** the enemies are too far away to be seen at first. K shows where the nearest one is.
 2. **Lock:** keep it ahead of you and closer than 3000 m (1.6 NM) for a second, until `LOCKED` appears.
-3. **Shoot:** L launches a missile. Three full hits bring an enemy down. You have eight, and the cannon never runs out. From far away an enemy lures the
+3. **Shoot:** L launches a missile. Three full hits bring an enemy down. You have seven in the F-14 and six in the F-16, and the cannon never runs out. From far away an enemy lures the
    first missile off with flares; from close by that does not help it.
 
 Enemies always warn before they attack:
@@ -73,8 +74,9 @@ Enemies always warn before they attack:
 - **F-14:** faster with the afterburner (Mach 1.38), turns tighter when slow, reacts more heavily. Its wings sweep back with speed.
 - **F-16:** Mach 1.21, picks up speed faster, turns tighter when fast, rolls and loops more quickly.
 
-Weapons are still the same for both: an M61A1 Vulcan and eight AIM-9 Sidewinders. All values are in `assets/config/tuning.ron`, those of weapons and what
-each aircraft carries in the section `profiles`. A `tuning.ron` of version 0.0.4 does not fit any more. Edit the file while the game runs and press R to apply them; `volume` sets
+Both have an M61A1 Vulcan and missiles that can be seen on the aircraft: the F-14 two AIM-9 Sidewinders, three AIM-7 Sparrows and two AIM-54 Phoenix, the
+F-16 two AIM-9 Sidewinders and four AIM-120 AMRAAM. All kinds still fly and hit alike. All values are in `assets/config/tuning.ron`, those of weapons and what
+each aircraft carries in the section `profiles`. A `tuning.ron` of an older version does not fit any more. Edit the file while the game runs and press R to apply them; `volume` sets
 the loudness, 0.0 is silent.
 
 ## Known limitations

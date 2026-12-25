@@ -19,6 +19,7 @@ mod loading;
 mod missile;
 mod profile;
 mod sound;
+mod stores;
 mod target;
 mod terrain;
 #[cfg(test)]
@@ -127,6 +128,7 @@ fn main() {
             effects::explode,
             aircraft::replace_broken_model,
             aircraft::animate,
+            stores::hang,
             effects::animate,
             effects::draw_missiles,
             effects::draw_decoys,
@@ -239,8 +241,9 @@ fn game_flow(
         tuning.reload();
         **aircraft = FlightState::start(&tuning.flight);
         carried.restart();
-        // Pressed together with the restart, they would leave in the new flight.
+        // Pressed together with the restart, they would count for the new flight.
         actions.flares = false;
+        actions.next_weapon = false;
         commands.run_system_cached(camera::reset);
         commands.run_system_cached(effects::reset);
         commands.run_system_cached(combat::reset);

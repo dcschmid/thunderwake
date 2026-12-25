@@ -110,13 +110,13 @@
                 lifetime: 1.4,          // seconds until a shot that hits nothing disappears; sets the range
             ),
         ],
-        // Only for a locked target. All four still have the same values; only the AIM-9 is in a loadout yet.
+        // Only for a locked target. All four still have the same values.
         missiles: [
             (
                 id: "aim9",
                 name: "AIM-9 Sidewinder",
                 role: Short,
-                visual: Missile,
+                visual: Sidewinder,
                 damage: 40.0,           // health lost per hit
                 cooldown: 1.5,          // seconds between two launches
                 speed: 700.0,           // reached after the launch, which happens at the speed of the aircraft
@@ -129,7 +129,7 @@
                 id: "aim7",
                 name: "AIM-7 Sparrow",
                 role: Medium,
-                visual: Missile,
+                visual: Sparrow,
                 damage: 40.0,
                 cooldown: 1.5,
                 speed: 700.0,
@@ -142,7 +142,7 @@
                 id: "aim120",
                 name: "AIM-120 AMRAAM",
                 role: Medium,
-                visual: Missile,
+                visual: Amraam,
                 damage: 40.0,
                 cooldown: 1.5,
                 speed: 700.0,
@@ -155,7 +155,7 @@
                 id: "aim54",
                 name: "AIM-54 Phoenix",
                 role: Long,
-                visual: Missile,
+                visual: Phoenix,
                 damage: 40.0,
                 cooldown: 1.5,
                 speed: 700.0,
@@ -174,10 +174,31 @@
                 engine_count: 2,        // as many as the model has
                 carrier_capable: true,
                 weapons: ["m61a1", "aim9", "aim7", "aim54"],    // everything it may carry
+                // Places for one missile each. Which hang where follows loads that were flown, see docs/sprint-04.5-report.md;
+                // the exact places are chosen for the looks of our model. `takes` are the classes that fit,
+                // `at` is the centre of the missile: metres to the right, up and back from the origin of the model.
+                // `mount` is the way from there to the aircraft, right and up: the pylon or rail that is drawn.
+                // Nothing may be fixed to the wings, they turn.
+                slots: [
+                    (id: "shoulder_l", takes: [Short], at: (-3.01, -0.29, -0.1), mount: (0.25, 0.0)),
+                    (id: "shoulder_r", takes: [Short], at: (3.01, -0.29, -0.1), mount: (-0.25, 0.0)),
+                    (id: "pylon_l", takes: [Short, Medium, Long], at: (-2.76, -0.85, -0.1), mount: (0.0, 0.9)),
+                    (id: "pylon_r", takes: [Short, Medium, Long], at: (2.76, -0.85, -0.1), mount: (0.0, 0.9)),
+                    (id: "belly_l", takes: [Medium, Long], at: (-0.42, -1.02, 1.0), mount: (0.0, 0.51)),
+                    (id: "belly_r", takes: [Medium, Long], at: (0.42, -1.02, 1.0), mount: (0.0, 0.51)),
+                    (id: "rear", takes: [Medium], at: (0.0, -0.94, 5.0), mount: (0.0, 0.42)),
+                ],
                 loadout: (              // what it starts with; a restart brings it back
                     gun: "m61a1",
-                    missile: "aim9",
-                    missiles: 8,        // enemies have `enemy_missiles` of the section `combat`
+                    missiles: [         // slot and missile, in the order in which they leave
+                        ("shoulder_l", "aim9"),
+                        ("shoulder_r", "aim9"),
+                        ("pylon_l", "aim7"),
+                        ("pylon_r", "aim7"),
+                        ("rear", "aim7"),
+                        ("belly_l", "aim54"),
+                        ("belly_r", "aim54"),
+                    ],
                 ),
             ),
             (
@@ -187,10 +208,24 @@
                 engine_count: 1,
                 carrier_capable: false,
                 weapons: ["m61a1", "aim9", "aim120"],
-                loadout: (
+                slots: [
+                    (id: "tip_l", takes: [Short, Medium], at: (-4.9, 0.0, 0.9), mount: (0.2, 0.0)),
+                    (id: "tip_r", takes: [Short, Medium], at: (4.9, 0.0, 0.9), mount: (-0.2, 0.0)),
+                    (id: "outer_l", takes: [Short, Medium], at: (-3.75, -0.5, 1.3), mount: (0.0, 0.52)),
+                    (id: "outer_r", takes: [Short, Medium], at: (3.75, -0.5, 1.3), mount: (0.0, 0.52)),
+                    (id: "middle_l", takes: [Short, Medium], at: (-2.95, -0.5, 0.9), mount: (0.0, 0.52)),
+                    (id: "middle_r", takes: [Short, Medium], at: (2.95, -0.5, 0.9), mount: (0.0, 0.52)),
+                ],
+                loadout: (              // enemies only have the first ones, see `enemy_missiles`
                     gun: "m61a1",
-                    missile: "aim9",
-                    missiles: 8,
+                    missiles: [
+                        ("tip_l", "aim9"),
+                        ("tip_r", "aim9"),
+                        ("outer_l", "aim120"),
+                        ("outer_r", "aim120"),
+                        ("middle_l", "aim120"),
+                        ("middle_r", "aim120"),
+                    ],
                 ),
             ),
         ],
@@ -210,7 +245,7 @@
         // --- Guided missiles, only for a locked target; the values of each one are in `profiles` ---
         missile_linger: 0.5,        // seconds until one disappears after it has lost its target
         missile_blast: 100.0,       // metres around flares that a missile explodes in; the closer, the more damage
-        enemy_missiles: 2,          // of each enemy; what they do is in the section `enemy`
+        enemy_missiles: 2,          // of each enemy, the first ones of its loadout; what they do is in the section `enemy`
 
         // --- Flares and chaff, one button for both ---
         decoys: 6,                  // bursts per flight, a restart brings them back

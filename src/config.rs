@@ -240,7 +240,7 @@ impl Tuning {
     }
 
     /// Checks the values of both aircraft, whichever is flown.
-    fn parse(text: &str, aircraft: Aircraft) -> Result<Self, String> {
+    pub fn parse(text: &str, aircraft: Aircraft) -> Result<Self, String> {
         let file: TuningFile = ron::from_str(text).map_err(|e| e.to_string())?;
         let sets = [
             ("f14: ", file.flight.f14.limits()),
@@ -270,6 +270,15 @@ impl Tuning {
         {
             return Err(format!("{} has no profile", missing.id()));
         }
+        // Enemies have some of the missiles of their aircraft, never more.
+        let theirs = profiles.aircraft(enemy::AIRCRAFT.id());
+        let most = theirs.map_or(0, AircraftProfile::missiles);
+        let wanted = file.combat.enemy_missiles;
+        if wanted > most {
+            return Err(format!(
+                "enemy_missiles is {wanted}, their aircraft starts with {most}"
+            ));
+        }
         let set = |aircraft| match aircraft {
             Aircraft::F14 => &file.flight.f14,
             Aircraft::F16 => &file.flight.f16,
@@ -297,7 +306,7 @@ impl Tuning {
 
     /// The gun this aircraft starts with.
     pub fn gun(&self, aircraft: Aircraft) -> &GunProfile {
-        self.profiles.gun(self.profile(aircraft).loadout.gun)
+        self.profiles.gun(self.profile(aircraft).gun)
     }
 }
 
@@ -492,18 +501,19 @@ pub mod tests {
     /// For tests that need a weapon with other values.
     impl Tuning {
         pub fn gun_mut(&mut self, aircraft: Aircraft) -> &mut GunProfile {
-            let id = self.profile(aircraft).loadout.gun;
+            let id = self.profile(aircraft).gun;
             self.profiles.gun_mut(id)
         }
 
+        /// The one that leaves first.
         pub fn missile(&self, aircraft: Aircraft) -> &MissileProfile {
-            self.profiles
-                .missile(self.profile(aircraft).loadout.missile)
+            let first = self.profile(aircraft).slots[0].missile;
+            self.profiles.missile(first.unwrap())
         }
 
         pub fn missile_mut(&mut self, aircraft: Aircraft) -> &mut MissileProfile {
-            let id = self.profile(aircraft).loadout.missile;
-            self.profiles.missile_mut(id)
+            let first = self.profile(aircraft).slots[0].missile;
+            self.profiles.missile_mut(first.unwrap())
         }
     }
 

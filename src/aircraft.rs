@@ -350,7 +350,7 @@ pub fn animate(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::{path::PathBuf, time::Duration};
 
     use bevy::{
@@ -359,10 +359,12 @@ mod tests {
     };
 
     use super::*;
-    use crate::{config::asset_dir, environment::PuffMaterial, textures::NoiseTexture};
+    use crate::{
+        config::asset_dir, environment::PuffMaterial, stores, stores::Store, textures::NoiseTexture,
+    };
 
     /// The real start-up and the real files, without window and GPU.
-    fn game(aircraft: Aircraft, assets: PathBuf) -> App {
+    pub fn game(aircraft: Aircraft, assets: PathBuf) -> App {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -388,7 +390,13 @@ mod tests {
         .add_systems(Startup, (setup, effects::setup).chain())
         .add_systems(
             Update,
-            (replace_broken_model, animate, effects::animate).chain(),
+            (
+                replace_broken_model,
+                animate,
+                stores::hang,
+                effects::animate,
+            )
+                .chain(),
         );
         app.finish();
         app.cleanup();
@@ -418,7 +426,7 @@ mod tests {
         found.expect(node).1.rotation
     }
 
-    fn fly(app: &mut App, change: impl Fn(&mut FlightState), frames: usize) {
+    pub fn fly(app: &mut App, change: impl Fn(&mut FlightState), frames: usize) {
         let world = app.world_mut();
         let mut state = world.query::<&FlightState>().single(world).unwrap().clone();
         change(&mut state);
@@ -654,6 +662,7 @@ mod tests {
                 "{name}"
             );
             assert_eq!(count::<Model>(&mut app), 1, "{name}");
+            assert_eq!(count::<Store>(&mut app), 0, "{name}: nothing in the air");
             let world = app.world_mut();
             let mut dart = world.query_filtered::<&ChildOf, (With<Model>, With<Mesh3d>)>();
             let jet = dart.single(world).expect(name).parent();

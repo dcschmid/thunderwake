@@ -23,6 +23,7 @@ use crate::{
     hud,
     missile::{self, Impact, Missile, Rack},
     profile::AircraftProfile,
+    stores,
     target::{self, Targeting},
 };
 
@@ -65,17 +66,16 @@ pub fn combatant(
     profile: &AircraftProfile,
     t: &CombatTuning,
 ) -> (Team, Health, HitRadius, Cannon, Rack, Dispenser) {
-    let loadout = profile.loadout;
     let (health, missiles, decoys) = match team {
-        Team::Player => (t.player_health, loadout.missiles, t.decoys),
+        Team::Player => (t.player_health, u32::MAX, t.decoys),
         Team::Enemy => (t.enemy_health, t.enemy_missiles, t.enemy_decoys),
     };
     (
         team,
         Health(health),
         HitRadius(t.hit_radius),
-        Cannon::new(loadout.gun),
-        Rack::new(loadout.missile, missiles),
+        Cannon::new(profile.gun),
+        Rack::new(&profile.slots, missiles),
         Dispenser::new(decoys),
     )
 }
@@ -156,9 +156,16 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             Update,
             // Pressed together, the missile still goes to the target that was locked.
-            (missile::launch, target::switch, decoy::release)
+            (
+                missile::launch,
+                missile::switch,
+                target::switch,
+                decoy::release,
+            )
                 .chain()
                 .after(crate::change_state)
+                // In the frame in which a missile appears, it is gone from its slot.
+                .before(stores::hang)
                 .before(hud::mark_target)
                 .run_if(in_state(GameState::Flying)),
         )
@@ -387,8 +394,17 @@ pub mod tests {
             self.tuning().into_inner().gun_mut(Aircraft::F14)
         }
 
+        /// The missile of the player that leaves first.
         pub fn missile(&mut self) -> &mut MissileProfile {
             self.tuning().into_inner().missile_mut(Aircraft::F14)
+        }
+
+        /// Changes all kinds of missiles of the player.
+        pub fn every_missile(&mut self, change: impl Fn(&mut MissileProfile)) {
+            let slots = self.tuning().profile(Aircraft::F14).slots.clone();
+            for id in slots.into_iter().filter_map(|slot| slot.missile) {
+                change(self.tuning().profiles.missile_mut(id));
+            }
         }
 
         pub fn request(&mut self, attacker: Entity, team: Team, target: Entity, amount: f32) {
