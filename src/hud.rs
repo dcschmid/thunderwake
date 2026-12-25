@@ -10,8 +10,8 @@ use crate::{
     GameState,
     aircraft::ModelProblem,
     camera::{CameraMode, Rig},
-    combat::Health,
     config::Tuning,
+    damage::DamageState,
     decoy::Dispenser,
     effects::EffectAssets,
     encounter::{Encounter, Stage},
@@ -874,19 +874,19 @@ pub fn show_health(
     tuning: Res<Tuning>,
     targeting: Res<Targeting>,
     effects: Res<EffectAssets>,
-    player: Single<&Health, With<Player>>,
-    others: Query<&Health, Without<Player>>,
+    player: Single<&DamageState, With<Player>>,
+    others: Query<&DamageState, Without<Player>>,
     status: Single<(&mut Text, &mut TextColor), With<HealthStatus>>,
     mut groove: Single<&mut Node, (With<TargetHealth>, Without<HealthBar>)>,
     mut bars: Query<(&HealthBar, &mut Node, &mut BackgroundColor)>,
     edge: Single<(&mut BackgroundGradient, &mut Visibility), With<HurtEdge>>,
 ) {
     // In percent.
-    let own = player.left() * 100.0 / tuning.combat.player_health;
+    let own = player.health() * 100.0 / tuning.combat.player_health;
     let target = targeting
         .state()
         .and_then(|(target, _)| others.get(target).ok())
-        .map(|health| health.left() * 100.0 / tuning.combat.enemy_health);
+        .map(|state| state.health() * 100.0 / tuning.combat.enemy_health);
 
     let (mut text, mut color) = status.into_inner();
     // Never 0 as long as the aircraft flies.

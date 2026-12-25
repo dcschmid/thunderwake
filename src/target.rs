@@ -10,8 +10,9 @@
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
-    combat::{self, Health, Team},
+    combat::{self, Team},
     config::Tuning,
+    damage::DamageState,
     flight::{FlightState, Player, first_contact},
     input::Actions,
     missile::Rack,
@@ -133,14 +134,15 @@ impl Targeting {
 #[derive(SystemParam)]
 pub struct Field<'w, 's> {
     tuning: Res<'w, Tuning>,
-    player: Single<'w, 's, (&'static FlightState, &'static Team, &'static Health), With<Player>>,
+    player:
+        Single<'w, 's, (&'static FlightState, &'static Team, &'static DamageState), With<Player>>,
     others: Query<
         'w,
         's,
         (
             Entity,
             &'static Team,
-            &'static Health,
+            &'static DamageState,
             &'static Transform,
             Option<&'static FlightState>,
         ),
@@ -257,7 +259,7 @@ pub mod tests {
         let mut fight = Fight::new();
         fight.game.app.add_systems(
             FixedUpdate,
-            (|targeting: Res<Targeting>, all: Query<(&Team, &Health)>| {
+            (|targeting: Res<Targeting>, all: Query<(&Team, &DamageState)>| {
                 if let Some((target, _)) = targeting.state() {
                     let (team, health) = all.get(target).expect("the target exists");
                     assert!(*team == Team::Enemy && health.alive());
@@ -324,7 +326,7 @@ pub mod tests {
             // Destroyed, but still there.
             let wreck = fight.spawn_at(Team::Enemy, START + Vec3::NEG_Z * 600.0);
             let world = fight.game.app.world_mut();
-            world.get_mut::<Health>(wreck).unwrap().destroy();
+            world.get_mut::<DamageState>(wreck).unwrap().destroy();
 
             assert_eq!(fight.targeting(), &default(), "nobody is chosen by itself");
             let mut chosen = Vec::new();
@@ -614,7 +616,7 @@ pub mod tests {
             }),
             ("no health left", |fight, target| {
                 let world = fight.game.app.world_mut();
-                world.get_mut::<Health>(target).unwrap().destroy();
+                world.get_mut::<DamageState>(target).unwrap().destroy();
             }),
             ("out of range", |fight, target| {
                 fight.put(target, PLACE + Vec3::NEG_Z * 9000.0);

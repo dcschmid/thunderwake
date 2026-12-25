@@ -1,0 +1,93 @@
+# Sprint 04.5.4: the parts of an aircraft in the running game, with either jet (27 s).
+#   cargo run --release -- --aircraft f14 --size 1280x720 --script tools/component_damage.txt --out screenshots/parts_f14
+#   cargo run --release -- --aircraft f16 --size 1280x720 --script tools/component_damage.txt --out screenshots/parts_f16
+# Commands are explained in tools/tour.txt. `state` prints every part that is not as new, and every change of its condition
+# has a line of its own. The instruments show nothing of it yet, only the health, which is what is left of the hull.
+
+0     help
+0     input 0 0 0 0
+0     target -1385 300 3700 0        # looks the same way as we do
+0     pose  -1385 300 5700 0 190
+0.8   state start                    # nothing after the radius: everything is as new
+
+# Each part of the player alone. The F-16 has no second engine: a line says so, and nothing happens
+1     damage enemy player 40 engine1
+1.2   damage enemy player 40 engine2
+1.4   damage enemy player 40 left_wing
+1.6   damage enemy player 40 right_wing
+1.8   damage enemy player 40 controls
+2     damage enemy player 40 fuel
+2.2   damage enemy player 40 avionics
+2.4   damage enemy player 40 weapons
+2.6   state damaged                  # all of them 0.60 Damaged, health 100
+2.8   damage enemy player 30 engine1
+3     damage enemy player 5000 engine1
+3.2   damage enemy player 30 engine1 # it cannot get worse
+3.4   state failed                   # engine1 0.00 Failed, health 100, and the aircraft flies on
+3.6   damage enemy player 40
+3.8   state hull                     # health 60, hull 0.60 Damaged
+4     shot  1_damaged
+
+# A pause and the other view change nothing
+4.2   pause
+4.4   damage enemy player 40 fuel
+5     state paused
+5.2   pause
+5.4   state resumed                  # fuel 0.20 Critical
+5.5   camera
+6.5   state overview
+6.5   shot  2_overview
+6.6   camera
+7     restart
+7.4   state restarted                # as new
+
+# Weapons strike what is on their side: from behind an engine
+7.5   pose  -1385 300 4400 0 190
+7.5   input 0 0 0 0 0 1
+8.6   input 0 0 0 0
+8.8   state cannon
+9.5   restart
+9.6   pose  -1385 300 5300 0 190
+9.7   next_target
+11    launch
+14    state missile
+14    shot  3_missile
+
+# All parts of the target fail, and it is still there. Without a hull it is gone, once
+14.5  restart
+14.8  damage player enemy 100 engine1
+14.8  damage player enemy 100 left_wing
+14.8  damage player enemy 100 right_wing
+14.8  damage player enemy 100 controls
+14.8  damage player enemy 100 fuel
+14.8  damage player enemy 100 avionics
+14.8  damage player enemy 100 weapons
+15.2  state target_worn
+15.4  damage player enemy 60
+15.4  damage player enemy 60
+15.4  damage player enemy 60
+15.8  state target_gone
+
+# The player too: one end, and a restart brings everything back
+16    restart
+16.4  damage enemy player 100 left_wing
+16.6  damage enemy player 60
+16.6  damage enemy player 60
+16.6  damage enemy player 60
+17.2  state shot_down                # Crashed, health 0, left_wing 0.00 Failed
+17.2  shot  4_shot_down
+17.4  damage enemy player 100 fuel   # nobody is hit any more
+17.8  state still_down
+18    restart
+18.4  state restarted_again          # as new
+
+# A crash in the sea ends it the same way
+19    pose  -1385 40 5700 0 190
+19    damage enemy player 40 avionics
+19.2  input 0 -1 0 0
+23    state sea                      # Crashed, health 0
+23.2  input 0 0 0 0
+24    restart
+24.4  state after_the_sea            # as new
+25    shot  5_as_new
+27    quit

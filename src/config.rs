@@ -95,6 +95,9 @@ pub struct FlightTuning {
 pub struct CombatTuning {
     pub player_health: f32,
     pub enemy_health: f32,
+    pub part_damage: f32,
+    pub damaged_at: f32,
+    pub critical_at: f32,
     pub hit_radius: f32,
     pub target_range: f32,
     pub lock_grace: f32,
@@ -328,6 +331,14 @@ impl CombatTuning {
         vec![
             ("player_health", self.player_health, 1.0..=100_000.0),
             ("enemy_health", self.enemy_health, 1.0..=100_000.0),
+            ("part_damage", self.part_damage, 0.0..=10.0),
+            ("damaged_at", self.damaged_at, 0.02..=0.99),
+            // Always worse than damaged.
+            (
+                "critical_at",
+                self.critical_at,
+                0.01..=self.damaged_at - 0.01,
+            ),
             ("hit_radius", self.hit_radius, 1.0..=100.0),
             ("target_range", self.target_range, 100.0..=30_000.0),
             ("lock_grace", self.lock_grace, 0.0..=5.0),
@@ -530,6 +541,9 @@ pub mod tests {
             ("full_deflection", "0.1"),
             ("player_health", "0.0"),
             ("enemy_health", "NaN"),
+            ("part_damage", "-1.0"),
+            ("damaged_at", "1.0"),
+            ("critical_at", "0.8"),
             ("hit_radius", "-8.0"),
             ("target_range", "inf"),
             ("lock_grace", "-1.0"),

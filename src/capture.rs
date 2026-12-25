@@ -15,8 +15,9 @@ use crate::{
     aircraft::Aircraft,
     camera,
     cannon::Shot,
-    combat::{self, DamageRequest, Health, Hit, HitRadius, Team, TestTargets},
-    config::Tuning,
+    combat::{self, ConditionChanged, DamageRequest, Hit, HitRadius, Source, Team, TestTargets},
+    config::{CombatTuning, Tuning},
+    damage::{Condition, DamageState, Spot},
     decoy::{Decoy, Dispenser},
     effects,
     encounter::{Encounter, Profile, Stage},
@@ -154,7 +155,7 @@ pub fn plugin(app: &mut App, options: Options) {
     .add_systems(
         Update,
         (
-            print_hits,
+            (print_hits, print_changes).chain(),
             print_lock.after(target::switch),
             print_missiles,
             print_enemies,
@@ -285,15 +286,33 @@ fn lock_line(targeting: &Targeting, places: &Query<&Transform>) -> String {
 fn print_hits(mut hits: MessageReader<Hit>) {
     for hit in hits.read() {
         println!(
-            "         {:?} hit by {}, health {}{} at {:.0}, {:.0} m/s",
+            "         {:?} hit by {}, {:?} on {}, health {}{} at {:.0}, {:.0} m/s",
             hit.team,
             hit.attacker,
+            hit.source,
+            hit.part,
             hit.health_left,
             if hit.destroyed() { ", destroyed" } else { "" },
             hit.position,
             hit.velocity.length()
         );
     }
+}
+
+fn print_changes(mut changes: MessageReader<ConditionChanged>) {
+    for change in changes.read() {
+        println!(
+            "         {:?} {} {:?} -> {:?}",
+            change.team, change.part, change.from, change.to
+        );
+    }
+}
+
+/// Every part that is not as new, nothing for an aircraft that is.
+fn damage_line(state: &DamageState, t: &CombatTuning) -> String {
+    let worn = state.parts().filter(|(_, left)| *left < 1.0);
+    let line = worn.map(|(part, left)| format!(" {part} {left:.2} {:?}", Condition::of(left, t)));
+    line.collect()
 }
 
 fn run_script(
@@ -313,7 +332,7 @@ fn run_script(
         Query<(), With<Missile>>,
         Single<(&Rack, &Dispenser), With<Player>>,
     ),
-    combatants: Query<(Entity, &Team, &Health, &HitRadius)>,
+    combatants: Query<(Entity, &Team, &DamageState, &HitRadius)>,
     mut targets: (
         ResMut<TestTargets>,
         Res<Targeting>,
@@ -377,7 +396,7 @@ fn run_script(
                 targets.3.0.push((place, number(4).to_radians()));
                 commands.run_system_cached(combat::reset);
             }
-            // damage FROM TO AMOUNT
+            // damage FROM TO AMOUNT [PART]
             "damage" => {
                 let find = |i: usize| {
                     let team = match words.get(i).map(String::as_str) {
@@ -387,15 +406,29 @@ fn run_script(
                     };
                     combatants.iter().find(|(_, side, ..)| **side == team)
                 };
-                if let (Some((attacker, &team, ..)), Some((target, ..))) = (find(1), find(2)) {
+                // The hull, or a part that the target has.
+                let part = |state: &DamageState| {
+                    let wanted = words.get(4).map_or("hull", String::as_str);
+                    let mut parts = state.parts().map(|(part, _)| part);
+                    parts.find(|part| part.to_string() == wanted)
+                };
+                if let (Some((attacker, &team, ..)), Some((target, _, state, _))) =
+                    (find(1), find(2))
+                    && let Some(part) = part(state)
+                {
                     commands.write_message(DamageRequest {
                         attacker,
                         team,
                         target,
+                        source: Source::Script,
+                        spot: Spot::Only(part),
                         amount: number(3),
                     });
                 } else {
-                    println!("[{at:6.2}] nobody there for: {}", words.join(" "));
+                    println!(
+                        "[{at:6.2}] nobody or no such part there for: {}",
+                        words.join(" ")
+                    );
                 }
             }
             "camera" => actions.camera = true,
@@ -442,10 +475,11 @@ fn run_script(
                 lock_line(&targets.1, &targets.2),
                 combatants
                     .iter()
-                    .map(|(_, team, health, radius)| format!(
-                        " {team:?} health {} radius {}",
-                        health.left(),
-                        radius.0
+                    .map(|(_, team, state, radius)| format!(
+                        " {team:?} health {} radius {}{}",
+                        state.health(),
+                        radius.0,
+                        damage_line(state, &tuning.combat)
                     ))
                     .collect::<String>(),
                 targets

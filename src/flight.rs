@@ -7,8 +7,8 @@ use bevy::prelude::*;
 
 use crate::{
     GameState,
-    combat::Health,
     config::{FlightTuning, Tuning},
+    damage::DamageState,
     input::Controls,
     landmarks::Obstacle,
     terrain::Terrain,
@@ -135,6 +135,12 @@ impl FlightState {
         let (sh, ch) = self.heading.sin_cos();
         let (sc, cc) = (self.climb + self.loop_angle).sin_cos();
         Vec3::new(sh * cc, sc, -ch * cc)
+    }
+
+    /// Nose, right and up along the flight path, for whoever needs to know its sides. Without lean and rolls,
+    /// which are only for the eye.
+    pub fn facing(&self) -> Quat {
+        Quat::from_rotation_y(-self.heading) * Quat::from_rotation_x(self.climb + self.loop_angle)
     }
 
     pub fn velocity(&self) -> Vec3 {
@@ -534,7 +540,7 @@ pub fn fly(
     terrain: Res<Terrain>,
     controls: Res<Controls>,
     obstacles: Query<(&GlobalTransform, &Obstacle)>,
-    mut player: Single<(&mut FlightState, &mut Health), With<Player>>,
+    mut player: Single<(&mut FlightState, &mut DamageState), With<Player>>,
     mut crashed: MessageWriter<Crashed>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
@@ -542,7 +548,7 @@ pub fn fly(
     if !matches!(*next_state, NextState::Unchanged) {
         return;
     }
-    let (state, health) = &mut *player;
+    let (state, damage) = &mut *player;
     let t = &tuning.flight;
     let mut input = *controls;
     keep_in_area(state, &mut input, t.play_radius);
@@ -556,7 +562,7 @@ pub fn fly(
             point,
             on_water,
             state,
-            health,
+            damage,
             &mut crashed,
             &mut next_state,
         );
@@ -585,7 +591,7 @@ pub fn crash(
     position: Vec3,
     on_water: bool,
     state: &mut FlightState,
-    health: &mut Health,
+    damage: &mut DamageState,
     crashed: &mut MessageWriter<Crashed>,
     next_state: &mut NextState<GameState>,
 ) {
@@ -596,7 +602,7 @@ pub fn crash(
     });
     state.position = position;
     state.wreck();
-    health.destroy();
+    damage.destroy();
     next_state.set(GameState::Crashed);
 }
 

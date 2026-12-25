@@ -6,6 +6,7 @@ mod cannon;
 mod capture;
 mod combat;
 mod config;
+mod damage;
 mod decoy;
 mod effects;
 mod encounter;

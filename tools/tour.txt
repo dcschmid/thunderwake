@@ -10,8 +10,10 @@
 #   stats LABEL   print frame times since the last stats line
 #   target X Y Z HEADING [friend]       add a motionless test target there, everybody as new
 #   enemy X Y Z HEADING                 add an enemy that flies, everybody as new
-#   damage FROM TO AMOUNT               player or enemy, a hit without a weapon; not in the same
-#                                       line group as `target` or `enemy`, they appear one frame later
+#   damage FROM TO AMOUNT [PART]        player or enemy, a hit without a weapon; not in the same
+#                                       line group as `target` or `enemy`, they appear one frame later.
+#                                       PART: hull (without a word), engine1, engine2, left_wing, right_wing,
+#                                       controls, fuel, avionics, weapons
 #   quit
 
 0     help

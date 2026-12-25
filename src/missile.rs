@@ -12,8 +12,9 @@ use bevy::prelude::*;
 
 use crate::{
     cannon::{Scenery, entry},
-    combat::{self, DamageRequest, Health, HitRadius, Team},
+    combat::{self, DamageRequest, HitRadius, Source, Team},
     config::{FlightTuning, Tuning},
+    damage::{DamageState, Spot},
     decoy::Decoy,
     encounter::Encounter,
     enemy::Pilot,
@@ -275,7 +276,13 @@ pub fn fly(
     tuning: Res<Tuning>,
     scenery: Scenery,
     encounter: Option<Res<Encounter>>,
-    targets: Query<(&Team, &Health, &HitRadius, &Transform, Option<&FlightState>)>,
+    targets: Query<(
+        &Team,
+        &DamageState,
+        &HitRadius,
+        &Transform,
+        Option<&FlightState>,
+    )>,
     mut decoys: Query<(Entity, &mut Decoy)>,
     mut racks: Query<&mut Rack>,
     mut missiles: Query<(Entity, &mut Missile)>,
@@ -297,7 +304,7 @@ pub fn fly(
             Team::Enemy => (e.launch_speed, e.launch_turn_rate, e.launch_damage),
         };
         let (top_speed, turn_rate) = (weapon.speed * speed, weapon.turn_rate * turn);
-        let damage = weapon.damage * damage;
+        let (damage, source) = (weapon.damage * damage, Source::Missile(weapon.role));
         let from = missile.position;
         if let Some(target) = missile.target
             && let Some(burst) = decoys
@@ -350,6 +357,8 @@ pub fn fly(
                 attacker: missile.owner,
                 team: missile.team,
                 target,
+                source,
+                spot: Spot::At(from + way * share),
                 amount: damage,
             });
         }
@@ -367,6 +376,8 @@ pub fn fly(
                     attacker: missile.owner,
                     team: missile.team,
                     target: owner,
+                    source,
+                    spot: Spot::At(from + way * share),
                     amount,
                 });
             }
@@ -942,7 +953,7 @@ mod tests {
                 let world = fight.game.app.world_mut();
                 match end {
                     "despawned" => assert!(world.despawn(target)),
-                    "wreck" => world.get_mut::<Health>(target).unwrap().destroy(),
+                    "wreck" => world.get_mut::<DamageState>(target).unwrap().destroy(),
                     _ => fight.request(fight.player, Team::Player, target, 100.0),
                 }
                 // Two ticks. At 240 FPS only every second frame holds one.

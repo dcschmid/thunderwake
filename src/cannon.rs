@@ -8,8 +8,9 @@
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
-    combat::{self, DamageRequest, Health, HitRadius, Team},
+    combat::{self, DamageRequest, HitRadius, Source, Team},
     config::Tuning,
+    damage::{DamageState, Spot},
     enemy::Stick,
     flight::{FlightState, first_contact},
     input::Controls,
@@ -86,7 +87,7 @@ pub fn fire(
         Entity,
         &FlightState,
         &Team,
-        &Health,
+        &DamageState,
         &mut Cannon,
         Option<&Stick>,
     )>,
@@ -123,7 +124,7 @@ pub fn fly_shots(
     targets: Query<(
         Entity,
         &Team,
-        &Health,
+        &DamageState,
         &HitRadius,
         &Transform,
         Option<&FlightState>,
@@ -156,6 +157,8 @@ pub fn fly_shots(
                 attacker: shot.owner,
                 team: shot.team,
                 target,
+                source: Source::Gun,
+                spot: Spot::At(from + way * share),
                 amount: gun.damage,
             });
         }

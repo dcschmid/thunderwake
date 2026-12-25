@@ -252,8 +252,14 @@
         ],
     ),
     combat: (                       // shared by all aircraft and all weapons
-        player_health: 100.0,
+        player_health: 100.0,       // damage that the hull stands; without a hull the aircraft is lost
         enemy_health: 100.0,
+
+        // --- Parts: engines, wings, controls, fuel, avionics, weapons. So far only counted, nothing fails yet ---
+        part_damage: 2.0,           // what a hit costs the part it strikes; the hull always takes the damage itself
+        damaged_at: 0.7,            // a part with this share left is damaged ...
+        critical_at: 0.35,          // ... with this one critical, and with nothing left it has failed
+
         hit_radius: 10.0,           // sphere around the aircraft centre; the jets are 15 and 19 m long
 
         // --- Target selection and lock; how each missile locks on is in `profiles` ---

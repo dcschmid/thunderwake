@@ -11,8 +11,9 @@ use std::f32::consts::PI;
 use bevy::prelude::*;
 
 use crate::{
-    combat::{self, Health, Hit},
+    combat::{self, Hit},
     config::Tuning,
+    damage::DamageState,
     enemy::{Pilot, Squadron},
     flight::Player,
 };
@@ -127,7 +128,7 @@ pub fn judge(
     tuning: Res<Tuning>,
     mut encounter: ResMut<Encounter>,
     mut hits: MessageReader<Hit>,
-    player: Single<&Health, With<Player>>,
+    player: Single<&DamageState, With<Player>>,
     enemies: Query<(), With<Pilot>>,
 ) {
     let hit = hits.read().count() > 0;
@@ -152,7 +153,8 @@ mod tests {
         GameState,
         aircraft::Aircraft,
         cannon::Shot,
-        combat::{DamageRequest, Team, TestTargets, tests::Fight},
+        combat::{DamageRequest, Source, Team, TestTargets, tests::Fight},
+        damage::{Condition, Part, Spot},
         decoy::{Decoy, Dispenser},
         flight::{self, FlightState},
         hud,
@@ -409,6 +411,8 @@ mod tests {
                         attacker,
                         team,
                         target,
+                        source: Source::Script,
+                        spot: Spot::Only(Part::Hull),
                         amount: 500.0,
                     });
                 })
@@ -866,11 +870,11 @@ mod tests {
 
             // Everybody is somewhere, and healthy or gone.
             let world = fight.game.app.world_mut();
-            let mut all = world.query::<(&FlightState, &Health, Option<&Pilot>)>();
-            for (flight, health, pilot) in all.iter(world) {
+            let mut all = world.query::<(&FlightState, &DamageState, Option<&Pilot>)>();
+            for (flight, state, pilot) in all.iter(world) {
                 assert!(flight.position.is_finite() && flight.velocity().is_finite());
-                assert!((0.0..=100.0).contains(&health.left()));
-                assert!(pilot.is_none() || health.alive(), "a wreck flies on");
+                assert!((0.0..=100.0).contains(&state.health()));
+                assert!(pilot.is_none() || state.alive(), "a wreck flies on");
             }
             let mut shots = world.query::<&Shot>();
             let sides = shots.iter(world).map(|shot| shot.team);
@@ -1053,6 +1057,9 @@ mod tests {
         chased: usize,
         struck: usize,
         bursts: (u32, usize),
+        /// What was struck, of which side, and the condition of the parts of the player at the end.
+        parts: Vec<(Team, Part)>,
+        worn: Vec<Condition>,
     }
 
     /// One encounter from the start to its end, at most five minutes.
@@ -1173,6 +1180,12 @@ mod tests {
         outcome.won = fight.stage() == Stage::Won;
         outcome.lost = fight.stage() == Stage::Lost;
         outcome.health = fight.health(fight.player).unwrap();
+        let state = fight.damage(fight.player);
+        let combat = &Tuning::default().combat;
+        let worn = state.parts().map(|(_, left)| Condition::of(left, combat));
+        outcome.worn = worn.skip(1).collect();
+        let hits = fight.log().hits.iter();
+        outcome.parts = hits.map(|hit| (hit.team, hit.part)).collect();
         outcome.shot_down = profile.enemies().len() - fight.encounter().left;
         let taken = fight
             .log()
@@ -1197,7 +1210,10 @@ mod tests {
     #[ignore = "prints how whole fights end, for tuning"]
     fn look_at_whole_fights() {
         const RUNS: u64 = 6;
+        // How often each part was struck in all of them, and how the parts of the player were at the end.
+        let parts = std::sync::Mutex::new(std::collections::BTreeMap::<String, usize>::new());
         std::thread::scope(|scope| {
+            let parts = &parts;
             let mut lines = Vec::new();
             for profile in PROFILES {
                 for person in PERSONS {
@@ -1206,6 +1222,16 @@ mod tests {
                             let all: Vec<_> = (0..RUNS)
                                 .map(|seed| whole_fight(aircraft, profile, person, seed))
                                 .collect();
+                            let mut parts = parts.lock().unwrap();
+                            for outcome in &all {
+                                for &(team, part) in &outcome.parts {
+                                    let own = if team == Team::Player { aircraft.id() } else { "enemy" };
+                                    *parts.entry(format!("{own} {part}")).or_default() += 1;
+                                }
+                                for condition in &outcome.worn {
+                                    *parts.entry(format!("{} parts {condition:?}", aircraft.id())).or_default() += 1;
+                                }
+                            }
                             let count = |of: fn(&Outcome) -> bool| all.iter().filter(|o| of(o)).count();
                             let mean = |of: fn(&Outcome) -> f32| {
                                 all.iter().map(of).sum::<f32>() / all.len() as f32
@@ -1241,5 +1267,6 @@ mod tests {
                 println!("{}", line.join().unwrap());
             }
         });
+        println!("parts: {:?}", parts.into_inner().unwrap());
     }
 }

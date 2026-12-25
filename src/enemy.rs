@@ -13,8 +13,9 @@ use bevy::{prelude::*, world_serialization::WorldInstanceReady};
 
 use crate::{
     aircraft::{self, Aircraft, Model, Pose},
-    combat::{Health, Team, combatant},
+    combat::{Team, combatant},
     config::{EnemyTuning, FlightTuning, Tuning},
+    damage::DamageState,
     flight::{self, FlightState, Player, Shown, max_turn_rate, wrap_angle},
     input::Controls,
     landmarks::Obstacle,
@@ -696,7 +697,7 @@ pub fn think(
     time: Res<Time>,
     tuning: Res<Tuning>,
     terrain: Res<Terrain>,
-    player: Option<Single<(Entity, &FlightState, &Health), With<Player>>>,
+    player: Option<Single<(Entity, &FlightState, &DamageState), With<Player>>>,
     mut enemies: Query<(&FlightState, &mut Pilot, &mut Stick, &Rack), Without<Player>>,
     missiles: Query<&Missile>,
     // How many attacked after the last tick.
@@ -1191,7 +1192,10 @@ pub mod tests {
             if how == "gone" {
                 air.world.despawn(air.player);
             } else {
-                air.world.get_mut::<Health>(air.player).unwrap().destroy();
+                air.world
+                    .get_mut::<DamageState>(air.player)
+                    .unwrap()
+                    .destroy();
             }
             for _ in 0..6 * 120 {
                 air.tick(default());
@@ -2038,7 +2042,7 @@ pub mod tests {
             if despawned {
                 air.world.despawn(player);
             } else {
-                air.world.get_mut::<Health>(player).unwrap().destroy();
+                air.world.get_mut::<DamageState>(player).unwrap().destroy();
             }
             let before = air.shots();
             for _ in 0..20 * 120 {

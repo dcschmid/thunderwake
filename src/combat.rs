@@ -1,9 +1,9 @@
 //! Teams, health and damage. Whatever takes part in the fight carries the components of `combatant`.
 //!
-//! There is one way to lose health to an attack: a `DamageRequest`. `apply_damage` checks it and
-//! answers each accepted one with a `Hit`. The `Hit` that leaves no health is the destruction. It
-//! happens once per aircraft, and `remove_destroyed` acts on it in the same tick. Effects, sounds and
-//! instruments only read `Hit`, they never change health.
+//! There is one way to do damage in an attack: a `DamageRequest`. `apply_damage` checks it, takes it from the
+//! `DamageState` of the target and answers each accepted one with a `Hit`. The `Hit` that leaves no health is
+//! the destruction. It happens once per aircraft, and `remove_destroyed` acts on it in the same tick. A part
+//! in a new condition is a `ConditionChanged`. Effects, sounds and instruments only read, they never do damage.
 //!
 //! Order within a tick: `flight::fly`, `enemy::think`, `enemy::fly`, `cannon::fire`, `cannon::fly_shots`,
 //! `missile::enemies_launch`, `decoy::enemies_release`, `missile::fly`, `decoy::drift`, `apply_damage`, `remove_destroyed`, `target::track`, `encounter::judge`. So a shot sees where everybody is now and
@@ -16,13 +16,14 @@ use crate::{
     aircraft::Aircraft,
     cannon::{self, Cannon, Shot},
     config::{CombatTuning, Tuning},
+    damage::{Condition, DamageState, Part, Spot},
     decoy::{self, Decoy, Dispenser},
     encounter::{self, Encounter},
     enemy::{self, Squadron},
     flight::{self, Crashed, FlightState, Player},
     hud,
     missile::{self, Impact, Missile, Rack},
-    profile::AircraftProfile,
+    profile::{AircraftProfile, Role},
     stores,
     target::{self, Targeting},
 };
@@ -31,27 +32,6 @@ use crate::{
 pub enum Team {
     Player,
     Enemy,
-}
-
-/// Never negative. Who has none left is destroyed and no longer a target. There is no second flag
-/// for that, so the two cannot contradict each other.
-#[derive(Component, Clone, Copy, PartialEq, Debug)]
-pub struct Health(f32);
-
-impl Health {
-    pub fn left(self) -> f32 {
-        self.0
-    }
-
-    /// Only the living can be selected as a target or be hit.
-    pub fn alive(self) -> bool {
-        self.0 > 0.0
-    }
-
-    /// For an end without an attacker, such as flying into a mountain.
-    pub fn destroy(&mut self) {
-        self.0 = 0.0;
-    }
 }
 
 /// Radius in metres of the sphere around the aircraft centre that counts as a hit. A sphere, because
@@ -65,14 +45,14 @@ pub fn combatant(
     team: Team,
     profile: &AircraftProfile,
     t: &CombatTuning,
-) -> (Team, Health, HitRadius, Cannon, Rack, Dispenser) {
+) -> (Team, DamageState, HitRadius, Cannon, Rack, Dispenser) {
     let (health, missiles, decoys) = match team {
         Team::Player => (t.player_health, u32::MAX, profile.decoys),
         Team::Enemy => (t.enemy_health, t.enemy_missiles, t.enemy_decoys),
     };
     (
         team,
-        Health(health),
+        DamageState::new(profile.engine_count, health),
         HitRadius(t.hit_radius),
         Cannon::new(profile.gun),
         Rack::new(&profile.slots, missiles),
@@ -80,13 +60,24 @@ pub fn combatant(
     )
 }
 
-/// Somebody was hit and should lose health. Not valid until `apply_damage` has checked it.
+/// What has hit, as a class of this game.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    Gun,
+    Missile(Role),
+    /// Not a weapon: a script or a test.
+    Script,
+}
+
+/// Somebody was hit and should take damage. Not valid until `apply_damage` has checked it.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct DamageRequest {
     pub attacker: Entity,
     /// Side of the attacker. Sent along, because the attacker may be gone when its shot arrives.
     pub team: Team,
     pub target: Entity,
+    pub source: Source,
+    pub spot: Spot,
     pub amount: f32,
 }
 
@@ -97,6 +88,9 @@ pub struct Hit {
     pub target: Entity,
     /// Side of the target.
     pub team: Team,
+    pub source: Source,
+    /// What it has struck, apart from the hull.
+    pub part: Part,
     pub health_left: f32,
     /// Where the target was and how it moved. Still good when the target itself is gone.
     pub position: Vec3,
@@ -108,6 +102,18 @@ impl Hit {
     pub fn destroyed(&self) -> bool {
         self.health_left <= 0.0
     }
+}
+
+/// A part has become worse. Never for an aircraft that is lost: its end is `Hit::destroyed` or `Crashed`, and
+/// that says everything.
+#[derive(Message, Clone, Copy, PartialEq, Debug)]
+pub struct ConditionChanged {
+    pub target: Entity,
+    /// Side of the target.
+    pub team: Team,
+    pub part: Part,
+    pub from: Condition,
+    pub to: Condition,
 }
 
 /// Where an aircraft really is. The transform of a flying one is blended for the picture.
@@ -122,6 +128,7 @@ pub struct TestTargets(pub Vec<(Team, Transform)>);
 pub fn plugin(app: &mut App) {
     app.add_message::<DamageRequest>()
         .add_message::<Hit>()
+        .add_message::<ConditionChanged>()
         .add_message::<Impact>()
         .init_resource::<TestTargets>()
         .init_resource::<Targeting>()
@@ -173,12 +180,15 @@ pub fn plugin(app: &mut App) {
 }
 
 fn apply_damage(
+    tuning: Res<Tuning>,
     mut requests: MessageReader<DamageRequest>,
-    mut targets: Query<(&Team, &mut Health, &Transform, Option<&FlightState>)>,
+    mut targets: Query<(&Team, &mut DamageState, &Transform, Option<&FlightState>)>,
     next_state: Res<NextState<GameState>>,
     encounter: Option<Res<Encounter>>,
     mut hits: MessageWriter<Hit>,
+    mut changes: MessageWriter<ConditionChanged>,
 ) {
+    let t = &tuning.combat;
     // A frame may hold several ticks. When the flight has ended in one, the fight is over as well. After a
     // victory the last shots of the enemies are still in the air and must not turn it into a defeat.
     let decided = encounter.is_some_and(|encounter| encounter.over());
@@ -188,27 +198,46 @@ fn apply_damage(
     }
     for request in requests.read() {
         // The target may have disappeared since the shot was fired.
-        let Ok((&team, mut health, place, flight)) = targets.get_mut(request.target) else {
+        let Ok((&team, mut state, place, flight)) = targets.get_mut(request.target) else {
             continue;
         };
         let friendly = team == request.team || request.target == request.attacker;
         let sound = request.amount.is_finite() && request.amount > 0.0;
-        if friendly || !sound || !health.alive() {
+        if friendly || !sound || !state.alive() {
             continue;
         }
-        health.0 = (health.0 - request.amount).max(0.0);
         // The transform of a flying aircraft is blended for the picture, its state is the truth.
-        let (position, velocity) = flight.map_or((place.translation, Vec3::ZERO), |flight| {
-            (flight.position, flight.velocity())
-        });
+        let (position, velocity, facing) = flight
+            .map_or((place.translation, Vec3::ZERO, place.rotation), |flight| {
+                (flight.position, flight.velocity(), flight.facing())
+            });
+        let from = |point: Vec3| facing.inverse() * (point - position);
+        let before = state.clone();
+        let Some(part) = state.take(request.spot, from, request.amount, t) else {
+            warn!("no hit: {team:?} has no {:?}", request.spot);
+            continue;
+        };
+        let target = request.target;
         hits.write(Hit {
             attacker: request.attacker,
-            target: request.target,
+            target,
             team,
-            health_left: health.0,
+            source: request.source,
+            part,
+            health_left: state.health(),
             position,
             velocity,
         });
+        if state.alive() {
+            let new = state.changes(&before, t);
+            changes.write_batch(new.map(|(part, from, to)| ConditionChanged {
+                target,
+                team,
+                part,
+                from,
+                to,
+            }));
+        }
     }
 }
 
@@ -216,18 +245,18 @@ fn apply_damage(
 fn remove_destroyed(
     mut commands: Commands,
     mut hits: MessageReader<Hit>,
-    mut player: Single<(Entity, &mut FlightState, &mut Health), With<Player>>,
+    mut player: Single<(Entity, &mut FlightState, &mut DamageState), With<Player>>,
     mut crashed: MessageWriter<Crashed>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    let (player, state, health) = &mut *player;
+    let (player, state, damage) = &mut *player;
     for hit in hits.read().filter(|hit| hit.destroyed()) {
         if hit.target == *player {
             flight::crash(
                 hit.position,
                 false,
                 state,
-                health,
+                damage,
                 &mut crashed,
                 &mut next_state,
             );
@@ -261,12 +290,14 @@ pub fn reset(
     mut targeting: ResMut<Targeting>,
     mut requests: ResMut<Messages<DamageRequest>>,
     mut hits: ResMut<Messages<Hit>>,
+    mut changes: ResMut<Messages<ConditionChanged>>,
     mut impacts: ResMut<Messages<Impact>>,
     player: Single<Entity, With<Player>>,
     others: Query<Entity, (With<Team>, Without<Player>)>,
 ) {
     requests.clear();
     hits.clear();
+    changes.clear();
     impacts.clear();
     *targeting = default();
     if let Some(mut encounter) = encounter {
@@ -412,6 +443,8 @@ pub mod tests {
                 attacker,
                 team,
                 target,
+                source: Source::Script,
+                spot: Spot::Only(Part::Hull),
                 amount,
             });
         }
@@ -428,8 +461,8 @@ pub mod tests {
         }
 
         pub fn health(&self, entity: Entity) -> Option<f32> {
-            let health = self.game.app.world().get::<Health>(entity);
-            health.map(|health| health.left())
+            let state = self.game.app.world().get::<DamageState>(entity);
+            state.map(DamageState::health)
         }
 
         pub fn log(&self) -> &Log {
@@ -691,6 +724,8 @@ pub mod tests {
                             attacker: Entity::PLACEHOLDER,
                             team,
                             target,
+                            source: Source::Script,
+                            spot: Spot::Only(Part::Hull),
                             amount,
                         }
                     }));

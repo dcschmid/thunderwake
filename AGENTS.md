@@ -47,7 +47,8 @@ is not part of the repository.
 | `src/flight.rs` | `FlightState`, the one truth about the flight, and the crash |
 | `src/input.rs` | keyboard and gamepad to `Controls` (held) and `Actions` (pressed) |
 | `src/profile.rs` | what each aircraft is and carries, its slots, and the values of every weapon; checks them when the file is read |
-| `src/combat.rs` | teams, health, damage, destruction, reset; order of the fight within a tick |
+| `src/combat.rs` | teams, damage, destruction, reset; order of the fight within a tick |
+| `src/damage.rs` | `DamageState`: how intact each part of an aircraft is, and which part a hit strikes |
 | `src/cannon.rs` | rate of fire, shots, hits |
 | `src/target.rs` | choosing a target, the lock of the selected missile and what is in its way; `Targeting::locked` for guided weapons |
 | `src/enemy.rs` | enemies: the pilot, its phases, its attacks and its `Stick`, their start places and colour |
@@ -77,6 +78,9 @@ is not part of the repository.
 - **A missile is dangerous as long as it `chases`.** Warnings, sounds and pilots ask `Missile::chases(entity)`. A burst of flares takes that away from one
   missile for good, and `missile::fly` alone decides what the explosion beside the burst still costs.
 - **One way to do damage:** write a `DamageRequest`. `Hit` is the answer. Effects, sound and instruments read `Hit` and never change health.
+- **The `DamageState` is the truth about damage**, the same for the player and for enemies. Health is what is left of its hull and is stored nowhere else. A hit costs the hull the
+  damage of the weapon, and the part on that side `part_damage` times as much. Only the hull ends an aircraft. A part in a new condition is one `ConditionChanged`, but never for an
+  aircraft that is lost: that is `Hit::destroyed` or `Crashed`. Ask for parts with `parts()`, because the F-16 has one engine and the F-14 two.
 - **One outcome, one effect, one sound.** The last `Hit` of an enemy is its explosion; the end of the player is always `Crashed`, never a `Hit`. Ask for
   `hit.target`, not for the team, to know whether it was the player.
 - **Every sound ends by itself.** A `Voice` counts its own time and there are at most four of a kind, because without a sound device Bevy plays and

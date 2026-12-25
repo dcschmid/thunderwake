@@ -3,8 +3,8 @@
 Inserted between Sprint 04 (`v0.0.4`) and Sprint 05 at Daniel's request. Not to be confused with package 04.5 of Sprint 04, the enemies that fly. The packages of
 this sprint are 04.5.1 to 04.5.9, their versions 0.0.5-dev.45.1 to 0.0.5-dev.45.9. Sprint 05 stays `v0.0.5`.
 
-Status: **04.5.1 to 04.5.3 done** (aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares). Daniel approved 04.5.2 and 04.5.3 on 2026-12-25;
-no playtest by a person is on record for any of the three.
+Status: **04.5.1 to 04.5.4 done** (aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged). Daniel approved 04.5.2, 04.5.3 and
+04.5.4 on 2026-12-25; no playtest by a person is on record for any of the four.
 
 ## Kickoff: what is there
 
@@ -402,3 +402,115 @@ The simulated player never chooses a missile. It uses them in the order in which
 | `Aim`, `Targeting::locked()` | the place for a lock that broken avionics refuse (04.5.5) |
 
 **Next:** 04.5.4, when Daniel hands it over.
+
+## 04.5.4 Component-based damage model
+
+Every aircraft now has parts that can be damaged. The game keeps count of them, but nothing in a normal flight shows it yet: the flight stays as it is until 04.5.5, smoke and fire come with
+04.5.6, warnings with 04.5.7.
+
+### What was there
+
+| Subject | Before | Now |
+|---|---|---|
+| Health | component `Health` with one number | gone; `DamageState::health()` is read from the hull |
+| Way of a hit | `DamageRequest`, `combat::apply_damage`, `Hit` | the same, and each of them also knows the part and what kind of weapon it was |
+| Where something was hit | not known, a sphere around the centre | the same sphere, and the side of it that the weapon touched |
+| End of an aircraft | `Hit::destroyed`, for the player `flight::crash` and `Crashed` | the same |
+| Encounter | asks whether the player is alive and how many enemies are left | the same |
+
+### The parts
+
+`src/damage.rs` holds the `DamageState`, one for each aircraft, the player and enemies alike: `Hull`, `Engine` 1 and 2, `Wing` left and right, `ControlSurfaces`, `FuelSystem`, `Avionics` and
+`WeaponSystem`. The number of engines comes from the profile, so the F-14 has nine parts and the F-16 eight. Each one has an integrity from 0 to 1.
+
+| Left | Condition |
+|---|---|
+| above 0.70 | Healthy |
+| above 0.35, up to 0.70 | Damaged |
+| above 0, up to 0.35 | Critical |
+| 0 | Failed |
+
+**What a hit strikes** depends only on the side from which it arrives, seen along the flight path. The regions are coarse and made up, they are no map of a real aircraft. The drawn lean and
+rolls do not count, as everywhere in the fight.
+
+| Side | Part |
+|---|---|
+| behind | the engine on that side, the only one of the F-16; from a little above the control surfaces |
+| ahead | avionics, from below the weapon system |
+| left, right | the wing |
+| below | fuel system |
+| above, and whatever makes no sense | the hull alone |
+
+**What it costs.** The hull takes the damage of the weapon, exactly as before, and the part takes `part_damage` times as much, which is twice. So a fight takes as long as in 04.5.3, and a part
+that is struck again and again fails before the aircraft is lost. Without its hull an aircraft is lost, without any other part it flies on.
+
+**What is told.** A part in another condition is one `ConditionChanged` with the old and the new one. Nothing is said while the condition stays the same, and nothing about an aircraft that is
+lost, because its end already says everything.
+
+New values in the section `combat` of `tuning.ron`: `part_damage`, `damaged_at`, `critical_at`. A file without them is refused, so **a changed `tuning.ron` of 04.5.3 does not work any more**.
+
+### For tests only
+
+The command `damage` of the scripts takes a part as its last word: `damage enemy player 40 engine1`. It hurts this part and nothing else. A part that the aircraft does not have is reported and
+nothing happens. There is no key and no button for it. `tools/component_damage.txt` goes through all of it with either jet.
+
+### Left out on purpose
+
+- **Consequences for flight, lock and weapons:** 04.5.5. A test holds that a flight with every part failed is the same as an undamaged one.
+- **Anything on the screen:** 04.5.6 and 04.5.7. They can read `DamageState::parts()` and `ConditionChanged`.
+- **An own number for each hit:** a shot or missile ends with its hit, and a message is read once. That already makes it count once.
+
+### QA report of 04.5.4
+
+| | |
+|---|---|
+| Version | 0.0.5-dev.45.4, tag `v0.0.5-dev.45.4`; object IDs of the source in the [release record](release/0.0.5-dev.45.4.md) |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop; program of the archive (release build) |
+| Baseline | `v0.0.5-dev.45.3`, `12964be` |
+
+| ID | Expected | Evidence | Result |
+|---|---|---|---|
+| D01 | A test hit on hull, engine, wing, controls, fuel, avionics or weapons changes this part | tests `every_part_can_be_hurt_alone_on_both_sides`, `each_side_has_its_parts`, `weapons_strike_what_is_on_their_side`, `a_hit_costs_the_hull_what_the_weapon_does_and_its_part_more`; real game with both jets | PASS |
+| D02 | 0 to 1, limits of the conditions, no hit counted twice, one end | tests `nothing_leaves_the_range_from_0_to_1`, `many_small_hits_add_up_to_what_they_should`, `the_condition_changes_at_its_limits_and_only_then`, `hits_at_the_same_moment_do_the_same_in_any_order`, `an_aircraft_that_is_lost_has_one_end_and_no_other_news`, and the older ones in `combat.rs`; real game | PASS |
+| D03 | Two engines in the F-14, one in the F-16, a wrong number is refused, a restart repairs everything | tests `an_aircraft_has_the_engines_of_its_profile`, `a_part_that_an_aircraft_does_not_have_cannot_be_hit`, `a_new_flight_begins_with_every_part_as_new`; real game with both jets | PASS |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings` | PASS |
+| `cargo test`: 275 tests, run in four parts at the same time | PASS, 268 passed, 7 ignored (five print measurements, two are long searches) |
+| Whole encounters, flight, attacks, missiles of enemies and flight values, printed by five simulations with the source of 04.5.3 and with this one | PASS, all lines identical |
+| Real game from the archive, 9 scripted flights: parts and 24 restarts (both jets), damage, encounter B and exchanged values (F-14), flares and encounter A (F-16) | PASS by the logs, no error in them |
+| Values exchanged during a flight: the file of 04.5.3, a changed one, one with `critical_at` above `damaged_at`, the good one again | PASS: the first and the third refused with the name of the value, the others used after the restart |
+| Entities after each of 24 restarts | PASS, always the same: 1692 with the F-14 and 1681 with the F-16, 17 of them gamepads |
+| Pictures looked at | 6 of the final program, both jets and both views |
+| Playtest by a person, keyboard and camera by hand | **NOT RUN** |
+| Physical gamepad | **NOT RUN**, simulated events in the tests only |
+| Frame rate | **NOT RUN** |
+| Windows, Radeon 780M | **NOT RUN**, not available |
+
+**About the number of entities.** Every gamepad that the system has reported during a run is one entity and stays one, and another program on this machine was adding virtual ones. Without them the
+F-14 has 1675, one more than the 1674 of 04.5.3 counted in the same way at the same time. That one is the new message.
+
+**What is struck in whole fights.** Counted in the 72 simulated encounters, `look_at_whole_fights` prints it. Enemies were hit 799 times: engine 471, wings 178, control surfaces 68, hull 32,
+fuel system 27, weapon system 18, avionics 5. The player shoots from behind most of the time, so the engine leads. The player was hit 26 times in all of them together, and no part
+got worse than `Damaged`.
+
+### Open points
+
+- **Decided by Daniel on 2026-12-25, for 04.5.5:** with so few hits on the player, damage would hardly ever be felt in a normal fight. So hits will cost the parts of the player more, and enemies
+  will not hit more often: the fights stay as hard as they are. The value is chosen in 04.5.5, when something follows from damage and it can be tried.
+- **Idea of Daniel for later: levels of difficulty**, from beginners to experts. They are in none of the sprint packages. Agreed on for Sprint 08 with the main menu, because they need a
+  selection. Most of the values are already there: the section `enemy` and what a hit costs the hull and the parts of the player.
+- The open points of 04.5.3 remain: roles and Phoenix, N and the lock, the variants, the names of the weapons.
+
+### For 04.5.5
+
+| Name | Use |
+|---|---|
+| `DamageState::parts()` | how intact each part is; the values of the flight can be scaled from it in every tick, always from the undamaged ones |
+| `Condition::of` | the step a part is in, with the limits of `tuning.ron` |
+| `FlightState::step` | the one place where everybody flies; it gets its values from outside |
+| `damage FROM TO AMOUNT PART` | hurts one part in a script |
+
+**Next:** 04.5.5, when Daniel hands it over.
