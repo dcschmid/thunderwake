@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:?usage: tools/package_linux.sh OUTPUT_FOLDER}
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 | tr + .)
 name=Thunderwake_${version}_linux-x86_64
 
 cargo fetch --locked

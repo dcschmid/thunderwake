@@ -93,7 +93,7 @@ fn show_title(mut commands: Commands, assets: Res<AssetServer>) {
         .with_children(|screen| {
             screen.spawn(text("THUNDERWAKE", "fonts/B612Mono-Bold.ttf", 64.0, 1.0));
             screen.spawn(text(
-                concat!("v", env!("CARGO_PKG_VERSION"), "   preparing flight"),
+                &format!("v{}   preparing flight", crate::version()),
                 "fonts/B612Mono-Regular.ttf",
                 17.0,
                 0.6,

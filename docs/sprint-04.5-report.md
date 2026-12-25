@@ -1,11 +1,11 @@
 # Sprint 04.5 report: Advanced Damage Model & Authentic Aircraft Armament
 
 Inserted between Sprint 04 (`v0.0.4`) and Sprint 05 at Daniel's request. Not to be confused with package 04.5 of Sprint 04, the enemies that fly. The packages of
-this sprint are 04.5.1 to 04.5.9, their versions 0.0.5-dev.45.1 to 0.0.5-dev.45.9. Sprint 05 stays `v0.0.5`.
+this sprint are 04.5.1 to 04.5.9, their versions 0.0.5-dev.45.1 to 0.0.5-dev.45.9. The sprint was released as `v0.0.4.5`. Sprint 05 stays `v0.0.5`.
 
-Status: **04.5.1 to 04.5.9 built and checked, the sprint waits for the rest of Daniel's playtest.** It has aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged, what damage does to
+Status: **04.5.1 to 04.5.9 built and checked, released internally as [`v0.0.4.5`](release/0.0.4.5.md) on 2026-12-25 at Daniel's request.** It has aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged, what damage does to
 flight, weapons and lock, what damage looks like, warnings with a list of the systems, a way back above the runway, a seat, and one end for each flight. All nine are committed at Daniel's request. Daniel approved
-04.5.2, 04.5.3 and 04.5.4 on 2026-12-25 and flew the F-14 of 04.5.9 in free flight on the same day: everything still fits. A fight, damage and the F-16 are not flown by a person on record. The whole matrix, the risks and the final acceptance are in the [last section](#0459-balancing-performance-and-final-check-of-the-sprint).
+04.5.2, 04.5.3 and 04.5.4 on 2026-12-25 and flew the F-14 of 04.5.9 in free flight on the same day: everything still fits. **No flight of a person in a fight, with damage or with the F-16 is on record**, so these stay open points. The whole matrix, the risks and the final acceptance are in the [last section](#0459-balancing-performance-and-final-check-of-the-sprint).
 
 ## Kickoff: what is there
 
@@ -1183,3 +1183,11 @@ Written before Daniel's first flight. That flight answers the first line of the 
 - The Radeon 780M and Windows do not block the internal approval if Daniel accepts them as open. They block the alpha in Sprint 12.
 
 **Next:** the rest of Daniel's playtest and the decision. Sprint 05 only after that.
+
+## Mini-release v0.0.4.5
+
+Start: `main` at `66e3f8b`, the commit of 0.0.5-dev.45.9, working tree clean. Daniel asked for the release on 2026-12-25, after the free flight with the F-14 and without a separate word on the lines 2 to 8 of the acceptance above.
+The number is 0.0.4.5, as the sprint is called, and `v0.0.5` stays free for Sprint 05. No rule, value or asset of the game was changed, only how the version is written: Cargo allows three numbers, so `Cargo.toml` says `0.0.4+5`, and the
+window title, the loading screen and the archive make 0.0.4.5 of it. Build, archive, hashes, checks and open points: [release record](release/0.0.4.5.md).
+
+**Status: released internally.** How damage, warnings, the runway, the seat, the encounters and the F-16 play for a person stays open.

@@ -65,6 +65,11 @@ impl GameState {
     }
 }
 
+/// Cargo allows three numbers only, so a fourth one stands behind a plus there: 0.0.4+5 is 0.0.4.5.
+pub fn version() -> String {
+    env!("CARGO_PKG_VERSION").replace('+', ".")
+}
+
 fn main() {
     let options = capture::Options::from_args();
     let mut app = App::new();
@@ -77,12 +82,7 @@ fn main() {
             })
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: concat!(
-                        "THUNDERWAKE v",
-                        env!("CARGO_PKG_VERSION"),
-                        " — Flight Prototype"
-                    )
-                    .into(),
+                    title: format!("THUNDERWAKE v{} — Flight Prototype", version()),
                     resolution: options.resolution.into(),
                     present_mode: if options.vsync {
                         PresentMode::AutoVsync

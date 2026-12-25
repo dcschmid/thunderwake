@@ -1,6 +1,6 @@
-# THUNDERWAKE 0.0.5-dev.45.9
+# THUNDERWAKE 0.0.4.5
 
-Internal development build, not a public release. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast, alone or against
+Internal pre-alpha, not a public release. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast, alone or against
 enemies that shoot back. There are no missions, no menu and no music yet.
 
 ## Start
