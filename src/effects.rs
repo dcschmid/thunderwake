@@ -18,6 +18,7 @@ use crate::{
     cannon::Shot,
     combat::{Hit, Team},
     config::Tuning,
+    damage::DamageState,
     decoy::Decoy,
     enemy::{AimLight, Pilot},
     environment::{PuffMaterial, PuffSettings, puff_mesh},
@@ -28,6 +29,7 @@ use crate::{
     stores::look,
     terrain::noise,
     textures::NoiseTexture,
+    wear::Plume,
 };
 
 /// The burner light hangs this far behind and above the nozzles.
@@ -40,6 +42,8 @@ pub struct Flame {
     length: f32,
     /// Keeps two engines from flickering alike.
     seed: f32,
+    /// Which one it belongs to, counted like `Part::Engine`.
+    engine: usize,
 }
 /// Holds the intensity at full afterburner.
 #[derive(Component)]
@@ -63,7 +67,8 @@ pub struct EffectAssets {
     flames: Vec<(Handle<Mesh>, f32)>,
     flame: Handle<StandardMaterial>,
     glow: Handle<Mesh>,
-    nozzle: Handle<StandardMaterial>,
+    /// One for each engine, because one of them may have failed.
+    nozzles: [Handle<StandardMaterial>; 2],
     ribbon: Handle<StandardMaterial>,
     tracer: Handle<Mesh>,
     tracer_material: Handle<StandardMaterial>,
@@ -91,6 +96,33 @@ impl EffectAssets {
         let all = Visual::MISSILES.iter();
         let known = all.zip(&self.missiles).find(|(known, _)| **known == visual);
         known.expect("`Profiles::read` refuses others").1
+    }
+
+    /// Something that has come off an aircraft with this velocity. It falls behind and is gone soon.
+    pub fn piece(
+        &self,
+        position: Vec3,
+        velocity: Vec3,
+        size: f32,
+        random: &mut Random,
+    ) -> impl Bundle + use<> {
+        let mut any = || random.range(-1.0..1.0);
+        let out = Vec3::new(any(), any() + 0.5, any()) * 13.0;
+        let scale = random.range(0.25..0.7) * size;
+        (
+            Blast {
+                age: 0.0,
+                life: random.range(0.8..1.6),
+                velocity: velocity * random.range(0.72..0.88) + out,
+                gravity: 22.0,
+                scale: (scale, 0.6 * scale),
+                puff: None,
+            },
+            Mesh3d(self.debris.clone()),
+            MeshMaterial3d(self.debris_material.clone()),
+            Transform::from_translation(position).with_scale(Vec3::splat(scale)),
+            NotShadowCaster,
+        )
     }
 }
 
@@ -161,10 +193,12 @@ pub fn setup(
             ..default()
         }),
         glow: meshes.add(Circle::new(0.41)),
-        nozzle: materials.add(StandardMaterial {
-            base_color: Color::BLACK,
-            unlit: true,
-            ..default()
+        nozzles: [(); 2].map(|_| {
+            materials.add(StandardMaterial {
+                base_color: Color::BLACK,
+                unlit: true,
+                ..default()
+            })
         }),
         ribbon: materials.add(StandardMaterial {
             unlit: true,
@@ -311,14 +345,16 @@ pub fn fit_to_model(
         };
         match name.as_str() {
             "anchor_nozzle" | "anchor_nozzle_l" | "anchor_nozzle_r" => {
+                let engine = usize::from(name.ends_with("_r"));
                 nozzles.push(place.translation);
-                commands.spawn(trail(entity, TrailKind::Engine));
+                commands.spawn(trail(entity, TrailKind::Engine(engine)));
                 commands.entity(entity).with_children(|nozzle| {
                     for (mesh, length) in &effects.flames {
                         nozzle.spawn((
                             Flame {
                                 length: *length,
                                 seed: length + place.translation.x * 3.0,
+                                engine,
                             },
                             Mesh3d(mesh.clone()),
                             MeshMaterial3d(effects.flame.clone()),
@@ -328,7 +364,7 @@ pub fn fit_to_model(
                     }
                     nozzle.spawn((
                         Mesh3d(effects.glow.clone()),
-                        MeshMaterial3d(effects.nozzle.clone()),
+                        MeshMaterial3d(effects.nozzles[engine].clone()),
                         Transform::from_xyz(0.0, 0.0, -0.6),
                         NotShadowCaster,
                     ));
@@ -402,7 +438,8 @@ fn flame_mesh(radius: f32, hot: Vec3, cool: Vec3, diamonds: f32) -> Mesh {
 /// Afterburner, vapour and blinking lights.
 pub fn animate(
     time: Res<Time>,
-    aircraft: Single<&Shown, With<Player>>,
+    tuning: Res<Tuning>,
+    aircraft: Single<(&Shown, &DamageState), With<Player>>,
     mut effects: ResMut<EffectAssets>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut puffs: ResMut<Assets<PuffMaterial>>,
@@ -417,8 +454,12 @@ pub fn animate(
     let clock = time.elapsed_secs();
     let ease = |rate: f32| 1.0 - (-rate * dt).exp();
 
-    let burner = aircraft.afterburner;
+    let (aircraft, damage) = *aircraft;
+    // A failed engine is dark, and a damaged one burns less.
+    let output = [0, 1].map(|engine| damage.engine(engine, &tuning.combat));
+    let full_burner = aircraft.afterburner;
     for (flame, mut transform, mut visibility) in &mut parts.p0() {
+        let burner = full_burner * output[flame.engine];
         visibility.set_if_neq(if burner > 0.02 {
             Visibility::Inherited
         } else {
@@ -428,12 +469,16 @@ pub fn animate(
         let width = 0.75 + 0.25 * burner;
         transform.scale = Vec3::new(width, width, (flame.length * burner * flicker).max(0.01));
     }
+    let power = damage.power(&tuning.combat);
     for (full, mut light) in &mut lights {
-        light.intensity = burner * full.0 * (1.0 + 0.15 * noise(Vec2::new(clock * 19.0, 4.0)));
+        light.intensity =
+            full_burner * power * full.0 * (1.0 + 0.15 * noise(Vec2::new(clock * 19.0, 4.0)));
     }
-    if let Some(mut nozzle) = materials.get_mut(&effects.nozzle) {
-        let heat = 0.10 + 0.9 * aircraft.throttle.powi(2) + 5.0 * burner;
-        nozzle.base_color = Color::linear_rgb(heat * 1.3, heat * 0.42, heat * 0.12);
+    for (nozzle, output) in effects.nozzles.iter().zip(output) {
+        if let Some(mut nozzle) = materials.get_mut(nozzle) {
+            let heat = output * (0.10 + 0.9 * aircraft.throttle.powi(2) + 5.0 * full_burner);
+            nozzle.base_color = Color::linear_rgb(heat * 1.3, heat * 0.42, heat * 0.12);
+        }
     }
 
     let supersonic = aircraft.speed > SPEED_OF_SOUND;
@@ -489,7 +534,7 @@ const STREAKS: usize = 46;
 #[derive(Clone, Copy)]
 enum TrailKind {
     WingTip,
-    Engine,
+    Engine(usize),
     /// Size and top speed, which are different for each kind.
     Missile {
         smoke: f32,
@@ -594,7 +639,8 @@ impl RibbonWriter {
 pub fn update_trails(
     mut commands: Commands,
     time: Res<Time>,
-    state: Single<&Shown, With<Player>>,
+    tuning: Res<Tuning>,
+    player: Single<(&Shown, &DamageState), With<Player>>,
     places: TransformHelper,
     camera: Single<&Transform, With<Rig>>,
     flight: Res<State<GameState>>,
@@ -602,6 +648,7 @@ pub fn update_trails(
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let dt = time.delta_secs();
+    let (state, damage) = *player;
     let burner = state.afterburner;
     let high = ((state.position.y - 1300.0) / 500.0).clamp(0.0, 1.0);
     for (entity, mut trail, mesh) in &mut trails {
@@ -631,9 +678,9 @@ pub fn update_trails(
                     state.speed,
                 )
             }
-            (TrailKind::Engine, Some(anchor)) => (
+            (TrailKind::Engine(engine), Some(anchor)) => (
                 Some(anchor.transform_point(Vec3::Z * (1.0 + 7.0 * burner))),
-                0.5 * high + 0.10 * burner,
+                (0.5 * high + 0.10 * burner) * damage.engine(engine as u32, &tuning.combat),
                 1.3 + 4.5 * high,
                 (0.5, 3.2),
                 state.speed,
@@ -1243,7 +1290,7 @@ pub fn update_explosions(
 /// Clears explosions, sounds and old trails for a fresh start.
 pub fn reset(
     mut commands: Commands,
-    leftovers: Query<Entity, Or<(With<Blast>, With<Flash>, With<Voice>)>>,
+    leftovers: Query<Entity, Or<(With<Blast>, With<Flash>, With<Voice>, With<Plume>)>>,
     mut trails: Query<(Entity, &mut Trail)>,
     mut effects: ResMut<EffectAssets>,
     kind: Res<Aircraft>,
@@ -1268,14 +1315,32 @@ pub fn reset(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
     use crate::combat::tests::{Fight, PLACE};
 
+    /// How hot each engine of the player looks, and how many of its flames are seen.
+    pub fn nozzles(world: &mut World) -> Vec<(f32, usize)> {
+        let mut flames = world.query::<(&Flame, &Visibility)>();
+        let flames: Vec<_> = flames.iter(world).map(|(f, v)| (f.engine, *v)).collect();
+        let effects = world.resource::<EffectAssets>();
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let engines = flames.iter().map(|(engine, _)| engine + 1).max().unwrap();
+        (0..engines)
+            .map(|engine| {
+                let nozzle = materials.get(&effects.nozzles[engine]).unwrap();
+                let lit = flames
+                    .iter()
+                    .filter(|(of, visibility)| *of == engine && *visibility != Visibility::Hidden);
+                (nozzle.base_color.to_linear().red, lit.count())
+            })
+            .collect()
+    }
+
     impl Fight {
-        fn count<C: Component>(&mut self) -> usize {
+        pub fn count<C: Component>(&mut self) -> usize {
             let world = self.game.app.world_mut();
             world.query::<&C>().iter(world).count()
         }
@@ -1454,7 +1519,7 @@ mod tests {
         world.init_resource::<Messages<Hit>>();
         world.insert_resource(State::new(GameState::Flying));
         let start = FlightState::start(&Tuning::default().flight);
-        world.spawn((Player, Shown::new(&start)));
+        world.spawn((Player, Shown::new(&start), DamageState::new(2, 100.0)));
         // An enemy: a second aircraft in the picture.
         world.spawn(Shown::new(&start));
         world.spawn((Rig::default(), Transform::from_xyz(0.0, 500.0, 60.0)));
@@ -1498,7 +1563,7 @@ mod tests {
         let (mut world, _) = sky();
         let node = world.spawn(Transform::from_xyz(0.0, 500.0, 0.0)).id();
         let trail = Trail {
-            kind: TrailKind::Engine,
+            kind: TrailKind::Engine(0),
             anchor: node,
             points: default(),
         };
@@ -1562,7 +1627,7 @@ mod tests {
             age: 0.5,
         };
         let trail = Trail {
-            kind: TrailKind::Engine,
+            kind: TrailKind::Engine(0),
             anchor: jet,
             points: [point].into(),
         };

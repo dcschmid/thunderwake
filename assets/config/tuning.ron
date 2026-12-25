@@ -358,6 +358,7 @@
         shadows: true,              // turning this off also removes the mountain shadows
         shadow_map_size: 2048,
         motion_blur: true,
+        damage_effects: 2,          // smoke, fire and pieces of damage: 2 = all, 1 = fewer, for slow graphics
     ),
     sound: (
         volume: 0.8,                // of everything, 0.0 = silent, 1.0 = loudest

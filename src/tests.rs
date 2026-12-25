@@ -71,6 +71,7 @@ impl Session {
             .init_resource::<ModelProblem>()
             .init_resource::<DiagnosticsStore>()
             .init_resource::<effects::EffectAssets>()
+            .init_resource::<wear::WearAssets>()
             .insert_resource(Terrain::flat(0.0))
             .add_systems(Startup, (camera::setup, hud::setup, sound::setup))
             .add_systems(
@@ -83,7 +84,7 @@ impl Session {
                     camera::toggle_mode,
                     flight::show,
                     camera::follow,
-                    stores::hang,
+                    (stores::hang, wear::show, wear::smoke, wear::shed).chain(),
                     effects::explode,
                     effects::draw_missiles,
                     effects::draw_decoys,

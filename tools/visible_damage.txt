@@ -1,0 +1,93 @@
+# Sprint 04.5.6: what damage looks like in the running game, with either jet (34 s).
+#   cargo run --release -- --aircraft f14 --size 1280x720 --script tools/visible_damage.txt --out screenshots/damage_f14
+#   cargo run --release -- --aircraft f16 --size 1280x720 --script tools/visible_damage.txt --out screenshots/damage_f16
+# Commands are explained in tools/tour.txt. `state` prints how many plumes of smoke or fire there are, how many puffs they have
+# together, and how many pieces are in the air. The target only stands there as the one who does the damage. The F-16 has no
+# engine2, and the game says so once.
+
+0     help
+0     input 0 0 0 0
+0     target -1085 900 3000 0
+0     pose  -1385 900 5700 0 190
+0.8   shot  00_whole
+0.8   state whole                    # no plumes
+
+# Damaged: holes and soot, no smoke yet
+1     damage enemy player 40 hull
+1     damage enemy player 40 engine1
+1     damage enemy player 40 engine2
+1     damage enemy player 40 left_wing
+1     damage enemy player 40 right_wing
+1     damage enemy player 40 controls
+1     damage enemy player 40 fuel
+1     damage enemy player 40 avionics
+1     damage enemy player 40 weapons
+2     shot  01_damaged
+2     state damaged                  # no plumes, no pieces
+
+# One engine: smoke, then fire and a dark nozzle. The second engine of the F-14 burns on.
+2.1   damage enemy player 30 engine1
+2.2   shot  02_pieces
+2.2   state pieces                   # 3 pieces
+4     shot  03_engine_critical
+4     state engine_critical          # 1 plume
+4.1   damage enemy player 40 engine1
+6     shot  04_engine_failed
+6     state engine_failed            # 2 plumes: fire and black smoke
+
+# A wing: it burns too, and its flap is gone
+6.1   damage enemy player 100 left_wing
+8     shot  05_wing_failed
+8     state wing_failed              # 4 plumes, which is the limit of one aircraft
+8.1   camera
+9.5   shot  06_overview
+9.6   camera
+11    pause
+11.1  state paused
+11.8  shot  07_paused
+11.8  state still_paused             # the same numbers
+11.9  pause
+
+# As new
+12    restart
+12.1  shot  08_restarted
+12.1  state restarted                # no plumes, no pieces, as many entities as in the beginning
+12.3  pose  -1385 900 5700 0 190
+
+# Leaking fuel is pale, and what does not burn sparks
+12.6  damage enemy player 70 fuel
+14.4  shot  09_leak
+14.4  state leak                     # 1 plume
+14.5  damage enemy player 100 avionics
+14.5  damage enemy player 100 weapons
+14.5  damage enemy player 100 controls
+15.6  shot  10_sparks
+15.9  shot  11_sparks
+15.9  state sparks                   # 4 plumes
+16    input 1 0 0 0
+18    shot  12_turning
+18.1  input 0 0 0 0
+
+# An enemy: seen from behind, through its own smoke
+19    restart
+19    enemy -1385 905 5450 0
+19.1  pose  -1385 900 5700 0 190
+19.6  next_target
+19.7  damage player enemies 100 engine1
+19.7  damage player enemies 100 left_wing
+20.6  shot  13_enemy_ahead
+20.6  state enemy_ahead
+22    damage player enemies 500
+22.2  shot  14_enemy_destroyed
+26    state enemy_gone               # no plumes
+
+# Down in flames: the smoke ends with the aircraft
+26.1  pose  -1385 90 5700 0 190
+26.2  damage enemy player 100 engine1
+27.4  input 0 -1 0 0
+31.5  state crashed                  # no plumes
+31.5  input 0 0 0 0
+31.6  restart
+33    shot  15_as_new
+33    state as_new
+34    quit

@@ -1,4 +1,4 @@
-# THUNDERWAKE 0.0.5-dev.45.5
+# THUNDERWAKE 0.0.5-dev.45.6
 
 Internal development build, not a public release. You fly an F-14 Tomcat or an F-16 Fighting Falcon over a mountainous coast, alone or against
 enemies that shoot back. There are no missions, no menu and no music yet.
@@ -90,6 +90,8 @@ Each hit also damages what is on its side, on your aircraft and on that of an en
 | Avionics | locks take longer, at last none (`AVIONICS OFFLINE`); the cannon still works |
 | Weapons | the cannon fires more slowly, at last nothing leaves (`UNAVAILABLE`); flares always work |
 
+You can see it from outside: soot on what is damaged, smoke from what is badly damaged, fire or sparks where something has failed, and a pale trail of leaking fuel.
+
 R repairs everything.
 
 ## The two aircraft
@@ -106,7 +108,7 @@ the loudness, 0.0 is silent.
 
 - Played on Fedora 45 only. No Windows version yet.
 - Not tested: physical gamepads, Radeon 780M.
-- If the frame rate is too low, set `antialiasing: 1` in `assets/config/tuning.ron` and start again.
+- If the frame rate is too low, set `antialiasing: 1` and then `damage_effects: 1` in `assets/config/tuning.ron` and start again.
 - The game ends when the graphics memory is full. It needs about 1.1 GB at 1920x1080.
 - The aircraft and the encounter are chosen with an option only. There is no menu yet.
 - Only the fight can be heard: no engine, no wind, no music.

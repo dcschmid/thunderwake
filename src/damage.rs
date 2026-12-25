@@ -128,29 +128,39 @@ impl DamageState {
         self.parts[0].1 > 0.0
     }
 
+    /// `None` for a part that the aircraft does not have.
+    pub fn condition(&self, part: Part, t: &CombatTuning) -> Option<Condition> {
+        let mut parts = self.parts();
+        let (_, left) = parts.find(|(other, _)| *other == part)?;
+        Some(Condition::of(left, t))
+    }
+
     /// How much this part still does: 1 as new, 0 failed, in one step for each condition. A step can be felt
     /// and named, a slow fade could not. Nothing at all from a part that the aircraft does not have.
     pub fn output(&self, part: Part, t: &CombatTuning) -> f32 {
-        let mut parts = self.parts();
-        let left = parts.find(|(other, _)| *other == part);
-        left.map_or(0.0, |(_, left)| match Condition::of(left, t) {
-            Condition::Healthy => 1.0,
-            Condition::Damaged => t.damaged_output,
-            Condition::Critical => t.critical_output,
-            Condition::Failed => 0.0,
-        })
+        self.condition(part, t)
+            .map_or(0.0, |condition| match condition {
+                Condition::Healthy => 1.0,
+                Condition::Damaged => t.damaged_output,
+                Condition::Critical => t.critical_output,
+                Condition::Failed => 0.0,
+            })
     }
 
-    /// The same for all engines together. Nothing without fuel.
-    pub fn power(&self, t: &CombatTuning) -> f32 {
+    /// The same for one engine, and nothing without fuel.
+    pub fn engine(&self, number: u32, t: &CombatTuning) -> f32 {
         if self.fuel_time(t) == Some(0.0) {
             return 0.0;
         }
+        self.output(Part::Engine(number), t)
+    }
+
+    /// The mean of all engines.
+    pub fn power(&self, t: &CombatTuning) -> f32 {
         let engines = self.parts.iter().map(|(part, _)| *part);
-        let engines = engines.filter(|part| matches!(part, Part::Engine(_)));
-        let (count, sum) = engines.fold((0, 0.0), |(count, sum), engine| {
-            (count + 1, sum + self.output(engine, t))
-        });
+        let count = engines.filter(|part| matches!(part, Part::Engine(_)));
+        let count = count.count() as u32;
+        let sum: f32 = (0..count).map(|number| self.engine(number, t)).sum();
         sum / count.max(1) as f32
     }
 

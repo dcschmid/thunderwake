@@ -12,8 +12,10 @@ use bevy::{
 use crate::{
     combat::{Team, combatant},
     config::Tuning,
+    damage::{self, Side},
     effects, enemy,
     flight::{FlightState, Player, Shown},
+    wear,
 };
 
 /// The aircraft being flown, chosen with `--aircraft`. It selects the model and the flight values.
@@ -203,6 +205,23 @@ impl Part {
         })
     }
 
+    pub fn jet(&self) -> Entity {
+        self.jet
+    }
+
+    /// The part of the `DamageState` with which this one breaks off. Only what leaves a closed model behind.
+    pub fn lost_with(&self) -> Option<damage::Part> {
+        let side = if self.side < 0.0 {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        match self.surface {
+            Surface::Flaperon | Surface::Spoiler => Some(damage::Part::Wing(side)),
+            _ => None,
+        }
+    }
+
     /// The formulas of `docs/aircraft/animation-contract.md`.
     fn rotation(&self, pose: &Pose) -> Quat {
         let Pose {
@@ -251,7 +270,8 @@ pub fn setup(
             let scene = GltfAssetLabel::Scene(0).from_asset(aircraft.model());
             jet.spawn((Model, WorldAssetRoot(assets.load(scene))))
                 .observe(rig)
-                .observe(effects::fit_to_model);
+                .observe(effects::fit_to_model)
+                .observe(wear::fit);
         });
 }
 
@@ -293,7 +313,7 @@ pub fn rig(
 }
 
 /// `Aircraft` as a resource is the choice of the player. All others fly the same type.
-fn kind(player: bool, flown: Aircraft) -> Aircraft {
+pub fn kind(player: bool, flown: Aircraft) -> Aircraft {
     if player { flown } else { enemy::AIRCRAFT }
 }
 
@@ -360,7 +380,13 @@ pub mod tests {
 
     use super::*;
     use crate::{
-        config::asset_dir, environment::PuffMaterial, stores, stores::Store, textures::NoiseTexture,
+        GameState,
+        config::asset_dir,
+        damage::{DamageState, Spot},
+        environment::PuffMaterial,
+        stores,
+        stores::Store,
+        textures::NoiseTexture,
     };
 
     /// The real start-up and the real files, without window and GPU.
@@ -387,13 +413,15 @@ pub mod tests {
         .insert_resource(Tuning::built_in(aircraft))
         .init_resource::<ModelProblem>()
         .insert_resource(NoiseTexture(Handle::default()))
-        .add_systems(Startup, (setup, effects::setup).chain())
+        .insert_resource(State::new(GameState::Flying))
+        .add_systems(Startup, (setup, effects::setup, wear::setup).chain())
         .add_systems(
             Update,
             (
                 replace_broken_model,
                 animate,
                 stores::hang,
+                wear::show,
                 effects::animate,
             )
                 .chain(),
@@ -467,6 +495,37 @@ pub mod tests {
             }
             assert_eq!(entities(&mut app), before, "restarts leave nothing behind");
             assert_eq!(count::<Model>(&mut app), 1);
+        }
+    }
+
+    #[test]
+    fn a_failed_engine_is_dark_and_the_other_one_burns_on() {
+        for (aircraft, engines) in [(Aircraft::F14, 2), (Aircraft::F16, 1)] {
+            for failed in 0..engines {
+                let mut app = game(aircraft, asset_dir());
+                let world = app.world_mut();
+                let mut jets = world.query::<&mut DamageState>();
+                let mut damage = jets.single_mut(world).unwrap();
+                damage.take(Spot::Only(damage::Part::Engine(failed)), |p| p, 1e6, 1.0);
+                fly(&mut app, |s| s.afterburner = 1.0, 2);
+                let seen: Vec<_> = effects::tests::nozzles(app.world_mut());
+                assert_eq!(seen.len(), engines as usize);
+                for (engine, (heat, flames)) in seen.into_iter().enumerate() {
+                    let works = engine as u32 != failed;
+                    assert_eq!((heat > 1.0, flames), (works, if works { 2 } else { 0 }));
+                    assert!(works || heat == 0.0);
+                }
+                // As new again, both of them burn.
+                let world = app.world_mut();
+                let mut jets = world.query::<&mut DamageState>();
+                *jets.single_mut(world).unwrap() = DamageState::new(engines, 100.0);
+                app.update();
+                let seen = effects::tests::nozzles(app.world_mut());
+                assert!(
+                    seen.iter()
+                        .all(|(heat, flames)| *heat > 1.0 && *flames == 2)
+                );
+            }
         }
     }
 

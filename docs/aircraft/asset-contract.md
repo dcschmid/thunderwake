@@ -137,6 +137,8 @@ Both can be compared with the same scripted flight, see `tools/baseline_aircraft
 - **Missiles and pylons** are not in the GLB files. Their places are the `slots` of each aircraft in `tuning.ron`, in metres from the origin
   of the model, and `src/stores.rs` hangs simple shapes there as children of the scene. They were chosen for the looks of our models and are no plan of a
   real aircraft. After a change of the outline the test `nothing_floats_and_nothing_touches_the_aircraft` says whether they still fit.
+- **Damage** is not in the GLB files either. `src/wear.rs` lays soot over the triangles of `body`, `wing_*` and `stab_*` at made-up places, lets smoke rise from there, and hides `flaperon_*` or `spoiler_*`
+  when a wing fails. After a change of the outline the test `every_part_of_both_models_has_a_place_on_its_surface` says whether the places still fit.
 - **Loading** runs in the background behind the title screen. The model is rigged once, when it is complete.
 - **A missing or damaged file** is reported in the log and on the screen, and a plain pink dart takes its place. The flight goes
   on, and nothing is loaded a second time. A file that lacks one of the nodes above is flown as far as possible and reported

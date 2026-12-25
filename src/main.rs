@@ -27,6 +27,7 @@ mod terrain;
 #[cfg(test)]
 mod tests;
 mod textures;
+mod wear;
 
 use bevy::{
     asset::AssetEventSystems,
@@ -108,6 +109,7 @@ fn main() {
                 environment::setup,
                 landmarks::setup,
                 (aircraft::setup, effects::setup).chain(),
+                wear::setup,
                 camera::setup,
                 hud::setup,
                 sound::setup,
@@ -130,7 +132,7 @@ fn main() {
             effects::explode,
             aircraft::replace_broken_model,
             aircraft::animate,
-            stores::hang,
+            (stores::hang, wear::show, wear::smoke, wear::shed).chain(),
             effects::animate,
             effects::draw_missiles,
             effects::draw_decoys,

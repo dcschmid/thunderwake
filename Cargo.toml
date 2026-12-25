@@ -1,6 +1,6 @@
 [package]
 name = "thunderwake"
-version = "0.0.5-dev.45.5"
+version = "0.0.5-dev.45.6"
 edition = "2024"
 rust-version = "1.97.1"
 description = "THUNDERWAKE - cinematic 2.5D arcade flight prototype"

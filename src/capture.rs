@@ -27,6 +27,7 @@ use crate::{
     input::{self, Actions, Controls},
     missile::{Impact, Missile, Rack},
     target::{self, Aim, Lock, Targeting},
+    wear::{Piece, Plume},
 };
 
 pub struct Options {
@@ -342,6 +343,8 @@ fn run_script(
         Query<(), With<Shot>>,
         Query<(), With<Missile>>,
         Single<(&Rack, &Dispenser), With<Player>>,
+        Query<&Plume>,
+        Query<(), With<Piece>>,
     ),
     combatants: Query<(Entity, &Team, &DamageState, &HitRadius)>,
     mut targets: (
@@ -423,18 +426,30 @@ fn run_script(
                     let mut parts = state.parts().map(|(part, _)| part);
                     parts.find(|part| part.to_string() == wanted)
                 };
-                if let (Some((attacker, &team, ..)), Some((target, _, state, _))) =
-                    (find(1), find(2))
-                    && let Some(part) = part(state)
+                let everybody = words.get(2).is_some_and(|to| to == "enemies");
+                let targets: Vec<_> = if everybody {
+                    let all = combatants.iter();
+                    all.filter(|(_, team, ..)| **team == Team::Enemy).collect()
+                } else {
+                    find(2).into_iter().collect()
+                };
+                let hits: Vec<_> = targets
+                    .into_iter()
+                    .filter_map(|(target, _, state, _)| Some((target, part(state)?)))
+                    .collect();
+                if let Some((attacker, &team, ..)) = find(1)
+                    && !hits.is_empty()
                 {
-                    commands.write_message(DamageRequest {
-                        attacker,
-                        team,
-                        target,
-                        source: Source::Script,
-                        spot: Spot::Only(part),
-                        amount: number(3),
-                    });
+                    for (target, part) in hits {
+                        commands.write_message(DamageRequest {
+                            attacker,
+                            team,
+                            target,
+                            source: Source::Script,
+                            spot: Spot::Only(part),
+                            amount: number(3),
+                        });
+                    }
                 } else {
                     println!(
                         "[{at:6.2}] nobody or no such part there for: {}",
@@ -463,7 +478,7 @@ fn run_script(
             }
             // state LABEL: print where the aircraft is
             "state" => println!(
-                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} shots {} missiles {} + {} flares {} weapon {} {}{}{}",
+                "[{at:6.2}] {} {} pos {:.0} heading {:.0} speed {:.0} bank {:.0} throttle {:.2} burner {:.1} {:?} {:?} entities {} plumes {} puffs {} pieces {} shots {} missiles {} + {} flares {} weapon {} {}{}{}",
                 kind.id(),
                 words.get(1).map_or("", String::as_str),
                 aircraft.position,
@@ -475,6 +490,9 @@ fn run_script(
                 *mode,
                 state.get(),
                 counts.0.iter().count(),
+                counts.4.iter().count(),
+                counts.4.iter().map(Plume::puffs).sum::<usize>(),
+                counts.5.iter().count(),
                 counts.1.iter().count(),
                 counts.3.0.left(),
                 counts.2.iter().count(),

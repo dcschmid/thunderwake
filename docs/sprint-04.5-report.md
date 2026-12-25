@@ -3,8 +3,8 @@
 Inserted between Sprint 04 (`v0.0.4`) and Sprint 05 at Daniel's request. Not to be confused with package 04.5 of Sprint 04, the enemies that fly. The packages of
 this sprint are 04.5.1 to 04.5.9, their versions 0.0.5-dev.45.1 to 0.0.5-dev.45.9. Sprint 05 stays `v0.0.5`.
 
-Status: **04.5.1 to 04.5.4 done** (aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged), **04.5.5 built and
-checked** (what damage does to flight, weapons and lock), committed and pushed at Daniel's request, to be tried by Daniel. Daniel approved 04.5.2, 04.5.3 and 04.5.4 on 2026-12-25; no playtest by a person is on record for any of the five.
+Status: **04.5.1 to 04.5.5 done** (aircraft and weapon profiles, slots and loadout, roles of the missiles with lock and flares, parts that can be damaged, what damage does to flight, weapons and
+lock), **04.5.6 built and checked** (what damage looks like), committed at Daniel's request, to be tried by Daniel. Daniel approved 04.5.2, 04.5.3 and 04.5.4 on 2026-12-25; no playtest by a person is on record for any of the six.
 
 ## Kickoff: what is there
 
@@ -646,3 +646,117 @@ then flew 169 instead of 190 m/s and the F-16 153.
 | `DamageState::fuel_time()` | seconds left if fuel is leaking |
 
 **Next:** 04.5.6, when Daniel hands it over.
+
+## 04.5.6 Visible damage, smoke, fire and debris
+
+Damage can now be seen, on the own aircraft and on every other one. All of it only follows from the `DamageState` and changes nothing in the fight.
+
+### What was there
+
+| Subject | Before | Now |
+|---|---|---|
+| Damage | counted and felt | also seen, in the same four steps |
+| Nozzles | one material for the whole aircraft, a dead engine glowed on | one for each engine: a failed one is dark, without flame, vapour trail and light |
+| Puffs, explosions | one mesh for a trail, `Blast` for everything that flies off | both are used again for smoke and pieces |
+
+### What is seen
+
+| Condition | On the surface | In the air |
+|---|---|---|
+| Healthy | nothing | nothing |
+| Damaged | holes and light soot | nothing |
+| Critical | dark soot, 3 pieces once | grey smoke; from the fuel system a pale trail as long as it leaks |
+| Failed | the same, 7 pieces once. A failed wing loses its flap (F-16) or spoiler (F-14) | engine and wing: fire and black smoke. Controls, avionics, weapons: sparks and grey smoke |
+
+An aircraft that is lost gives off nothing more, it explodes as before. The hull itself has no smoke: its state is the health.
+
+**Places.** Each part has made-up places on our two models, 10 on the F-14 and 9 on the F-16 (`places` in `src/wear.rs`). They were chosen for the picture and are no plan of a real aircraft. Soot is cut out
+of the real triangles there, so it lies on the surface and moves with wings and tails. It is there from the beginning and only shown or hidden.
+
+**Smoke.** One plume is one mesh of up to 32 puffs that stay in the air behind the aircraft. It looks the same at any frame rate, stands still in a pause and ends about a second after its reason.
+
+### Limits
+
+| | `damage_effects: 2` | `damage_effects: 1` |
+|---|---|---|
+| Plumes of one aircraft, of all | 4, 12 | 2, 6 |
+| Puffs in one plume, of all | 32, 384 | 14, 84 |
+| Pieces of all | 28 | 10 |
+
+If there is more damage than room, fire counts most, and the player comes first. What is just fading away counts as well. The value is in the section `graphics` of `tuning.ron` and is used after a restart. A file
+without it is refused, so **a changed `tuning.ron` of 04.5.5 does not work any more**.
+
+**Nobody hides behind smoke.** Before it is drawn, the game counts how many puffs lie behind each other as seen from the camera, and makes them so thin that one plume never covers more than 80 % of what is behind it.
+The instruments are drawn above everything.
+
+### Found on the way
+
+- Smoke was too dense three times when seen from straight behind. Estimates were not enough, only counting the overlaps was.
+- Between two bursts of sparks, the last picture stayed in the air. Now a test compares what is drawn with what is there.
+
+### Left out on purpose
+
+- **Lines and warnings for each part, sounds:** 04.5.7. Fire and smoke are silent.
+- **Broken-off wings or tails:** the models are not made for it. Only flap or spoiler are lost.
+- **Light from the fire, burning ground, weather in the smoke:** Sprint 05, if at all.
+
+### QA report of 04.5.6
+
+| | |
+|---|---|
+| Version | 0.0.5-dev.45.6, tag `v0.0.5-dev.45.6`; object IDs of the source in the [release record](release/0.0.5-dev.45.6.md) |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop; program of the archive (release build) |
+| Baseline | `v0.0.5-dev.45.5`, `d6519dc` |
+
+| ID | Expected | Evidence | Result |
+|---|---|---|---|
+| V01 | Smoke, fire and pieces follow the real damage and end with reset and despawn | tests `every_condition_has_its_own_sign`, `each_step_of_an_engine_is_seen_and_a_restart_clears_it`, `whoever_is_gone_leaves_no_smoke_behind`, `pieces_only_come_from_what_has_just_broken`, `a_failed_engine_is_dark_and_the_other_one_burns_on`; real game with both jets: 0 plumes, puffs and pieces after restart, crash and the end of an enemy | PASS |
+| V02 | Both projections, zoom, day scene, target still readable, stress | tests `nobody_is_hidden_behind_smoke`, `smoke_of_a_distant_aircraft_is_still_seen`, `the_worst_that_can_happen_stays_within_the_limits`; pictures of both views, from slow flight to the afterburner, over sea, coast and forest; an enemy burning straight ahead stays readable | PASS |
+
+There is no zoom by hand. The camera zooms with the speed, and it is closer behind the F-16. Pictures were taken between 105 and 331 m/s. Snow and rock close behind the smoke were not looked at.
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings` | PASS |
+| `cargo test`: 309 tests, run in four parts at the same time | PASS, 302 passed, 7 ignored (five print measurements, two are long searches) |
+| The fight against 04.5.5: flight, attacks, missiles of enemies, flight values and 72 whole encounters | PASS, all lines identical |
+| Real game from the archive, 11 scripted flights: visible damage and one attacking enemy (both jets), 24 restarts, parts, encounter A (F-16), damage to the flight, encounter B, flares, exchanged values (F-14) | PASS by the logs, no error in them |
+| Stress in the real game, F-14 and six others with everything broken | PASS: 12 plumes, 384 puffs, 28 pieces and never more; with `damage_effects: 1` 6, 84 and 10. After the restart 1959 entities as before |
+| Entities after each of 24 restarts, F-16 | PASS, always 1677 |
+| Values exchanged during a flight: the file of 04.5.5, level 1, level 3, the good one again | PASS: the first and the third refused with the name of the value, the others used after the restart |
+| Other aircraft | PASS: test `damage_of_one_aircraft_is_not_seen_on_another_of_the_same_type`, no material is changed or copied |
+| Pictures looked at | 16 of the final program, both jets and both views, and more of the builds before it |
+| Playtest by a person: is it clear, does it look good | **NOT RUN**, up to Daniel |
+| Physical gamepad | **NOT RUN** |
+| 60 FPS at 1920x1080 on a Radeon 780M | **NOT RUN**, not available |
+| Windows | **NOT RUN**, not available |
+
+**What it costs, on the Radeon 890M only.** `tools/damage_stress.txt` at 1920x1080 without VSync, hidden sessions, F-14 above the sea, four flights of 31 s one after the other. Median of the frame times in ms:
+
+| Flight | As new | Everything burning | As new again |
+|---|---|---|---|
+| Level 2 | 10.67 | 10.92 | 11.11 |
+| Level 2, no pictures saved | 8.54 | 9.39 | 11.94 |
+| Level 1 | 8.92 | 9.01 | 9.19 |
+| Level 1, no pictures saved | 10.44 | 10.50 | 10.56 |
+
+The computer became slower by itself during the flights, by up to 3.4 ms, which is more than any difference made by the effects. So they cost little here, but how much cannot be said, nor whether level 1 is faster. Without
+saved pictures no frame after the start took longer than 20 ms, also not when the first smoke appeared. This says nothing about the 780M.
+
+### Open points
+
+- **To be tried by Daniel:** whether damage is recognised at a glance, and whether black smoke above dark water is strong enough. It is thin on purpose.
+- With the afterburner the puffs are further apart and can be seen one by one.
+- An enemy far away shows fire and a little smoke, but not which part was hit. The instruments could say it in 04.5.7.
+- The open points of 04.5.5 and the levels of difficulty remain.
+
+### For 04.5.7 and 04.5.8
+
+| Name | Use |
+|---|---|
+| `DamageState::condition(part)` | the condition of one part, for a line of the instruments |
+| `DamageState::engine(number)` | what one engine still does, 0 without fuel |
+| `ConditionChanged` | the same message that makes the pieces fly can start a sound or a warning |
+
+**Next:** 04.5.7, when Daniel hands it over.

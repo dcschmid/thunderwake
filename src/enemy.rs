@@ -23,6 +23,7 @@ use crate::{
     missile::{Missile, Rack},
     profile::MissileId,
     terrain::Terrain,
+    wear,
 };
 
 /// What all enemies fly.
@@ -668,7 +669,8 @@ pub fn spawn(
             .with_children(|jet| {
                 jet.spawn((Model, WorldAssetRoot(model.clone())))
                     .observe(aircraft::rig)
-                    .observe(paint);
+                    .observe(paint)
+                    .observe(wear::fit);
                 jet.spawn((
                     AimLight,
                     Transform::from_xyz(0.0, 0.0, -NOSE),

@@ -213,6 +213,8 @@ pub struct GraphicsTuning {
     pub shadows: bool,
     pub shadow_map_size: usize,
     pub motion_blur: bool,
+    /// How much smoke, fire and pieces damage may show, see `wear::Budget`.
+    pub damage_effects: u32,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -257,6 +259,7 @@ impl Tuning {
             ("", file.combat.limits()),
             ("enemy: ", file.enemy.limits()),
             ("", file.input.limits()),
+            ("", file.graphics.limits()),
             ("", file.sound.limits()),
         ];
         for (set, limits) in sets {
@@ -419,6 +422,13 @@ impl EnemyTuning {
 impl SoundTuning {
     fn limits(&self) -> Limits {
         vec![("volume", self.volume, 0.0..=1.0)]
+    }
+}
+
+impl GraphicsTuning {
+    /// The others have no wrong values.
+    fn limits(&self) -> Limits {
+        vec![("damage_effects", self.damage_effects as f32, 1.0..=2.0)]
     }
 }
 
@@ -618,6 +628,8 @@ pub mod tests {
             ("launch_damage", "1.1"),
             ("decoy_delay", "-1.0"),
             ("volume", "11.0"),
+            ("damage_effects", "0"),
+            ("damage_effects", "3"),
         ] {
             let error = with(Aircraft::F14, name, value).expect_err(name);
             assert!(error.contains(name) || name == "min_speed", "{error}");

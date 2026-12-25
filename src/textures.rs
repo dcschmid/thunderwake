@@ -126,6 +126,69 @@ pub fn foam(images: &mut Assets<Image>, noise: &NoiseTexture) -> Handle<Image> {
     images.add(image)
 }
 
+/// Traces of damage, seen from above with the nose at the top: a few holes with soot that the wind has drawn
+/// out behind them, or `burnt` a large black patch. Clear at the border, so that nothing is seen beyond it.
+pub fn soot(images: &mut Assets<Image>, burnt: bool) -> Handle<Image> {
+    const SIZE: usize = 128;
+    let mut random = crate::Random::new(5);
+    let (count, holes) = if burnt {
+        (9, 0.03..0.10)
+    } else {
+        (8, 0.05..0.12)
+    };
+    let traces: Vec<(Vec2, f32, f32)> = (0..count)
+        .map(|_| {
+            let at = Vec2::from_angle(random.range(0.0..std::f32::consts::TAU));
+            let at = at * random.range(0.1..0.62) - Vec2::Y * 0.2;
+            (at, random.range(holes.clone()), random.range(0.45..1.1))
+        })
+        .collect();
+    let mut data = Vec::with_capacity(SIZE * SIZE * 4);
+    for i in 0..SIZE * SIZE {
+        let texel = Vec2::new((i % SIZE) as f32, (i / SIZE) as f32);
+        let at = (texel + 0.5) / SIZE as f32 * 2.0 - 1.0;
+        let frayed = (0..4).fold(0.0, |sum, octave| {
+            let scale = 2f32.powi(octave);
+            sum + crate::terrain::noise(at * 3.1 * scale + octave as f32 * 17.3) / scale
+        });
+        let mut dark = 0.0f32;
+        for &(hole, size, length) in &traces {
+            let way = at - hole;
+            dark = dark.max(((size - way.length()) / size * 3.0).clamp(0.0, 1.0));
+            let along = way.y / length;
+            if (0.0..1.0).contains(&along) {
+                let aside = way.x.abs() / (size * (0.7 + 0.9 * along));
+                let trace = (1.0 - aside * aside).max(0.0) * (1.0 - along);
+                dark = dark.max(trace * (0.75 + 0.5 * frayed));
+            }
+        }
+        if burnt {
+            let core = (0.62 - (at * Vec2::new(1.0, 0.8)).length() + 0.42 * frayed) / 0.3;
+            dark = dark.max(core.clamp(0.0, 1.0));
+        }
+        let border = ((1.0 - at.abs().max_element()) * 7.0).clamp(0.0, 1.0);
+        // Black in the middle, brown where it ends.
+        let brown = 1.0 - dark;
+        let color = Vec3::new(9.0 + 34.0 * brown, 8.0 + 25.0 * brown, 8.0 + 17.0 * brown);
+        let alpha = dark.clamp(0.0, 1.0) * border;
+        data.extend(color.extend(alpha * 255.0).to_array().map(|v| v as u8));
+    }
+    let mut image = Image::new(
+        Extent3d {
+            width: SIZE as u32,
+            height: SIZE as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::linear();
+    add_mipmaps(&mut image);
+    images.add(image)
+}
+
 /// Adds mipmaps to every plain 8-bit texture as soon as it is loaded. Has to run between the asset
 /// event and the upload to the GPU: a material keeps the first texture it was bound to, so later
 /// changes would never show.

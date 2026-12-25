@@ -28,6 +28,7 @@ use crate::{
     profile::{AircraftProfile, Role},
     stores,
     target::{self, Targeting},
+    wear,
 };
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
@@ -332,6 +333,7 @@ pub fn reset(
         if team == Team::Enemy {
             target.observe(enemy::paint);
         }
+        target.observe(wear::fit);
     }
     commands.run_system_cached(enemy::spawn);
 }
