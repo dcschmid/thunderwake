@@ -36,12 +36,15 @@ pub struct Rig {
     elevation: f32,
     elevation_velocity: f32,
     offset: Vec3,
+    /// How much further back the overview begins than usual, see `overview_retreat`.
+    retreat: f32,
     /// Smoothed 0..1 inputs that drive zoom.
     fast: f32,
     high: f32,
     /// Extra shake after an impact, fades out.
     pub trauma: f32,
-    settled: bool,
+    /// What was shown last. None before the first picture of a flight.
+    view: Option<CameraMode>,
 }
 
 /// How far a looping aircraft rises in the picture, share of the visible height. The climb before it lifts
@@ -51,6 +54,8 @@ const LOOP_LIFT: f32 = 0.27;
 const ORTHOGRAPHIC_DISTANCE: f32 = 550.0;
 /// Bevy's atmosphere derives its view rays from the near plane, so it must not sit at the camera.
 const ORTHOGRAPHIC_NEAR: f32 = 120.0;
+/// How far behind the aircraft a mountain can still stand in the way of the overview.
+const ORTHOGRAPHIC_REACH: f32 = 2000.0;
 
 pub fn setup(mut commands: Commands, tuning: Res<Tuning>) {
     let mut camera = commands.spawn((
@@ -137,18 +142,19 @@ pub fn follow(
     let speed_fraction = aircraft.speed_fraction(&tuning.flight);
     let altitude_fraction = (aircraft.position.y / tuning.flight.ceiling).clamp(0.0, 1.0);
 
-    let cut = !rig.settled;
-    // Time stands still in a pause, so the view cannot swing over to the other camera by itself.
-    let switched_in_pause = mode.is_changed() && dt == 0.0;
+    let cut = rig.view.is_none();
+    // The other view is there at once, also in a pause. Swinging over to it would show the aircraft behind the
+    // instruments first, or a mountain from inside.
+    let new_view = rig.view != Some(*mode);
     if cut {
         *rig = Rig {
             yaw: aircraft.heading,
             fast: speed_fraction,
             high: altitude_fraction,
-            settled: true,
             ..default()
         };
     }
+    rig.view = Some(*mode);
     let ease = |rate: f32| 1.0 - (-rate * dt).exp();
     rig.fast += (speed_fraction - rig.fast) * ease(1.6);
     rig.high += (altitude_fraction - rig.high) * ease(1.2);
@@ -199,7 +205,7 @@ pub fn follow(
     };
     let (sin, cos) = aircraft.heading.sin_cos();
     let ahead = Vec3::new(sin, 0.0, -cos) * lead * flying as i8 as f32;
-    if cut || switched_in_pause {
+    if new_view {
         rig.offset = ahead;
     }
     let offset_step = (ahead - rig.offset) * ease(2.2);
@@ -213,10 +219,20 @@ pub fn follow(
 
     // Climbing opens the view towards the horizon, diving looks further down.
     let mut elevation = base_elevation.to_radians() - aircraft.climb * climb_share;
-    if *mode == CameraMode::Perspective {
-        elevation = elevation.max(line_of_sight_elevation(&terrain, focus, view_yaw, distance));
-    }
-    if cut || switched_in_pause {
+    // No ridge may stand in front of the aircraft. The overview looks at it from much further away.
+    let sight = match *mode {
+        CameraMode::Perspective => {
+            line_of_sight_elevation(&terrain, focus, view_yaw, distance * 1.05, 8, 0.0).min(1.25)
+        }
+        CameraMode::Orthographic => {
+            let from = aircraft.position;
+            line_of_sight_elevation(&terrain, from, view_yaw, ORTHOGRAPHIC_REACH, 40, 0.08)
+                .min(1.45)
+        }
+    };
+    let ridge = *mode == CameraMode::Orthographic && sight > elevation;
+    elevation = elevation.max(sight);
+    if new_view {
         rig.elevation = elevation;
         rig.elevation_velocity = 0.0;
     }
@@ -225,7 +241,12 @@ pub fn follow(
         elevation_velocity,
         ..
     } = &mut *rig;
-    let response = if elevation > *current { 3.4 } else { 1.5 };
+    let response = match elevation > *current {
+        // It rises quickly behind an aircraft that has just flown over it.
+        true if ridge => 7.0,
+        true => 3.4,
+        false => 1.5,
+    };
     spring(current, elevation_velocity, elevation, response, dt);
 
     let place = |rig: &Rig| {
@@ -260,7 +281,19 @@ pub fn follow(
     let roll = -aircraft.turn * t.turn_roll.to_radians() * flying as i8 as f32;
     rotation *= Quat::from_euler(EulerRot::XYZ, shake(3.0), shake(47.0), roll + shake(91.0));
 
-    transform.translation = position;
+    // Parallel rays: further back along them the picture stays the same, only what stood in front of it is there too.
+    let retreat = match *mode {
+        CameraMode::Perspective => 0.0,
+        CameraMode::Orthographic => overview_retreat(&terrain, position, rotation, visible),
+    };
+    rig.retreat = if new_view {
+        retreat
+    } else {
+        // At once where a mountain begins, or it is cut open. Back again in peace.
+        retreat.max(rig.retreat - rig.retreat * ease(0.8))
+    };
+
+    transform.translation = position + rotation * Vec3::Z * rig.retreat;
     transform.rotation = rotation;
 
     match (*mode, &mut *projection) {
@@ -292,7 +325,7 @@ pub fn follow(
 
     // A cut is not motion.
     if let Some(blur) = &mut blur {
-        blur.shutter_angle = if cut || mode.is_changed() {
+        blur.shutter_angle = if new_view {
             0.0
         } else {
             0.06 + 0.20 * rig.fast * rig.fast
@@ -301,19 +334,51 @@ pub fn follow(
     aberration.intensity = 0.006 * rig.fast * aircraft.afterburner + 0.03 * rig.trauma;
 }
 
-/// Lowest view elevation at which no ridge stands between camera and aircraft.
-fn line_of_sight_elevation(terrain: &Terrain, focus: Vec3, yaw: f32, distance: f32) -> f32 {
+/// Lowest view elevation at which no ridge stands between camera and aircraft, looked for in so many steps. `early` is
+/// how much higher than it is a ridge counts for each metre of distance, so that the view begins to rise in time.
+fn line_of_sight_elevation(
+    terrain: &Terrain,
+    from: Vec3,
+    yaw: f32,
+    reach: f32,
+    steps: u32,
+    early: f32,
+) -> f32 {
     let (sin, cos) = yaw.sin_cos();
     let back = Vec2::new(-sin, cos);
-    (1..=8)
+    (1..=steps)
         .map(|i| {
-            let run = distance * 1.05 * i as f32 / 8.0;
-            let p = focus.xz() + back * run;
-            let ridge = terrain.height(p.x, p.y).max(0.0) + 14.0;
-            ((ridge - focus.y) / run).atan()
+            let run = reach * i as f32 / steps as f32;
+            let p = from.xz() + back * run;
+            let ridge = terrain.height(p.x, p.y).max(0.0) + 14.0 + run * early;
+            ((ridge - from.y) / run).atan()
         })
         .fold(f32::MIN, f32::max)
-        .min(1.25)
+}
+
+/// How far the overview has to go back so that no land stands in its front plane, which would cut it open and show the
+/// sky inside of the mountain.
+fn overview_retreat(terrain: &Terrain, camera: Vec3, rotation: Quat, visible: f32) -> f32 {
+    const STEP: f32 = 50.0;
+    // As wide as an ultra-wide picture. Narrow ridges between two points are caught by the margins.
+    let half = Vec2::new(visible * 1.2, visible * 0.5) + 40.0;
+    let columns = (half.x / STEP).ceil() as i32;
+    let side = (rotation * Vec3::X).xz().normalize_or_zero() * STEP;
+    let back = (rotation * Vec3::Z).xz().normalize_or_zero() * STEP;
+    let into_view = rotation.inverse();
+    let mut retreat = 0.0f32;
+    // Up to where the highest mountain is below the picture of an aircraft above the sea.
+    for row in -8..=36 {
+        for column in -columns..=columns {
+            let p = camera.xz() + side * column as f32 + back * row as f32;
+            let ground = Vec3::new(p.x, terrain.height(p.x, p.y), p.y);
+            let seen = into_view * (ground - camera);
+            if seen.xy().abs().cmple(half).all() {
+                retreat = retreat.max(seen.z + ORTHOGRAPHIC_NEAR + 60.0);
+            }
+        }
+    }
+    retreat
 }
 
 #[cfg(test)]
@@ -379,7 +444,10 @@ mod tests {
                             .step_by_hand(input, &flight, FRAME * 0.5, |_, _| false);
                     }
                     self.look();
-                    self.on_screen()
+                    match *self.world.resource::<CameraMode>() {
+                        CameraMode::Perspective => self.on_screen(),
+                        CameraMode::Orthographic => Vec2::ZERO,
+                    }
                 })
                 .collect()
         }
@@ -513,6 +581,257 @@ mod tests {
             looped |= scene.aircraft.looping();
         }
         assert!(looped);
+    }
+
+    type Solids = Vec<(GlobalTransform, crate::landmarks::Obstacle)>;
+
+    /// What is wrong with one picture.
+    struct View {
+        /// Land or a building between camera and aircraft.
+        hidden: bool,
+        behind_building: bool,
+        /// Land in the front plane of the camera, which cuts it open.
+        cut_open: bool,
+        in_building: bool,
+        /// The aircraft behind the panel at the lower edge, or outside of the picture.
+        too_low: bool,
+    }
+
+    impl Scene {
+        /// Over the real land, with everything solid that stands on it.
+        fn over_land(aircraft: Aircraft, mode: CameraMode) -> (Self, Solids) {
+            let mut scene = Self::with(aircraft, 200.0, 500.0);
+            let terrain = Terrain::generate();
+            let solids = crate::landmarks::solids(&terrain)
+                .into_iter()
+                .map(|(place, solid)| (GlobalTransform::from(place), solid))
+                .collect();
+            scene.world.insert_resource(terrain);
+            scene.world.insert_resource(mode);
+            (scene, solids)
+        }
+
+        fn begin_at(&mut self, place: Vec3, heading: f32, speed: f32) {
+            let tuning = self.world.resource::<Tuning>().flight.clone();
+            self.aircraft = FlightState::at(place, heading, speed, &tuning);
+            self.world.run_system_once(reset).unwrap();
+        }
+
+        fn land(&self, p: Vec3) -> f32 {
+            self.world.resource::<Terrain>().height(p.x, p.z).max(0.0)
+        }
+
+        fn judge(&mut self, solids: &Solids) -> View {
+            let p = self.aircraft.position;
+            let mut camera = self.world.query::<(&Transform, &Projection)>();
+            let (camera, lens) = camera.single(&self.world).unwrap();
+            let terrain = self.world.resource::<Terrain>();
+            let in_land = |p: Vec3| terrain.height(p.x, p.z) > p.y;
+            let seen = camera.rotation.inverse() * (p - camera.translation);
+            // The front plane, half its height, where the aircraft is in the picture, and where its line of sight begins.
+            let (near, half, low, from) = match lens {
+                Projection::Perspective(lens) => {
+                    let half = (lens.fov * 0.5).tan();
+                    (1.0, half, seen.y / -seen.z / half, camera.translation)
+                }
+                Projection::Orthographic(lens) => {
+                    let ScalingMode::FixedVertical { viewport_height } = lens.scaling_mode else {
+                        panic!("fixed height expected");
+                    };
+                    let half = viewport_height * 0.5;
+                    let from = p + camera.back() * (-seen.z - ORTHOGRAPHIC_NEAR);
+                    (ORTHOGRAPHIC_NEAR, half, seen.y / half, from)
+                }
+                _ => panic!("another view"),
+            };
+            let steps = (from.distance(p) / 4.0) as u32;
+            let mut way =
+                (0..steps.saturating_sub(1)).map(|i| from.lerp(p, i as f32 / steps as f32));
+            let within = |p: Vec3| solids.iter().any(|(at, solid)| solid.contains(at, p));
+            let behind_building = way.clone().any(within);
+            View {
+                hidden: behind_building || way.any(in_land),
+                behind_building,
+                cut_open: (0..63).any(|i| {
+                    let x = (i % 9) as f32 / 4.0 - 1.0;
+                    let y = (i / 9) as f32 / 3.0 - 1.0;
+                    let point = Vec3::new(x * half * 16.0 / 9.0, y * half, -near);
+                    in_land(camera.transform_point(point))
+                }),
+                in_building: near == 1.0 && within(camera.translation),
+                too_low: low < -0.6,
+            }
+        }
+    }
+
+    /// Beside steep walls the overview was cut open and showed the sky inside of mountains, or the aircraft was behind them.
+    #[test]
+    fn mountains_neither_hide_the_aircraft_nor_are_cut_open_in_the_overview() {
+        let (mut scene, solids) = Scene::over_land(Aircraft::F14, CameraMode::Orthographic);
+        for (x, y, z, heading) in [
+            (-3792.0, 674.0, -3778.0, 174.0),
+            (-3781.0, 681.0, -3712.0, 165.0),
+            (2300.0, 822.0, -9728.0, 163.0),
+            (2831.0, 723.0, -5622.0, 299.0),
+            (-4545.0, 748.0, -3805.0, 240.0),
+            (-875.0, 433.0, -8985.0, 206.0),
+        ] {
+            let place = Vec3::new(x, y, z);
+            scene.begin_at(place, f32::to_radians(heading), 110.0);
+            for frame in 0..30 {
+                scene.fly(FRAME * 1.5, Controls::default());
+                let view = scene.judge(&solids);
+                assert!(!view.hidden, "hidden at {place}, picture {frame}");
+                assert!(!view.cut_open, "cut open at {place}, picture {frame}");
+            }
+        }
+    }
+
+    /// Where no mountain is near the overview is as it always was.
+    #[test]
+    fn the_overview_only_goes_back_for_mountains() {
+        let (mut scene, _) = Scene::over_land(Aircraft::F14, CameraMode::Orthographic);
+        for place in [
+            Vec3::new(-1385.0, 135.0, 5700.0),
+            Vec3::new(1500.0, 200.0, -700.0),
+            Vec3::new(0.0, 2600.0, -6000.0),
+        ] {
+            scene.begin_at(place, 0.3, 190.0);
+            scene.fly(0.5, Controls::default());
+            let mut rig = scene.world.query::<&Rig>();
+            let rig = rig.single(&scene.world).unwrap();
+            assert_eq!(rig.retreat, 0.0, "{place}");
+            assert!((rig.elevation.to_degrees() - 46.0).abs() < 0.01, "{place}");
+        }
+    }
+
+    /// Faults of many pictures, in frames.
+    #[derive(Default)]
+    struct Faults {
+        frames: u32,
+        hidden: u32,
+        /// The longest time without a break.
+        longest: u32,
+        behind_building: u32,
+        cut_open: u32,
+        in_building: u32,
+        too_low: u32,
+    }
+
+    /// Restless flights over the whole world, many of them low and towards buildings, by somebody who pulls up in time.
+    /// `switching`: how often the view changes, in seconds.
+    fn restless(
+        aircraft: Aircraft,
+        mode: CameraMode,
+        switching: Option<f32>,
+        flights: u64,
+    ) -> Faults {
+        let tuning = Tuning::built_in(aircraft).flight;
+        let (mut scene, solids) = Scene::over_land(aircraft, mode);
+        let mut faults = Faults::default();
+        for seed in 0..flights {
+            let mut random = crate::Random::new(seed);
+            let heading = random.range(0.0..std::f32::consts::TAU);
+            let mut place = if seed % 3 == 0 {
+                // Towards something that was built.
+                let (at, solid) = &solids[(random.unit() * solids.len() as f32) as usize];
+                let way = Vec3::new(heading.sin(), 0.0, -heading.cos());
+                at.transform_point(solid.centre) - way * 700.0
+            } else {
+                Vec3::new(random.range(-9e3..9e3), 0.0, random.range(-9e3..9e3))
+            };
+            place.y = scene.land(place) + random.range(35.0..350.0);
+            let speed = random.range(tuning.min_speed..tuning.afterburner_speed);
+            scene.begin_at(place, heading, speed);
+            let (mut input, mut until, mut hidden) = (Controls::default(), 0.0, 0);
+            let mut next_switch = switching;
+            for frame in 0..(15.0 / FRAME) as u32 {
+                let now = frame as f32 * FRAME;
+                if now >= until {
+                    until = now + random.range(0.4..2.5);
+                    let mut stick = || (random.range(-1.6..1.6)).clamp(-1.0, 1.0);
+                    input = Controls {
+                        turn: stick(),
+                        climb: stick() * 0.6,
+                        throttle: stick(),
+                        ..default()
+                    };
+                    input.afterburner = random.unit() < 0.3;
+                }
+                let (p, v) = (scene.aircraft.position, scene.aircraft.velocity());
+                let danger = (1..=8).any(|i| {
+                    let ahead = p + v * (i as f32 * 0.4);
+                    scene.land(ahead) + 25.0 > ahead.y
+                });
+                let input = Controls {
+                    climb: if danger { 1.0 } else { input.climb },
+                    ..input
+                };
+                if next_switch.is_some_and(|at| now >= at) {
+                    next_switch = switching.map(|every| now + every);
+                    let mut mode = scene.world.resource_mut::<CameraMode>();
+                    *mode = match *mode {
+                        CameraMode::Perspective => CameraMode::Orthographic,
+                        CameraMode::Orthographic => CameraMode::Perspective,
+                    };
+                }
+                for _ in 0..2 {
+                    let step = FRAME * 0.5;
+                    scene
+                        .aircraft
+                        .step_by_hand(input, &tuning, step, |_, _| false);
+                }
+                scene.look();
+                let p = scene.aircraft.position;
+                if scene.land(p) + tuning.crash_clearance > p.y
+                    || solids.iter().any(|(at, solid)| solid.contains(at, p))
+                {
+                    break;
+                }
+                let view = scene.judge(&solids);
+                faults.frames += 1;
+                hidden = if view.hidden { hidden + 1 } else { 0 };
+                faults.longest = faults.longest.max(hidden);
+                faults.hidden += view.hidden as u32;
+                faults.behind_building += view.behind_building as u32;
+                faults.cut_open += view.cut_open as u32;
+                faults.in_building += view.in_building as u32;
+                faults.too_low += view.too_low as u32;
+            }
+        }
+        faults
+    }
+
+    /// How often land, buildings and instruments are in the way of the view, after changes of the camera or the world.
+    #[test]
+    #[ignore = "prints how often something hides the aircraft"]
+    fn look_at_the_view() {
+        use CameraMode::*;
+        std::thread::scope(|scope| {
+            for aircraft in Aircraft::ALL {
+                for (mode, switching) in [
+                    (Perspective, None),
+                    (Orthographic, None),
+                    (Perspective, Some(2.5)),
+                ] {
+                    scope.spawn(move || {
+                        let faults = restless(aircraft, mode, switching, 300);
+                        let share = |n: u32| n as f32 * 100.0 / faults.frames as f32;
+                        println!(
+                            "{aircraft:?} {mode:?} switching {switching:?}: {:.0} s, hidden {:.2} % (longest {:.2} s), \
+                             by a building {:.2} %, land cut open {:.2} %, camera in a building {:.3} %, too low {:.2} %",
+                            faults.frames as f32 * FRAME,
+                            share(faults.hidden),
+                            faults.longest as f32 * FRAME,
+                            share(faults.behind_building),
+                            share(faults.cut_open),
+                            share(faults.in_building),
+                            share(faults.too_low),
+                        );
+                    });
+                }
+            }
+        });
     }
 
     #[test]

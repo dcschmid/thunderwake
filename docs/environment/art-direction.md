@@ -36,7 +36,7 @@ At 190 m/s it takes 9 s from the start to the middle of the circle of the carrie
 | View | Values | What follows |
 |---|---|---|
 | Behind the aircraft, the normal one | 12° from above, 46 m behind the F-14, opening angle 60° (70° with afterburner) | The horizon is always seen. Outlines of mountains, coast and landmarks count more than small things on the ground |
-| From above, only an overview | 46° from above, 220 m of the world from top to bottom, up to 420 m | Shows only what is directly below. The ground needs shapes of 20 to 100 m, or nobody sees that the aircraft moves |
+| From above, only an overview | 46° from above, 220 m of the world from top to bottom, up to 420 m | Shows only what is directly below. The ground needs shapes of 20 to 100 m, or nobody sees that the aircraft moves. Beside mountains it looks down more steeply and begins further back, so that no ridge hides the aircraft and no mountain is cut open |
 
 At 285 m/s the ground passes at 285 m in a second. Whatever is smaller than about 5 m is not seen from a normal height and is not worth a model.
 
@@ -158,7 +158,9 @@ The average of each surface before light, as the shader has it today. New surfac
 | Rock | from a slope of about 30° on | 74 m close up. Far away 0.3 and 0.9 km, stretched down the walls and pushed about by noise, so that nobody sees the same stones again and again |
 | Snow | from about 860 m up, give or take 300 m, not on walls | 140 m |
 
-The sea is flat at height 0. It is turquoise where it is shallow, has surf along every coast, also beyond the map, and moves only by its light.
+The sea is flat at height 0. It is turquoise where it is shallow, has surf along every coast, also beyond the map, and moves only by its light. Surf is about
+as wide as on a usual beach everywhere, also where the bottom hardly falls. Seen from above towards the sun the sea is dark blue with a few sparks: all rays are parallel there, so the path of the sun would fill
+the whole picture and the light grey aircraft would be lost in it.
 
 ### Light
 
@@ -222,6 +224,8 @@ A fair day with a steady wind. Everything that moves in the air and on the water
 | The full number of trees, rocks and houses is always there within its distance | no levels of detail but the distance | 05.7 |
 
 The carrier is not one of them. It is a model of somebody else (CC BY 4.0, listed in `assets/CREDITS.md`) and circles slowly. The plan of the sprint asked for an own one that does not move, but Daniel decided on 2026-12-25 that it stays as it is.
+
+Replaced in 05.6: the wide white plain of surf at the end of the fjord, and the beige glare of the sea in the view from above.
 
 Replaced in 05.5: small ragged clouds that were all alike, and shadows that belonged to none of them.
 

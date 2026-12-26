@@ -3,7 +3,7 @@
 The packages of this sprint are 05.1 to 05.9. It ends with the internal mini-release `v0.0.5`, which is a package of its own (05.9).
 
 Status: **05.1 and 05.2 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew the F-14 of 05.2 in free flight on the same day and approved it. **05.3 built, checked and committed at Daniel's request on 2026-12-25.** Daniel flew it with the F-16 in free flight on the same day and approved it. **05.4 built, checked and committed at Daniel's request on 2026-12-25.** Daniel
-flew it with the F-14 in free flight on the same day and approved it. **05.5 built, checked and committed at Daniel's request on 2026-12-25**, not yet flown by a person. A fight over the new land has not been flown by a person.
+flew it with the F-14 in free flight on the same day and approved it. **05.5 built, checked and committed at Daniel's request on 2026-12-25**, not yet flown by a person. **05.6 built and checked on 2026-12-25, committed at Daniel's request on 2026-12-26**, not yet flown by a person. A fight over the new land has not been flown by a person.
 
 ## 05.1 Environment art direction and level blockout
 
@@ -607,3 +607,143 @@ the veil, the others are made once at the start (Bevy keeps resources as entitie
 | Lights or short trails for enemies, if fights in front of clouds need them | 05.6 |
 | Darker ground behind the compass | 05.6 or whoever changes the instruments next |
 | `clouds` as a part of cheaper settings for slow graphics | 05.7 |
+
+## 05.6 Flight view integration and combat readability
+
+Both cameras, the instruments and the world were flown through together, in normal flight, in fights and at the places where they get in each other's way. Six faults were found, five of them are corrected and one is an open decision.
+Flight, controls, enemies, weapons, damage and all tuning values are the same, and so is the normal view behind the aircraft.
+
+### What was found
+
+| Fault | Where | Now |
+|---|---|---|
+| The view from above cut mountains open. The sky showed inside of them, slivers of rock floated in the picture, and the aircraft was hidden | beside every steep wall that is higher than the aircraft | corrected |
+| For about a second after a change from the view from above to the normal one the aircraft hung behind the panel at the lower edge | everywhere | corrected |
+| From above and towards the sun the whole sea was beige glare. The aircraft could not be seen | over water with a heading of about 240°, less of it from 220° to 260° | corrected |
+| Surf more than 100 m wide, one white plain that looks like snow or concrete | end of the fjord, where the bottom hardly falls | corrected |
+| Letters on the panels and the compass were washed out in front of clouds, snow, surf and sand | both views | corrected |
+| The light grey aircraft hardly stands out in the view from above | over sunlit rock and over the wake of the carrier | **open**, see below |
+
+Without a fault: the normal view is never hidden by land or a building, and the camera is never inside of one. Harbour, tower, arch, forest, low flight over the sea, dive, afterburner and loop are clear. The frame around a target, tracers,
+missiles, flares and warnings can be made out in front of all ten backgrounds that were tried. So enemies got no lights or trails of their own.
+
+### What was changed
+
+| File | Change |
+|---|---|
+| `src/camera.rs` | The view from above goes back along its parallel rays until no land stands in its front plane, and looks down more steeply when a ridge is behind the aircraft. Another camera shows its finished view at once |
+| `src/hud.rs` | The plate behind the instruments covers 84 % instead of 58 % |
+| `assets/shaders/water.wesl` | Surf is as wide as on a usual beach where the bottom is flat. From above and towards the sun the sea is dark blue with a few sparks |
+| `src/tests.rs`, `src/camera.rs`, `src/hud.rs` | Tests, see below |
+
+No new dependency, asset, control or tuning value.
+
+### The camera, before and after
+
+The package allows changes of the camera only for a proven fault. This is what is different, and nothing else:
+
+| | Before | After |
+|---|---|---|
+| View from above, distance | 550 m | 550 m, and more only where land would stand in the front plane. The picture stays the same, because the rays are parallel |
+| View from above, angle | 46° | 46°, and steeper only if a ridge within 2000 m behind the aircraft hides it |
+| Change of the camera in flight | swings over | there at once, as it already was in a pause |
+| Normal view | | the same angle, distance, zoom and movement |
+
+Measured with `look_at_the_view`: 300 restless flights for each line, about 71 minutes, many of them low and towards buildings.
+
+| Share of the time | F-14 before | F-14 after | F-16 before | F-16 after |
+|---|---|---|---|---|
+| From above: mountain cut open | 0.80 % | 0.00 % | 0.71 % | 0.00 % |
+| From above: aircraft hidden by land, in brackets the longest time | 0.02 % (0.92 s) | 0.02 % (0.58 s) | 0.02 % (0.93 s) | 0.02 % (0.60 s) |
+| Camera changed every 2.5 s: aircraft too low in the picture | 12.75 % | 0.00 % | 16.73 % | 0.01 % |
+| Normal view: aircraft hidden | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
+| Normal view: aircraft too low in the picture | 0.04 % | 0.04 % | 0.02 % | 0.02 % |
+
+### Contrast of the instruments
+
+Calculated as in WCAG 2 from colours that were measured in pictures. 4.5 is the usual limit for text, 3 for large or bold text.
+
+| Behind the panel | White, before | White, after | Amber, before | Amber, after | Faint, before | Faint, after |
+|---|---|---|---|---|---|---|
+| Cloud in the sun | 2.3 | 5.0 | 1.5 | 3.3 | 1.8 | 3.5 |
+| Snow | 2.2 | 4.7 | 1.5 | 3.2 | 1.7 | 3.3 |
+| Surf | 2.5 | 5.3 | 1.7 | 3.6 | 1.9 | 3.7 |
+
+### New tests
+
+| Test | What it guards |
+|---|---|
+| `mountains_neither_hide_the_aircraft_nor_are_cut_open_in_the_overview` | six of the places where it happened |
+| `the_overview_only_goes_back_for_mountains` | over the sea, the plain and high above the mountains the view from above is exactly the old one |
+| `switching_the_camera_shows_the_finished_view_at_once` | in flight and in a pause, in both directions. Before, only the pause was tested |
+| `instruments_can_be_read_in_front_of_clouds_and_snow` | the contrast above |
+| `look_at_the_view`, ignored | prints the shares of time above |
+
+### Frame times, old against new
+
+1920x1080, VSync off, F-14, release build. Old is the commit before this package. Legs of 3 seconds in the order old, new, new, old. Median time of a frame, both runs of each program:
+
+| Leg | 890M old | 890M new | RTX 5070 old | RTX 5070 new |
+|---|---|---|---|---|
+| `airfield` | 16.1 and 16.5 ms | 15.1 and 15.8 ms | 9.3 and 9.9 ms | 9.3 and 10.4 ms |
+| `pass` | 15.8 and 16.0 ms | 15.4 and 16.6 ms | 8.9 and 9.4 ms | 8.8 and 9.6 ms |
+| `cloud` | 13.1 and 13.3 ms | 12.7 and 13.2 ms | 9.2 and 9.7 ms | 9.0 and 10.0 ms |
+| from above, sea towards the sun | 12.5 and 14.1 ms | 11.8 and 12.4 ms | 9.2 and 9.2 ms | 9.2 and 9.6 ms |
+| from above, mountains | 13.6 and 15.6 ms | 14.4 and 14.5 ms | 8.8 and 9.2 ms | 9.0 and 9.4 ms |
+| from above, airfield | 13.6 and 15.3 ms | 14.6 and 15.3 ms | 9.0 and 9.5 ms | 8.6 and 10.3 ms |
+| `edge` | 12.0 and 15.0 ms | 9.9 and 12.1 ms | | |
+| `high` | 11.9 and 14.9 ms | 10.6 and 11.9 ms | | |
+
+**No measurable difference.** Two flights of the same program differ more than the two programs do. Four to six other processes were busy all the time, and the laptop was in its power profile `low-power`.
+On the 890M the airfield and the pass stay at about 60 pictures per second without VSync, with about a third of the frames longer than 16.8 ms. That was so before this package.
+
+### Pictures
+
+![Before and after](environment/view-before-after.jpg)
+
+### QA report of 05.6
+
+| | |
+|---|---|
+| Version | `65f7b5f` with the changes of this package |
+| Date | 2026-12-25 |
+| Platform | Fedora 45, Ryzen AI 9 HX 370, Radeon 890M and RTX 5070 Laptop, hidden window |
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `cargo check`, `cargo clippy` with `-D warnings`, `cargo build --release` | PASS |
+| `cargo test`: 362 tests, run in five parts at the same time | PASS, 352 passed, 0 failed, 10 ignored |
+| Eight of the ten ignored ones, run on their own: hours of flight of enemies, hours of fights with random input, whole fights, measurements, the view | PASS, no enemy lost to a mountain, no rule broken |
+| The other two, which draw the map and measure the clouds | **NOT RUN**, land and clouds are unchanged |
+| `tools/environment.txt` before and after, F-14 and F-16, with a pause and two restarts | PASS, 2429 and 2417 entities after each restart, as before |
+| View from above at nine places beside mountains, before and after | PASS after corrections, no mountain is cut open |
+| Fight in front of ten backgrounds, both views, before and after: sea, sun, clouds, snow, fjord, rock, forest, haze, town | PASS for the target, shots, warnings and instruments. Own aircraft from above over sunlit rock: **open**, see the limits |
+| Encounter B as a hard fight of 48 seconds with full speed, sharp turns, roll, loop, dive, flares, both cameras, a pause and four restarts, F-14 and F-16 | PASS, 2568 and 2556 entities after every restart |
+| Encounter A with the F-14, B with the F-16: won, lost, paused, restarted, crashed | PASS, 2476 and 2556 entities after every restart |
+| Crash into sea, mountain, tower and silo in both views, each with a restart | PASS, the place of the crash is seen, 2429 entities after each of the eight |
+| Low through the forest | PASS, trees are decoration and do not stop anybody |
+| Edge of the map at four places with full speed | PASS, the autopilot brings the aircraft back. One of the flights was cut off twice by a time limit of the test itself while the computer was busy, and passed with more time |
+| 5 seconds at top speed towards the mountains and 4 seconds from above, a picture every 0.1 s | PASS, land and horizon do not jump |
+| Instruments at 1280x720, 1280x800, 1920x1080, 1024x768 and 2560x1080, the last two also with a list of damage, pause and defeat | PASS, nothing overlaps or leaves the picture |
+| Return to a menu | not applicable, the game has none |
+| Changing the size of the window while it runs | **NOT RUN**, a hidden window cannot |
+| Radeon 780M, Windows, physical gamepad | **NOT RUN**, not available |
+| Flight by a person | **NOT RUN**, up to Daniel |
+
+**FAIL:** none open.
+
+### Limits
+
+- **The light grey aircraft hardly stands out from sunlit rock and from the wake of the carrier in the view from above.** Darker ground was tried and taken back: it made the whole land dull and helped little. What would help is a mark or an
+  outline for the own aircraft, and that is a new part of the instruments, so it was not built. The normal view does not have this problem.
+- In the view from above the aircraft can still be behind a very steep ridge for up to 0.6 s when it has just flown over it, 0.02 % of the time.
+- The small lines of the pause screen have no plate. In front of light rock they are harder to read than the title above them.
+- An enemy is only a few pixels large beyond about half a mile. There the frame around it leads the eye, not its shape.
+
+### Open points
+
+| Point | For |
+|---|---|
+| Mark the own aircraft in the view from above, yes or no | Daniel |
+| Frame rates on the 890M | 05.7 |
+| Feel of the immediate change of the camera and of the darker panels | the next flight by Daniel |

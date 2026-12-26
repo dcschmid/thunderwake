@@ -2,7 +2,7 @@
 
 import bevy_pbr::render::{
     forward_io::{FragmentOutput, VertexOutput},
-    mesh_view_bindings::{globals, view},
+    mesh_view_bindings::{globals, lights, view},
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
@@ -22,6 +22,14 @@ struct WaterSettings {
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> settings: WaterSettings;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var coast_around_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var clouds_texture: texture_2d<f32>;
+
+/// How deep the water is, metres. Beyond the maps it is deep.
+fn depth_at(uv: vec2<f32>) -> f32 {
+    let around_uv = uv * 0.5 + 0.25;
+    let coast = mix(textureSampleLevel(coast_around_texture, clamped, around_uv, 0.0).r,
+        textureSampleLevel(coast_texture, clamped, uv, 0.0).r, within(uv));
+    return mix(40.0, coast * 42.0 - 2.0, within(around_uv));
+}
 
 /// 1 within a coast map, 0 beyond it, with a soft edge.
 fn within(uv: vec2<f32>) -> f32 {
@@ -67,8 +75,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // Surf runs up the beach in slow pulses; whitecaps appear where gusts are strong.
     let lace = textureSample(noise_texture, tiling, p / 38.0 + vec2(36.0, -47.0) * hour).a;
-    let pulse = 0.5 + 0.5 * sin(6.2831853 * 401.0 * hour - depth * 2.1 + gusts * 9.0);
-    let surf = smoothstep(2.9, 0.2, depth + lace * 1.6 - pulse * 0.9) * smoothstep(0.30, 0.58, lace + 0.2);
+    // It is as wide as on a usual beach where the bottom hardly falls, or there would be a white plain at the end of the fjord.
+    var shore = depth;
+    if depth < 4.0 {
+        let side = 36.0 / (2.0 * settings.map_half);
+        let fall = vec2(depth_at(map_uv + vec2(side, 0.0)) - depth_at(map_uv - vec2(side, 0.0)),
+            depth_at(map_uv + vec2(0.0, side)) - depth_at(map_uv - vec2(0.0, side))) / 72.0;
+        shore = depth * max(1.0, 0.07 / max(length(fall), 0.014));
+    }
+    let pulse = 0.5 + 0.5 * sin(6.2831853 * 401.0 * hour - shore * 2.1 + gusts * 9.0);
+    let surf = smoothstep(2.9, 0.2, shore + lace * 1.6 - pulse * 0.9) * smoothstep(0.30, 0.58, lace + 0.2);
     let streak = textureSample(noise_texture, tiling, vec2(p.x * 0.8 + p.y * 0.6, (p.y * 0.8 - p.x * 0.6) * 3.2) / 210.0
         + vec2(43.0, 29.0) * hour).a;
     let caps = smoothstep(0.60, 0.76, streak * lace * 1.5 + (gusts - 0.5) * 0.5) * 0.07 * calm;
@@ -85,10 +101,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = apply_pbr_lighting(pbr_input);
     // The sun in the waves is many times brighter than white. It would hide the instruments and whatever flies in front of it.
     // The logarithm leaves waves in it, a mere limit would make it one flat patch. Foam is white and stays so.
+    // Seen from above all rays are parallel, and towards the sun its path fills the whole picture. There it has to be much
+    // darker, or the light grey aircraft is lost in it.
+    var limit = 0.25;
+    var glitter = settings.glitter;
+    var tint = vec3(1.0);
+    if pbr_input.is_orthographic {
+        let mirrored = reflect(-pbr_input.V, vec3(0.0, 1.0, 0.0));
+        let into_sun = smoothstep(0.88, 0.97, dot(mirrored, lights.directional_lights[0].direction_to_light));
+        limit = mix(0.25, 0.09, into_sun);
+        glitter *= mix(1.0, 0.12, into_sun);
+        // Dark and warm would be brown.
+        tint = mix(vec3(1.0), vec3(0.50, 0.85, 1.40), into_sun);
+    }
     let bright = max(out.color.r, max(out.color.g, out.color.b));
-    let over = max(bright - 0.25, 0.0);
-    let calmed = min(bright, 0.25) + settings.glitter * log(1.0 + over / settings.glitter);
-    out.color = vec4(out.color.rgb * mix(calmed / max(bright, 0.001), 1.0, foam), out.color.a);
+    let over = max(bright - limit, 0.0);
+    let calmed = min(bright, limit) + glitter * log(1.0 + over / glitter);
+    out.color = vec4(out.color.rgb * mix(calmed / max(bright, 0.001) * tint, vec3(1.0), foam), out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

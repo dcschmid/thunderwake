@@ -30,7 +30,8 @@ const INK: Color = Color::srgb(0.86, 0.96, 0.90);
 const FAINT: Color = Color::srgba(0.86, 0.96, 0.90, 0.62);
 const AMBER: Color = Color::srgb(1.0, 0.72, 0.25);
 const RED: Color = Color::srgb(1.0, 0.33, 0.24);
-const PLATE: Color = Color::srgba(0.015, 0.04, 0.05, 0.58);
+/// Behind the instruments. So dark that they can be read in front of clouds and snow, a test checks the contrast.
+const PLATE: Color = Color::srgba(0.015, 0.04, 0.05, 0.84);
 /// Behind warnings. Darker, because they have to be read above snow and sky as well. Red letters could not.
 const CAUTION_PLATE: Color = Color::srgba(0.015, 0.04, 0.05, 0.9);
 const WARNING_PLATE: Color = Color::srgba(0.45, 0.03, 0.02, 0.92);
@@ -1309,6 +1310,30 @@ mod tests {
         assert_eq!(ui_scale(3440.0, 1440.0), 1440.0 / 1080.0, "ultra-wide");
         assert_eq!(ui_scale(1024.0, 768.0), 0.8);
         assert_eq!(ui_scale(0.0, 0.0), 0.25);
+    }
+
+    /// Contrast as in WCAG 2, in front of the brightest things of the world. 3 is enough for large or bold letters and
+    /// for what is only looked at now and then, 4.5 for the values themselves.
+    #[test]
+    fn instruments_can_be_read_in_front_of_clouds_and_snow() {
+        let over = |top: Color, ground: Vec3| {
+            let top = top.to_linear();
+            ground.lerp(top.to_vec3(), top.alpha)
+        };
+        let light = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722)) + 0.05;
+        // Measured in pictures: a cloud in the sun, snow, surf.
+        for (what, r, g, b) in [
+            ("cloud", 234, 233, 232),
+            ("snow", 240, 240, 240),
+            ("foam", 220, 224, 227),
+        ] {
+            let ground = Color::srgb_u8(r, g, b).to_linear().to_vec3();
+            let plate = over(PLATE, ground);
+            for (ink, least) in [(INK, 4.5), (AMBER, 3.0), (FAINT, 3.0)] {
+                let contrast = light(over(ink, plate)) / light(plate);
+                assert!(contrast > least, "{contrast:.1} for {ink:?} over {what}");
+            }
+        }
     }
 
     /// A camera at the origin that looks north, and what of the point it sees.

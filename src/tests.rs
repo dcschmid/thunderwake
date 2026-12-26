@@ -665,32 +665,34 @@ fn camera_button_switches_once_and_the_choice_survives_pause_crash_and_restart()
     );
 }
 
+/// In flight as well as in a pause. Swinging over would first show the aircraft behind the instruments.
 #[test]
-fn switching_the_camera_during_the_pause_shows_the_finished_view() {
+fn switching_the_camera_shows_the_finished_view_at_once() {
     // The settled overview of a straight flight, reached while flying.
     let mut flown = Session::new();
     flown.tap(KeyCode::KeyC);
     flown.fly(8.0);
     let settled = flown.picture();
-
-    let mut s = Session::new();
-    s.frames(1);
-    s.fly(8.0);
-    let before = s.picture();
-    s.tap(KeyCode::Escape);
-    s.tap(KeyCode::KeyC);
-    let turned = s
-        .picture()
-        .camera
-        .rotation
-        .angle_between(settled.camera.rotation);
-    assert!(turned < 0.01, "{turned} rad off the overview");
     let offset = |p: &Picture| p.camera.translation - p.aircraft.translation;
-    assert!(offset(&s.picture()).distance(offset(&settled)) < 3.0);
-    s.frames(30);
-    s.tap(KeyCode::KeyC);
-    let back = s.picture();
-    assert!(offset(&back).distance(offset(&before)) < 1.0);
+
+    for paused in [true, false] {
+        let mut s = Session::new();
+        s.frames(1);
+        s.fly(8.0);
+        let before = s.picture();
+        if paused {
+            s.tap(KeyCode::Escape);
+        }
+        s.tap(KeyCode::KeyC);
+        let over = s.picture();
+        let turned = over.camera.rotation.angle_between(settled.camera.rotation);
+        assert!(turned < 0.01, "{turned} rad off the overview, {paused}");
+        assert!(offset(&over).distance(offset(&settled)) < 3.0, "{paused}");
+        s.frames(30);
+        s.tap(KeyCode::KeyC);
+        let back = s.picture();
+        assert!(offset(&back).distance(offset(&before)) < 1.0, "{paused}");
+    }
 }
 
 #[test]

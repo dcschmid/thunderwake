@@ -28,6 +28,7 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked                                             # whole game without window and GPU, about a minute
 cargo test look_at_whole_fights -- --ignored --nocapture        # how whole encounters end, after changing values of the fight
+cargo test look_at_the_view -- --ignored --nocapture            # how often land or panels hide the aircraft, after changing camera or land
 ```
 
 All three checks have to pass before a package is done. For everything visible, also run the game and look at the pictures:
@@ -134,6 +135,9 @@ calculated from it. The air is 60 km high and `air` at most 1.5, or the tables o
 shadows are the same field seen from the sun, in one texture. Wind and field are in `clouds.rs` and in `wind.wesl`, a test compares them. Everything that moves in a shader has to fit into one hour a whole
 number of times, because then `globals.time` begins again. Clouds never hide an aircraft (`focus` in `puff.wesl`) and rise over the mountains (`Relief`). Their light is one S-curve more than that of smoke
 (`shade.w`), so changes for clouds must not change the smoke of a fight. Nothing in the world is a sign of damage: no dark smoke, no plume that rises.
+
+**The land never hides the player.** Both views rise over a ridge behind the aircraft (`line_of_sight_elevation`). The overview has parallel rays, so going back along them changes nothing in the picture:
+`overview_retreat` does that until no land is in its front plane, or mountains are cut open. A switched camera shows its finished view at once. Instruments stand on `hud::PLATE`; a test checks their contrast in front of clouds and snow.
 
 `terrain::shape` is the truth about the land. It is sampled every 12 m for the map and every 24 m for the land around it. **What is seen is what is hit:** `Terrain::height` uses the same triangles as
 `chunk_mesh`, so change both together. Nothing is drawn differently at the edge of the map, and chunks nobody can come close to have no fine levels (`REACH`).
